@@ -26,6 +26,9 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 class AuthService
 {
+    /** How long a password reset code works. The reset email quotes this same number. */
+    public const PASSWORD_RESET_CODE_MINUTES = 15;
+
     public function signup(array $data): array
     {
         $result = DB::transaction(function () use ($data) {
@@ -119,7 +122,7 @@ class AuthService
         } catch (\Throwable $e) {
             Log::warning('Failed to dispatch signup email verification', [
                 'user_id' => $result['user']->id,
-                'error' => $e->getMessage(),
+                'error' => get_class($e),
             ]);
         }
 
@@ -348,7 +351,7 @@ class AuthService
         try {
             Mail::to($user->email)->send(new ResetPasswordMail($resetCode, $user->name, $user->email));
         } catch (\Throwable $e) {
-            Log::error("Failed to send password reset email to {$user->email}: ".$e->getMessage());
+            Log::error('Failed to send password reset email', ['user_id' => $user->id, 'error' => get_class($e)]);
         }
 
         return [
@@ -384,9 +387,9 @@ class AuthService
             return false;
         }
 
-        // Token expiry after 15 minutes (hardened from 60 mins)
+        // The reset code stops working after PASSWORD_RESET_CODE_MINUTES (the email quotes the same number).
         $createdAt = Carbon::parse($record->created_at);
-        if ($createdAt->diffInMinutes(now()) > 15) {
+        if ($createdAt->diffInMinutes(now()) > self::PASSWORD_RESET_CODE_MINUTES) {
             DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
             RateLimiter::hit($rateLimitKey, 900);
 

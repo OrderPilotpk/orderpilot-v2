@@ -1,0 +1,90 @@
+[
+  {
+    "viewport": "desktop",
+    "screen": "1-health",
+    "finalUrl": "?section=payg"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "1-health",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "2-restaurants",
+    "finalUrl": "?section=payg&payg=restaurants"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "2-restaurants",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "3-incidents",
+    "finalUrl": "?section=payg&payg=incidents"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "3-incidents",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "screen": "4-pricing",
+    "finalUrl": "?section=payg&payg=pricing"
+  },
+  {
+    "viewport": "desktop",
+    "screen": "4-pricing",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "desktop",
+    "pageErrors": []
+  },
+  {
+    "viewport": "mobile",
+    "screen": "1-health",
+    "finalUrl": "?section=payg"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "1-health",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "2-restaurants",
+    "finalUrl": "?section=payg&payg=restaurants"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "2-restaurants",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "3-incidents",
+    "finalUrl": "?section=payg&payg=incidents"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "3-incidents",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "screen": "4-pricing",
+    "finalUrl": "?section=payg&payg=pricing"
+  },
+  {
+    "viewport": "mobile",
+    "screen": "4-pricing",
+    "pageOverflowPx": 0
+  },
+  {
+    "viewport": "mobile",
+    "pageErrors": []
+  }
+]

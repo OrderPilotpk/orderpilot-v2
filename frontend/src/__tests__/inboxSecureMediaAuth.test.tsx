@@ -334,7 +334,7 @@ describe('INB-01 Secure WhatsApp Inbox Media Authentication', () => {
         />
       );
 
-      const errorFallback = await screen.findByText('🎤 Voice note unavailable');
+      const errorFallback = await screen.findByText('Voice note unavailable');
       expect(errorFallback).toBeTruthy();
 
       // Ensure no raw error, token, or sensitive message is rendered

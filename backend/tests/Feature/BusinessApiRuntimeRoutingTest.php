@@ -458,7 +458,7 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $this->assertSame(0, AiProviderCall::where('business_id', $business->id)->count());
     }
 
-    public function test_missing_credential_marks_conversation_attention_without_queue_retry_storm(): void
+    public function test_missing_credential_marks_attention_and_sends_one_fallback_reply_with_one_incident(): void
     {
         $business = $this->createBusiness('business_api', true);
         // No credential
@@ -478,8 +478,13 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         // BYOK now fails closed; it must never fall back to the platform credential.
         $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
         Http::assertNothingSent();
-        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->exists());
-        Queue::assertNotPushed(SendWhatsAppMessage::class);
+        // The customer is not left in silence any more: exactly one fallback reply and one incident are recorded,
+        // and a repeat of the job adds neither.
+        $this->assertSame(1, Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, \App\Models\BusinessIncident::where('business_id', $business->id)->count());
+        $job->handle(app(NativeChatbotEngine::class));
+        $this->assertSame(1, Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, \App\Models\BusinessIncident::where('business_id', $business->id)->count());
     }
 
     // ==========================================

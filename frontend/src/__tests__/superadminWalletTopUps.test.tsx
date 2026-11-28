@@ -30,10 +30,10 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', () => ({
 }));
 // The other Finance sections are not under test here.
 vi.mock('../features/superadmin/finance/FinanceOverview', () => ({ FinanceOverview: () => <div>overview section</div> }));
-vi.mock('../features/superadmin/finance/FinanceRestaurantBilling', () => ({ FinanceRestaurantBilling: () => <div>restaurants section</div> }));
-vi.mock('../features/superadmin/finance/FinancePayments', () => ({ FinancePayments: () => <div>weekly payments section</div> }));
+vi.mock('../features/superadmin/finance/FinanceRestaurantsDirectory', () => ({ FinanceRestaurantsDirectory: () => <div>restaurants section</div> }));
+vi.mock('../features/superadmin/finance/FinanceTransactions', () => ({ FinanceTransactions: () => <div>transactions section</div> }));
 vi.mock('../features/superadmin/finance/FinanceCosts', () => ({ FinanceCosts: () => <div>costs section</div> }));
-vi.mock('../features/superadmin/finance/FinanceSetup', () => ({ FinanceSetup: () => <div>setup section</div> }));
+vi.mock('../features/superadmin/finance/FinanceSettings', () => ({ FinanceSettings: () => <div>setup section</div> }));
 
 const api = vi.mocked(commercialBillingAdminApi);
 
@@ -232,15 +232,24 @@ describe('rejecting and reversing', () => {
 });
 
 describe('the Finance page', () => {
-  it('has a Wallet Top-ups section next to the unchanged weekly Payments section', async () => {
-    wrap(<FinancePage />, newClient(), '/?section=wallet-topups');
+  it('has a Wallets & Top-ups destination, and the old links still land there (weekly payment links land on the Overview)', async () => {
+    wrap(<FinancePage />, newClient(), '/?section=wallets');
     expect(await screen.findByTestId('wallet-topups')).toBeTruthy();
-    expect(screen.getAllByText('Wallet Top-ups').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Wallets & Top-ups').length).toBeGreaterThan(0);
     cleanup();
 
-    wrap(<FinancePage />, newClient(), '/?section=payments');
-    expect(await screen.findByText('weekly payments section')).toBeTruthy();
-    expect(screen.queryByTestId('wallet-topups')).toBeNull();
+    // Previous-layout link: ?section=wallet-topups.
+    wrap(<FinancePage />, newClient(), '/?section=wallet-topups');
+    expect(await screen.findByTestId('wallet-topups')).toBeTruthy();
+    cleanup();
+
+    // Weekly billing has been retired: its old destinations show the Overview, never the top-up queue.
+    for (const old of ['/?section=payments', '/?section=legacy&view=payments']) {
+      wrap(<FinancePage />, newClient(), old);
+      expect(await screen.findByText('overview section')).toBeTruthy();
+      expect(screen.queryByTestId('wallet-topups')).toBeNull();
+      cleanup();
+    }
   });
 });
 
@@ -274,25 +283,27 @@ describe('notifications', () => {
     expect(toast.info).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps weekly payment notifications independent and tolerates an API without the new field', async () => {
+  it('tolerates an API that still sends weekly payment claims, or no wallet field at all, without counting them', async () => {
     const client = newClient();
     vi.spyOn(superAdminApi, 'getNotifications').mockResolvedValue({ pending_payments: { count: 2, items: [] } } as SuperAdminNotifications);
     const { result } = renderHook(() => useAdminNotifications(), { wrapper: wrapper(client) });
-    await waitFor(() => expect(result.current.pendingPaymentCount).toBe(2));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current).not.toHaveProperty('pendingPaymentCount');
     expect(result.current.pendingWalletTopUpCount).toBe(0);
   });
 
-  it('adds the count to the Finance badge and points it at the wallet section when only top-ups wait', async () => {
+  it('shows the top-up count on the Finance badge and points it at the wallet section', async () => {
     vi.spyOn(superAdminApi, 'getNotifications').mockResolvedValue(data([notice('1')], 3));
     wrap(<AdminSidebar />);
     expect((await screen.findByLabelText('3 waiting')).textContent).toBe('3');
-    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=wallet-topups');
+    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=wallets');
     cleanup();
 
+    // Weekly payment claims some API may still send are not counted and do not change where the badge points.
     vi.spyOn(superAdminApi, 'getNotifications').mockResolvedValue(data([notice('1')], 3, 2));
     wrap(<AdminSidebar />);
-    expect((await screen.findByLabelText('5 waiting')).textContent).toBe('5');
-    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=payments');
+    expect((await screen.findByLabelText('3 waiting')).textContent).toBe('3');
+    expect(screen.getByRole('link', { name: /Finance/ }).getAttribute('href')).toBe('/admin/finance?section=wallets');
   });
 
   it('the dashboard shows a Wallet Top-ups to verify panel only when claims are pending', async () => {
@@ -304,10 +315,10 @@ describe('notifications', () => {
 
     const { unmount } = wrap(<DashboardPage />);
     const panel = await screen.findByTestId('pending-wallet-topups-panel');
-    expect(panel.textContent).toContain('Wallet Top-ups to verify');
+    expect(panel.textContent).toContain('Wallet top-ups to verify');
     expect(panel.textContent).toContain('Turkish Hub sent Rs. 1,250');
     expect(panel.textContent).toContain('4 waiting');
-    expect(panel.textContent).toContain('and 3 more in Wallet Top-ups');
+    expect(panel.textContent).toContain('and 3 more waiting');
     unmount();
 
     spy.mockResolvedValue(data([], 0));

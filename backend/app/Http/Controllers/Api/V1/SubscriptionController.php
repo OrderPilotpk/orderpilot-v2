@@ -2,114 +2,123 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Entitlements\Entitlement;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Models\Plan;
-use App\Models\Subscription;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
+/**
+ * The restaurant's commercial arrangement, as it really is (Phase 6). Backward compatible: the `subscription` and `usage` keys
+ * and their field names are kept (the dashboard reads `subscription.status`).
+ *
+ * - PAYG (prepaid): there is no plan subscription and no recurring fee. `billing_model: payg`, amount 0, the real trial end,
+ *   `plan: null`, and the canonical feature entitlements. A zero-amount compatibility row (contract S-2) is never shown as a
+ *   plan, a price or a paid period.
+ * - Legacy weekly: the stored subscription row with its STORED amount (not the plan's list price).
+ * - No subscription row: `status: none`, nothing invented (no default plan, price or 30-day period).
+ */
 class SubscriptionController extends Controller
 {
-    /**
-     * Display current active subscription, plan tier, features, and staff quota for the current business.
-     */
+    public function __construct(private readonly EntitlementResolver $entitlements) {}
+
     public function show(): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
-        
-        $activeSub = $business->activeSubscription()->with('plan')->first();
+        $payg = $this->entitlements->isPaygCohort($business);
+        $entitlements = array_map(fn (Entitlement $e) => $e->toArray(), $this->entitlements->forBusiness($business));
 
-        // Fallback or default plan object if database subscription record is missing
-        if (!$activeSub) {
-            $planName = $business->metadata['plan'] ?? 'Pro';
-            $plan = Plan::where('name', $planName)->first() ?? Plan::where('id', 'plan-pro')->first();
-            
-            $activeSubPayload = [
-                'id' => 'sub-default-' . $business->id,
-                'status' => 'active',
-                'billing_cycle' => 'monthly',
-                'amount' => $plan ? $plan->price_monthly : 12999,
-                'currency' => $plan ? $plan->currency : 'PKR',
-                'starts_at' => $business->created_at?->toISOString(),
-                'current_period_ends_at' => now()->addDays(30)->toISOString(),
-                'trial_ends_at' => null,
-                'payment_method' => 'manual',
-                'plan' => $plan ? [
-                    'id' => $plan->id,
-                    'name' => $plan->name,
-                    'slug' => $plan->slug,
-                    'price_monthly' => $plan->price_monthly,
-                    'max_staff_users' => $plan->max_staff_users,
-                    'features' => $plan->features,
-                    'description' => $plan->description,
-                ] : [
-                    'id' => 'plan-pro',
-                    'name' => 'Pro',
-                    'slug' => 'pro',
-                    'price_monthly' => 12999,
-                    'max_staff_users' => 5,
-                    'features' => [
-                        'baileys_gateway' => true,
-                        'meta_cloud_api' => true,
-                        'ai_bot' => true,
-                        'catalog_sync' => true,
-                        'order_placement' => true,
-                        'analytics' => true,
-                        'knowledge_faqs' => true,
-                    ],
-                    'description' => 'Full AI automated bot, Meta Coex, and analytics',
-                ],
+        if ($payg) {
+            $trialActive = $business->isTrialActive();
+            $subscription = [
+                'id' => 'payg-'.$business->id,
+                'status' => $trialActive ? 'trialing' : 'active',
+                'billing_model' => 'payg',
+                'billing_cycle' => 'payg',
+                'amount' => 0,
+                'currency' => $business->currency ?? 'PKR',
+                'starts_at' => $business->trial_started_at?->toISOString(),
+                'current_period_ends_at' => null,
+                'trial_ends_at' => $business->trial_ends_at?->toISOString(),
+                'payment_method' => 'wallet',
+                'plan' => null,
+                'note' => 'Pay as you go: no plan subscription and no recurring fee. A commission is charged per completed order after the free trial.',
             ];
         } else {
-            $plan = $activeSub->plan;
-            $activeSubPayload = [
+            $activeSub = $business->activeSubscription()->with('plan')->first();
+            $plan = $activeSub?->plan;
+            $subscription = $activeSub ? [
                 'id' => $activeSub->id,
                 'status' => $activeSub->status,
+                'billing_model' => 'legacy_weekly',
                 'billing_cycle' => $activeSub->billing_cycle,
-                'amount' => $plan ? $plan->price_monthly : $activeSub->amount,
+                'amount' => (float) $activeSub->amount,
                 'currency' => $activeSub->currency,
                 'starts_at' => $activeSub->starts_at?->toISOString(),
                 'current_period_ends_at' => $activeSub->current_period_ends_at?->toISOString(),
                 'trial_ends_at' => $activeSub->trial_ends_at?->toISOString(),
                 'payment_method' => $activeSub->payment_method,
-                'plan' => $plan ? [
-                    'id' => $plan->id,
-                    'name' => $plan->name,
-                    'slug' => $plan->slug,
-                    'price_monthly' => $plan->price_monthly,
-                    'max_staff_users' => $plan->max_staff_users,
-                    'features' => $plan->features,
-                    'description' => $plan->description,
-                ] : null,
+                'plan' => $plan ? $this->planPayload($plan) : null,
+            ] : [
+                'id' => null,
+                'status' => 'none',
+                'billing_model' => 'legacy_weekly',
+                'billing_cycle' => null,
+                'amount' => 0,
+                'currency' => $business->currency ?? 'PKR',
+                'starts_at' => null,
+                'current_period_ends_at' => null,
+                'trial_ends_at' => $business->trial_ends_at?->toISOString(),
+                'payment_method' => null,
+                'plan' => null,
             ];
         }
 
         $staffUsersCount = $business->members()->where('is_active', true)->count();
-        $maxStaffUsers = $activeSubPayload['plan']['max_staff_users'] ?? 5;
+        // Not enforced anywhere; shown only for a legacy plan that defines it.
+        $maxStaffUsers = $subscription['plan']['max_staff_users'] ?? null;
 
         return ApiResponse::success([
-            'subscription' => $activeSubPayload,
+            'subscription' => $subscription,
+            'entitlements' => $entitlements,
             'usage' => [
                 'staff_users' => [
                     'used' => $staffUsersCount,
                     'max' => $maxStaffUsers,
-                    'available' => max(0, $maxStaffUsers - $staffUsersCount),
+                    'available' => $maxStaffUsers === null ? null : max(0, $maxStaffUsers - $staffUsersCount),
                 ],
             ],
         ]);
     }
 
-    /**
-     * List all public active subscription plans for pricing selection.
-     */
+    /** Legacy plans for legacy weekly restaurants. A PAYG restaurant has no plans to choose from. */
     public function plans(): JsonResponse
     {
-        $plans = Plan::where('is_active', true)
-            ->where('is_public', true)
-            ->get();
+        $business = CurrentBusinessResolver::get();
+        if ($business instanceof Business && $this->entitlements->isPaygCohort($business)) {
+            return ApiResponse::success(['plans' => [], 'billing_model' => 'payg']);
+        }
 
-        return ApiResponse::success(['plans' => $plans]);
+        return ApiResponse::success([
+            'plans' => Plan::where('is_active', true)->where('is_public', true)->get(),
+            'billing_model' => 'legacy_weekly',
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function planPayload(Plan $plan): array
+    {
+        return [
+            'id' => $plan->id,
+            'name' => $plan->name,
+            'slug' => $plan->slug,
+            'price_monthly' => $plan->price_monthly,
+            'max_staff_users' => $plan->max_staff_users,
+            'features' => $plan->features,
+            'description' => $plan->description,
+        ];
     }
 }

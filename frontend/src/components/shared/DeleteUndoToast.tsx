@@ -37,7 +37,7 @@ export function DeleteUndoToastCard({
     <div
       style={{ pointerEvents: 'auto' }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto relative w-[380px] max-w-[calc(100vw-32px)] bg-white text-slate-900 border border-slate-200/90 shadow-xl rounded-2xl p-4 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-4"
+      className="pointer-events-auto relative w-[380px] max-w-[calc(100vw-32px)] bg-paper text-ink border border-line shadow-xl rounded-2xl p-4 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-4"
     >
       <button
         type="button"
@@ -47,17 +47,17 @@ export function DeleteUndoToastCard({
           e.stopPropagation();
           onClose();
         }}
-        className="pointer-events-auto absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-white border border-slate-200 shadow-sm flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+        className="pointer-events-auto absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-paper border border-line shadow-sm flex items-center justify-center text-ink-muted hover:text-ink hover:bg-counter transition-colors cursor-pointer"
         title="Dismiss and confirm"
       >
         <X className="w-3.5 h-3.5" />
       </button>
 
       <div className="flex-1 min-w-0 pr-2">
-        <p className="text-sm font-semibold text-slate-900 tracking-tight truncate">
+        <p className="text-sm font-semibold text-ink tracking-tight truncate">
           {itemType} &quot;{itemName}&quot; deleted
         </p>
-        <p className="text-xs text-slate-500 mt-0.5">
+        <p className="text-xs text-ink-muted mt-0.5">
           You can undo this deletion within {secondsLeft} seconds.
         </p>
       </div>

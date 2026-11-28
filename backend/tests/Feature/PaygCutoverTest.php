@@ -215,7 +215,7 @@ class PaygCutoverTest extends TestCase
         $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->post('/api/v1/billing/wallet/topups', [
             'amount_minor' => 50_000, 'payment_method' => 'jazzcash', 'reference' => 'LEGACY-TOPUP-1', 'idempotency_key' => 'k-1',
             'file' => UploadedFile::fake()->createWithContent('p.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==')),
-        ], ['Accept' => 'application/json'])->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'WALLET_TOPUP_NOT_PREPAID'));
+        ], ['Accept' => 'application/json'])->assertStatus(422)->assertJsonPath('error.code', 'WALLET_TOPUP_NOT_PREPAID');
         $this->assertSame(0, WalletTopUp::withoutGlobalScopes()->count());
 
         // A claim that exists for a weekly restaurant cannot be verified into a wallet it cannot use.
@@ -413,8 +413,8 @@ class PaygCutoverTest extends TestCase
         $this->assertStringNotContainsString('WARNING', json_encode($response->json()));
         $this->assertTrue($this->modes->isPrepaid($first->id));
         $versions = DB::table('business_billing_pricing_versions')->where('business_id', $first->id)->orderBy('version')->get();
-        $this->assertSame([0, 300], $versions->pluck('rate_basis_points')->map(fn ($v) => (int) $v)->all());
-        $this->assertSame([null, 7500], $versions->pluck('maximum_fee_minor')->map(fn ($v) => $v === null ? null : (int) $v)->all());
+        $this->assertSame([0, 500], $versions->pluck('rate_basis_points')->map(fn ($v) => (int) $v)->all());
+        $this->assertSame([null, 10000], $versions->pluck('maximum_fee_minor')->map(fn ($v) => $v === null ? null : (int) $v)->all());
 
         // A weekly template does not change that: a prepaid restaurant is priced from the PAYG terms only.
         $this->configureTemplate();
@@ -436,12 +436,15 @@ class PaygCutoverTest extends TestCase
         $admin = User::factory()->create(['is_superadmin' => true]);
         $this->configureTemplate();
 
-        // A newly approved restaurant keeps weekly billing: priced as before, but not prepaid.
+        // A NEW restaurant is never approved onto weekly billing: with the rollout off the approval is refused and nothing is written.
         $new = $this->signUp('Weekly Forever Kitchen', 'weekly@example.com');
-        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$new->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])->assertOk();
-        $this->assertGreaterThan(0, DB::table('business_billing_pricing_versions')->where('business_id', $new->id)->count());
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$new->id}/approve", ['plan_id' => 'business', 'trial_days' => 14])
+            ->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
+        $this->assertSame('pending', $new->fresh()->approval_status);
+        $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $new->id)->count());
         $this->assertSame(0, BusinessBillingMode::query()->count());
-        $this->assertFalse($this->modes->isPrepaid($new->id));
+        $new = $this->legacyBusiness();      // an EXISTING weekly restaurant keeps working unchanged
+        $this->pricing($new);
 
         // The manual switch is refused, the wallet stays closed, and weekly statements still work.
         $existing = $this->legacyBusiness();

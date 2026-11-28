@@ -8,7 +8,8 @@ use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
 use App\Domain\CommercialBilling\EligibleOrderValueCalculator;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
-use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Payg\PaygChannelPolicy;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessBillingStatementItem;
@@ -47,6 +48,7 @@ final class WalletOrderLifecycle
         private readonly CommercialSourceNormalizer $sources,
         private readonly BillingModeService $modes,
         private readonly PaygPricingResolver $payg,
+        private readonly PaygChannelPolicy $channels,
     ) {}
 
     /**
@@ -174,16 +176,14 @@ final class WalletOrderLifecycle
     }
 
     /**
-     * Only completed WhatsApp AI orders are charged to the wallet (QR and web ordering are free at launch), and only if the
-     * restaurant's pricing bills that source. No pricing version, hand-set or not, can put QR or web on the wallet.
+     * Only a channel the restaurant's pricing charges (PaygChannelPolicy, from the SuperAdmin's channel choice; WhatsApp only until
+     * it is changed) is charged to the wallet, and never a manual, admin, test or unsupported order.
      */
     private function walletBillable(RestaurantOrder $order, BusinessBillingPricingVersion $version): bool
     {
         $source = $this->sources->normalize($order);
 
-        return $source['billable']
-            && in_array($source['source'], PaygPricingSettingsService::BILLABLE_SOURCES, true)
-            && in_array($source['source'], $version->billable_sources ?? [], true);
+        return $source['billable'] && $this->channels->versionCharges($version, PaygChannels::forOrder($order));
     }
 
     private function feeFor(RestaurantOrder $order, BusinessBillingPricingVersion $version): int

@@ -22,12 +22,18 @@ use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialReceivingAccountService;
 use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Domain\CommercialBilling\Payg\PaygPricingImpactException;
 use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
+use App\Domain\CommercialBilling\Payg\PaygChannels;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
+use App\Domain\CommercialBilling\Wallet\CommissionRefundException;
+use App\Domain\CommercialBilling\Wallet\CommissionRefundService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialReceivingAccount;
 use App\Support\ApiResponse;
+use App\Support\BooleanQuery;
+use App\Support\ServiceMessage;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -70,6 +76,7 @@ final class CommercialBillingAdminController
 
     public function businesses(Request $request): JsonResponse
     {
+        BooleanQuery::normalise($request, ['outstanding_only', 'amount_due_only', 'overdue_only']);
         $data = $request->validate([
             'search' => ['nullable', 'string', 'max:120'], 'billing_status' => ['nullable', 'in:active,paused'],
             'pricing' => ['nullable', 'in:configured,missing'], 'outstanding_only' => ['nullable', 'boolean'],
@@ -448,22 +455,94 @@ final class CommercialBillingAdminController
         $data = $request->validate([
             'reason' => ['required', 'string', 'min:3', 'max:500'],
             'commission_basis_points' => ['required', 'integer', 'min:0', 'max:'.PaygPricingSettingsService::MAX_COMMISSION_BASIS_POINTS],
-            'max_fee_minor' => ['required', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
+            // Always sent; null means "no per-order maximum" (Phase 3 terms), a number is a cap in paisa.
+            'max_fee_minor' => ['present', 'nullable', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
             'minimum_topup_minor' => ['required', 'integer', 'min:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_LOW, 'max:'.PaygPricingSettingsService::MIN_TOPUP_MINOR_HIGH],
             'effective_from' => ['nullable', 'date'],
+            // Which channels are charged commission and on what price. Left out, the terms in force keep theirs. An empty list
+            // is valid: no channel is charged.
+            'billable_channels' => ['sometimes', 'array'],
+            'billable_channels.*' => ['string', 'distinct', 'in:'.implode(',', PaygChannels::keys())],
+            'discount_basis' => ['sometimes', 'string', 'in:'.implode(',', PaygChannels::DISCOUNT_BASES)],
+            // Required only when the change would move existing restaurants to another basis or remove their cap: the number
+            // of affected restaurants the SuperAdmin was shown (preview / the 409 below). Any other number is refused.
+            'confirmed_affected_restaurants' => ['nullable', 'integer', 'min:0'],
         ]);
 
         try {
             $this->paygPricing->update(
-                ['commission_basis_points' => $data['commission_basis_points'], 'max_fee_minor' => $data['max_fee_minor'], 'minimum_topup_minor' => $data['minimum_topup_minor']],
+                ['commission_basis_points' => $data['commission_basis_points'], 'max_fee_minor' => $data['max_fee_minor'], 'minimum_topup_minor' => $data['minimum_topup_minor']]
+                    + array_intersect_key($data, ['billable_channels' => 1, 'discount_basis' => 1]),
                 $data['reason'],
                 (string) $request->user()->id,
                 ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
+                isset($data['confirmed_affected_restaurants']) ? (int) $data['confirmed_affected_restaurants'] : null,
             );
 
             return ApiResponse::success($this->paygPricing->view());
+        } catch (PaygPricingImpactException $exception) {
+            [, $message] = $this->splitServiceMessage($exception->getMessage());
+
+            return ApiResponse::error('PAYG_PRICING_IMPACT_CONFIRMATION_REQUIRED', $message, 409, ['impact' => $exception->impact]);
         } catch (InvalidArgumentException|CommercialAccountingException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 422);
+            [$code, $message] = $this->splitServiceMessage($exception->getMessage(), 'PAYG_PRICING_INVALID');
+
+            return ApiResponse::error($code, $message, 422);
+        }
+    }
+
+    /**
+     * Services report "CODE: plain sentence". The API returns the code and the sentence separately (standard error envelope),
+     * so the raw code never reaches a person.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function splitServiceMessage(string $raw, string $fallbackCode = 'REQUEST_FAILED'): array
+    {
+        return ServiceMessage::split($raw, $fallbackCode);
+    }
+
+    /**
+     * SuperAdmin-only FULL refund of one order's wallet commission (billing contract §8, D6). The order status is not changed
+     * and the order money is not refunded. A retry with the same idempotency key returns the first result.
+     */
+    public function refundOrderCommission(Request $request, string $business, string $order): JsonResponse
+    {
+        $data = $request->validate([
+            'reason_code' => ['required', 'string', 'in:'.implode(',', CommissionRefundService::REASON_CODES)],
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'idempotency_key' => ['required', 'string', 'min:8', 'max:160'],
+        ]);
+
+        try {
+            $result = app(CommissionRefundService::class)
+                ->refund($business, $order, $data['reason_code'], $data['reason'], $data['idempotency_key'], (string) $request->user()->id);
+        } catch (CommissionRefundException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+        }
+
+        return ApiResponse::success($result->toArray());
+    }
+
+    /** What a proposed PAYG terms change would do to existing restaurants. Saves nothing. */
+    public function previewPaygPricingImpact(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'max_fee_minor' => ['present', 'nullable', 'integer', 'min:1', 'max:'.PaygPricingSettingsService::MAX_FEE_MINOR_LIMIT],
+            'effective_from' => ['nullable', 'date'],
+            'billable_channels' => ['sometimes', 'array'],
+            'billable_channels.*' => ['string', 'distinct', 'in:'.implode(',', PaygChannels::keys())],
+            'discount_basis' => ['sometimes', 'string', 'in:'.implode(',', PaygChannels::DISCOUNT_BASES)],
+        ]);
+
+        try {
+            return ApiResponse::success($this->paygPricing->previewImpact(
+                ['max_fee_minor' => $data['max_fee_minor']] + array_intersect_key($data, ['billable_channels' => 1, 'discount_basis' => 1]), ! empty($data['effective_from']) ? Carbon::parse($data['effective_from']) : null,
+            ));
+        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
+            [$code, $message] = $this->splitServiceMessage($exception->getMessage(), 'PAYG_PRICING_INVALID');
+
+            return ApiResponse::error($code, $message, 422);
         }
     }
 

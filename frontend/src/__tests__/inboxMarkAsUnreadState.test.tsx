@@ -125,7 +125,7 @@ describe('INB-08: Mark As Unread State Fix', () => {
     fireEvent.click(headerMenuBtn);
 
     // Click "Mark as Unread"
-    const markUnreadOption = await screen.findByText('Mark as Unread');
+    const markUnreadOption = await screen.findByText('Mark as unread');
     fireEvent.click(markUnreadOption);
 
     // markAsUnread called for conv_a
@@ -152,7 +152,7 @@ describe('INB-08: Mark As Unread State Fix', () => {
 
     // Mark active conversation unread via header options
     fireEvent.click(screen.getByTitle('Conversation options'));
-    fireEvent.click(await screen.findByText('Mark as Unread'));
+    fireEvent.click(await screen.findByText('Mark as unread'));
 
     await waitFor(() => {
       expect(screen.getByTitle('Unread')).toBeTruthy();
@@ -176,7 +176,7 @@ describe('INB-08: Mark As Unread State Fix', () => {
 
     // Mark Customer A unread
     fireEvent.click(screen.getByTitle('Conversation options'));
-    fireEvent.click(await screen.findByText('Mark as Unread'));
+    fireEvent.click(await screen.findByText('Mark as unread'));
 
     await waitFor(() => {
       expect(screen.getByTitle('Unread')).toBeTruthy();
@@ -220,7 +220,7 @@ describe('INB-08: Mark As Unread State Fix', () => {
 
     // Mark as unread
     fireEvent.click(screen.getByTitle('Conversation options'));
-    fireEvent.click(await screen.findByText('Mark as Unread'));
+    fireEvent.click(await screen.findByText('Mark as unread'));
 
     await waitFor(() => {
       expect(screen.getByTitle('Unread')).toBeTruthy();
@@ -230,7 +230,7 @@ describe('INB-08: Mark As Unread State Fix', () => {
 
     // Now open header options again: option toggled to "Mark as Read"
     fireEvent.click(screen.getByTitle('Conversation options'));
-    const markReadOption = await screen.findByText('Mark as Read');
+    const markReadOption = await screen.findByText('Mark as read');
     fireEvent.click(markReadOption);
 
     // Explicit markAsRead called for conv_a
@@ -270,7 +270,7 @@ describe('INB-08: Mark As Unread State Fix', () => {
 
     // Mark Customer A unread
     fireEvent.click(screen.getByTitle('Conversation options'));
-    fireEvent.click(await screen.findByText('Mark as Unread'));
+    fireEvent.click(await screen.findByText('Mark as unread'));
 
     await waitFor(() => {
       expect(screen.getByTitle('Unread')).toBeTruthy();

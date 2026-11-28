@@ -18,7 +18,7 @@ export function NotificationPopover() {
     syncNotificationsFromOrders,
   } = useNotificationStore();
   const { openOrderDetail } = useUIStore();
-  const { orders } = useOrders();
+  const { orders } = useOrders({ limit: 20 });
   const { resetFilter } = useDateFilterStore();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -87,15 +87,15 @@ export function NotificationPopover() {
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
       case 'payment_verification':
-        return <Receipt className="w-4 h-4 text-amber-600" />;
+        return <Receipt className="w-4 h-4 text-warning" />;
       case 'order_received':
         return <ShoppingBag className="w-4 h-4 text-brand-primary" />;
       case 'order_updated':
-        return <CheckCheck className="w-4 h-4 text-emerald-600" />;
+        return <CheckCheck className="w-4 h-4 text-accent-strong" />;
       case 'whatsapp_status':
-        return <MessageSquare className="w-4 h-4 text-emerald-500" />;
+        return <MessageSquare className="w-4 h-4 text-accent" />;
       default:
-        return <ShieldCheck className="w-4 h-4 text-blue-500" />;
+        return <ShieldCheck className="w-4 h-4 text-ink-muted" />;
     }
   };
 
@@ -105,13 +105,13 @@ export function NotificationPopover() {
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="relative p-2 text-brand-muted hover:text-brand-navy hover:bg-brand-bg rounded-lg transition-colors focus:outline-none"
+        className="relative flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-counter hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-9 sm:w-9"
         title="Notifications"
-        aria-label="Notifications"
+        aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
-          <span className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-status-danger text-[10px] font-bold text-white ring-2 ring-white animate-pulse">
+          <span aria-hidden="true" className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-status-danger text-[10px] font-bold text-white ring-2 ring-white">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
@@ -119,7 +119,7 @@ export function NotificationPopover() {
 
       {/* Popover Dropdown (Latest 5 Notifications) */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-modal border border-brand-border z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-paper rounded-xl shadow-modal border border-brand-border z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 bg-brand-bg/80 border-b border-brand-border">
             <div className="flex items-center gap-2">
@@ -153,11 +153,11 @@ export function NotificationPopover() {
                   key={item.id}
                   onClick={() => handleNotificationClick(item)}
                   className={cn(
-                    'p-3.5 flex items-start gap-3 cursor-pointer hover:bg-slate-50 transition-colors',
-                    !item.read && 'bg-blue-50/40'
+                    'p-3.5 flex items-start gap-3 cursor-pointer hover:bg-counter transition-colors',
+                    !item.read && 'bg-accent-soft/60'
                   )}
                 >
-                  <div className="p-2 rounded-lg bg-slate-100 border border-brand-border/50 shrink-0 mt-0.5">
+                  <div className="p-2 rounded-lg bg-counter border border-brand-border/50 shrink-0 mt-0.5">
                     {renderIcon(item.type)}
                   </div>
 

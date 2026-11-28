@@ -95,10 +95,10 @@ export function HeaderDateFilter() {
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
-          'flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150 shadow-xs shrink-0',
+          'flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150  shrink-0',
           isCustomOrNonToday
             ? 'bg-brand-primary-light/40 border-brand-primary/40 text-brand-primary hover:bg-brand-primary-light/60'
-            : 'bg-brand-bg border-brand-border text-brand-slate hover:bg-slate-100 hover:border-brand-border-dark'
+            : 'bg-brand-bg border-brand-border text-brand-slate hover:bg-counter hover:border-brand-border-dark'
         )}
         title={isAnalytics ? 'Filter Analytics by Date Range' : 'Filter Orders by Date Range'}
       >
@@ -110,13 +110,13 @@ export function HeaderDateFilter() {
 
       {/* Popover Dropdown */}
       {isOpen && (
-        <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] bg-white rounded-xl shadow-modal border border-brand-border z-50 p-3.5 animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] bg-paper rounded-xl shadow-modal border border-brand-border z-50 p-3.5 animate-in fade-in zoom-in-95 duration-100">
           <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-brand-border">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-brand-navy">
                 {isAnalytics ? 'Analytics Date Range' : 'Orders Date Range'}
               </span>
-              <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-brand-muted">
+              <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-counter text-brand-muted">
                 {scope}
               </span>
             </div>
@@ -147,7 +147,7 @@ export function HeaderDateFilter() {
                   'flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors text-left',
                   preset === item.id
                     ? 'bg-brand-navy text-white font-bold'
-                    : 'bg-brand-bg text-brand-slate hover:bg-slate-200/60'
+                    : 'bg-counter text-ink hover:bg-line'
                 )}
               >
                 <span>{item.label}</span>
@@ -161,7 +161,7 @@ export function HeaderDateFilter() {
             <form onSubmit={handleApplyCustom} className="pt-2 border-t border-brand-border/60 space-y-2.5">
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-brand-muted mb-1">
+                  <label className="block text-xs font-semibold text-ink-muted mb-1">
                     Start Date
                   </label>
                   <input
@@ -173,7 +173,7 @@ export function HeaderDateFilter() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-brand-muted mb-1">
+                  <label className="block text-xs font-semibold text-ink-muted mb-1">
                     End Date
                   </label>
                   <input

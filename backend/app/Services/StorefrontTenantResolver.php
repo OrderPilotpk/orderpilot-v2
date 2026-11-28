@@ -20,7 +20,7 @@ class StorefrontTenantResolver
         }
 
         if (in_array($host, ['localhost', '127.0.0.1'], true)) {
-            return $this->resolveSlug($routeSlug);
+            return $this->approvedOrNull($this->resolveSlug($routeSlug));
         }
 
         // Feature tests use the application URL as their default host. It is
@@ -29,7 +29,7 @@ class StorefrontTenantResolver
         if (app()->environment('testing')) {
             $testHost = parse_url((string) config('app.url'), PHP_URL_HOST);
             if (is_string($testHost) && $testHost !== '' && $host === StorefrontHostname::normalize($testHost)) {
-                return $this->resolveSlug($routeSlug);
+                return $this->approvedOrNull($this->resolveSlug($routeSlug));
             }
         }
 
@@ -55,6 +55,7 @@ class StorefrontTenantResolver
 
         if (
             ! $business ||
+            ! $this->isApprovedForPublicStorefront($business) ||
             (
                 $routeSlug !== null &&
                 strtolower(trim((string) $business->slug)) !== strtolower(trim($routeSlug))
@@ -64,6 +65,21 @@ class StorefrontTenantResolver
         }
 
         return $business;
+    }
+
+    /**
+     * A restaurant still pending approval, or rejected, has no public storefront even if its record is active: it is
+     * resolved as not found, exactly like an inactive one, on its slug, subdomain and custom domain alike. A NULL
+     * approval status is a legacy approved account (the convention used everywhere else) and keeps working.
+     */
+    private function isApprovedForPublicStorefront(Business $business): bool
+    {
+        return ! in_array($business->approval_status, ['pending', 'rejected'], true);
+    }
+
+    private function approvedOrNull(?Business $business): ?Business
+    {
+        return $business && $this->isApprovedForPublicStorefront($business) ? $business : null;
     }
 
     private function resolveSlug(?string $slug): ?Business

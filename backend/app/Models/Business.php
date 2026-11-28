@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
 use Illuminate\Database\Eloquent\Builder;
@@ -12,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 
 class Business extends Model
 {
@@ -43,8 +46,32 @@ class Business extends Model
             'commercial_billing_status' => 'string',
             'ai_enabled' => 'boolean',
             'trial_ends_at' => 'datetime',
+            'trial_started_at' => 'datetime',
             'metadata' => 'array',
         ];
+    }
+
+    /**
+     * Trial dates written by an approval are final (billing contract §3, D3: no trial extension by any path). Once
+     * trial_started_at is set, neither it nor trial_ends_at can change. Businesses approved before this rule (NULL
+     * trial_started_at) keep their legacy behaviour.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (Business $business): void {
+            if ($business->getOriginal('trial_started_at') !== null && $business->isDirty(['trial_started_at', 'trial_ends_at'])) {
+                throw new \LogicException('TRIAL_DATES_IMMUTABLE: The free-trial dates of an approved business cannot be changed.');
+            }
+        });
+    }
+
+    /**
+     * A prepaid (PAYG) business's trial is governed by its approval dates alone (D4): no Subscription record, paid or not,
+     * can keep it open. Legacy weekly businesses keep the historical subscription semantics.
+     */
+    private function trialIgnoresSubscriptions(): bool
+    {
+        return $this->exists && app(BillingModeService::class)->isPrepaid((string) $this->id);
     }
 
     public function isPendingApproval(): bool
@@ -62,7 +89,11 @@ class Business extends Model
             return false;
         }
 
-        // If there's an active paid subscription, trial expiration doesn't block access
+        if ($this->trialIgnoresSubscriptions()) {
+            return now()->greaterThanOrEqualTo($this->trial_ends_at);
+        }
+
+        // Legacy weekly businesses only: an active paid subscription means trial expiration doesn't block access
         $activeSub = $this->relationLoaded('activeSubscription')
             ? $this->activeSubscription
             : $this->activeSubscription()->with('plan')->first();
@@ -72,6 +103,33 @@ class Business extends Model
         }
 
         return now()->greaterThanOrEqualTo($this->trial_ends_at);
+    }
+
+    /**
+     * True when the business has paid OrderPilot money that still stands, for SuperAdmin trial reporting only:
+     *  - a legacy AI budget top-up entry, or
+     *  - a prepaid wallet top-up a SuperAdmin verified that is still verified. Pending and rejected claims were never
+     *    funds, and a reversed verification is money that was not received, so none of those count.
+     * Spending the wallet down does not undo the payment: whether the wallet can fund new AI orders is a separate state
+     * (BusinessAccessPolicy wallet_state). Access control (isTrialExpired) and the trial date are not affected.
+     */
+    public function hasPaidTopUp(): bool
+    {
+        return $this->aiBudgetEntries()
+            ->where('entry_type', BusinessAiBudgetEntry::ENTRY_TYPE_TOP_UP)
+            ->exists()
+            || DB::table('wallet_topups')
+                ->where('business_id', $this->id)
+                ->where('status', WalletTopUp::STATUS_VERIFIED)
+                ->exists();
+    }
+
+    /**
+     * Trial-expired state for super admin display: a paying (topped-up) business is not "trial expired".
+     */
+    public function isTrialExpiredForDisplay(): bool
+    {
+        return $this->isTrialExpired() && ! $this->hasPaidTopUp();
     }
 
     public function isTrialActive(): bool
@@ -86,6 +144,10 @@ class Business extends Model
 
         if (! $this->is_active) {
             return false;
+        }
+
+        if ($this->trialIgnoresSubscriptions()) {
+            return now()->lessThan($this->trial_ends_at);
         }
 
         $activeSub = $this->relationLoaded('activeSubscription')
@@ -122,6 +184,20 @@ class Business extends Model
             ->where('trial_ends_at', '<=', now())
             ->whereDoesntHave('subscriptions', function ($subQuery) {
                 $subQuery->where('status', 'active')->where('amount', '>', 0);
+            });
+    }
+
+    /** Trial-expired businesses with no standing payment (see hasPaidTopUp), for SuperAdmin display and counts. */
+    public function scopeTrialExpiredUnpaid(Builder $query): Builder
+    {
+        return $query->trialExpired()
+            ->whereDoesntHave('aiBudgetEntries', function ($q) {
+                $q->where('entry_type', BusinessAiBudgetEntry::ENTRY_TYPE_TOP_UP);
+            })
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))->from('wallet_topups')
+                    ->whereColumn('wallet_topups.business_id', 'businesses.id')
+                    ->where('wallet_topups.status', WalletTopUp::STATUS_VERIFIED);
             });
     }
 
@@ -231,7 +307,21 @@ class Business extends Model
             ->latest('created_at');
     }
 
+    /**
+     * Whether the restaurant may use a feature. The single canonical decision (Phase 6): EntitlementResolver. PAYG restaurants
+     * get canonical entitlements (core / trial / paid add-on), never plan tiers; legacy weekly restaurants keep their plan
+     * semantics (legacyPlanHasFeature). Every guard — API, AI bot and tools, queue workers, dashboard flags — goes through here.
+     */
     public function hasFeature(string $featureKey): bool
+    {
+        return app(EntitlementResolver::class)->allows($this, $featureKey);
+    }
+
+    /**
+     * The historical plan/override semantics, kept unchanged for the legacy weekly cohort (contract S-4). Not an entitlement
+     * decision on its own: only EntitlementResolver calls it.
+     */
+    public function legacyPlanHasFeature(string $featureKey): bool
     {
         // 1. Explicit Admin Override has highest precedence
         $override = $this->getFeatureOverride($featureKey);
@@ -278,13 +368,16 @@ class Business extends Model
         $trialExpired = $this->isTrialExpired();
         $prepaidFunded = $trialExpired && app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($this);
 
-        // 1. If subscription is expired, auto-pause AI bot
-        $latestSub = $this->relationLoaded('latestSubscription')
-            ? $this->latestSubscription
-            : $this->latestSubscription()->first();
+        // 1. A legacy (weekly) restaurant whose subscription expired: auto-pause the AI bot. A PAYG restaurant never depends on
+        // a subscription record or its expiry (contract S-5); its trial and wallet admission decide below.
+        if (! $this->trialIgnoresSubscriptions()) {
+            $latestSub = $this->relationLoaded('latestSubscription')
+                ? $this->latestSubscription
+                : $this->latestSubscription()->first();
 
-        if ($latestSub && $latestSub->status === 'expired' && ! $prepaidFunded) {
-            return false;
+            if ($latestSub && $latestSub->status === 'expired') {
+                return false;
+            }
         }
 
         // 1b. An expired trial pauses the bot, the same way it blocks the dashboard login. A paid active
@@ -293,11 +386,17 @@ class Business extends Model
             return false;
         }
 
-        // 2. AI bot feature must be entitled and not disabled via admin override
+        // 2. AI bot feature must be entitled (canonical entitlement; core for PAYG) and not disabled via admin override
         if (! $this->hasFeature('ai_bot')) {
             return false;
         }
 
+        return $this->aiRequestedActive();
+    }
+
+    /** The owner's own AI switch (the last step of isAiEnabled(); Phase 8 reads it to explain why AI is off). */
+    public function aiRequestedActive(): bool
+    {
         if (isset($this->metadata['ai_active'])) {
             return (bool) $this->metadata['ai_active'];
         }

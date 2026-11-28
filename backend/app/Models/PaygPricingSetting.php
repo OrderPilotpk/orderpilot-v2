@@ -13,13 +13,13 @@ class PaygPricingSetting extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['version', 'commission_basis_points', 'max_fee_minor', 'minimum_topup_minor', 'effective_from', 'reason', 'created_by_id', 'created_at'];
+    protected $fillable = ['version', 'commission_basis_points', 'max_fee_minor', 'eligible_value_components', 'billable_channels', 'discount_basis', 'minimum_topup_minor', 'effective_from', 'reason', 'created_by_id', 'created_at'];
 
     protected function casts(): array
     {
         return [
             'version' => 'integer', 'commission_basis_points' => 'integer', 'max_fee_minor' => 'integer', 'minimum_topup_minor' => 'integer',
-            'effective_from' => 'datetime', 'created_at' => 'datetime',
+            'eligible_value_components' => 'array', 'billable_channels' => 'array', 'effective_from' => 'datetime', 'created_at' => 'datetime',
         ];
     }
 

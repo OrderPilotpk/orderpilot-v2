@@ -10,7 +10,10 @@ import {
   useSearchParams,
 } from "react-router-dom"
 
+import { StoreMessage, StorefrontLoading } from "@/components/store-message"
+import { readBrand, saveBrand } from "@/lib/brand-cache"
 import { Button } from "@/components/ui/button"
+import { TableVisitMessage } from "@/components/table-visit-message"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CustomerCheckoutPage } from "@/features/storefront/customer-checkout-page"
 import {
@@ -25,6 +28,7 @@ import {
 } from "@/features/storefront/customer-menu-page"
 import {
   fetchOrderStatus,
+  uploadPaymentReceipt,
   fetchTableSessionHub,
   createTableServiceRequest,
   createTableOrderRequest,
@@ -43,10 +47,13 @@ import {
 } from "@/lib/api"
 import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
+import { applyTheme, readThemeFromPayload } from "@/lib/theme"
 import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/cartStorage"
+import { loadCheckoutDraft, saveCheckoutDraft } from "@/lib/checkoutDraft"
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
+import { ONLINE_ORDERING_PAUSED_FALLBACK, onlineOrderingPausedMessage } from "@/lib/onlineOrdering"
 import {
   CustomerProductCustomizationDialog,
   type CustomizableProduct,
@@ -123,20 +130,21 @@ function withTenantQuery(pathname: string, searchParams: URLSearchParams) {
   return query ? `${pathname}?${query}` : pathname
 }
 
+/** How often an open table Hub refreshes while the tab is visible (it pauses while hidden). */
+const TABLE_HUB_POLL_MS = 10_000
+
 const isAuthoritativeSessionFailure = (error: unknown) => error instanceof StorefrontApiError && [401, 403, 404].includes(error.status ?? 0)
 
-function StoreUnavailable() {
+type StoreContact = { name?: string | null; phone?: string | null; address?: string | null }
+
+function StoreUnavailable({ restaurant }: { restaurant?: StoreContact | null }) {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4">
-      <Card className="w-full max-w-xl border-[#d9e4d6]">
-        <CardHeader>
-          <CardTitle className="text-3xl text-[#141e17]">Store unavailable</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
-          <p>This restaurant is not taking online orders right now.</p>
-        </CardContent>
-      </Card>
-    </div>
+    <StoreMessage restaurant={restaurant} testId="store-unavailable" title="Online ordering is paused right now">
+      <p>
+        {restaurant?.name ? `${restaurant.name} is` : "This restaurant is"} not taking online orders at the moment.
+      </p>
+      <p>You can still call the restaurant to place your order.</p>
+    </StoreMessage>
   )
 }
 
@@ -161,23 +169,23 @@ function trialExpiredInfoFrom(error: unknown): TrialExpiredInfo | null {
 function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: TrialExpiredInfo) {
   const message = `Hello OrderPilot, the free trial of ${restaurantName} has ended. I would like to activate my plan.`
   return (
-    <div className="flex min-h-svh items-center justify-center bg-[#f1fcf1] px-4" data-testid="trial-expired-page">
-      <Card className="w-full max-w-xl border-[#d9e4d6]">
+    <div className="flex min-h-svh items-center justify-center bg-counter px-4" data-testid="trial-expired-page">
+      <Card className="w-full max-w-xl border-line">
         <CardHeader>
-          <CardTitle className="text-2xl text-[#141e17]">Online ordering is paused</CardTitle>
+          <CardTitle className="text-2xl text-ink">Online ordering is paused</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
+        <CardContent className="space-y-4 text-ink-muted">
           <p>
-            The free trial of <strong className="text-[#141e17]">{restaurantName}</strong> has ended, so the web menu and
+            The free trial of <strong className="text-ink">{restaurantName}</strong> has ended, so the web menu and
             table QR ordering are switched off for now.
           </p>
           <p>Customers: please contact the restaurant directly to place your order.</p>
-          <div className="rounded-xl border border-[#d9e4d6] bg-[#f4f7f4] p-4 space-y-3">
-            <p className="text-sm font-medium text-[#141e17]">Are you the restaurant owner?</p>
+          <div className="rounded-surface border border-line bg-counter p-4 space-y-3">
+            <p className="text-sm font-medium text-ink">Are you the restaurant owner?</p>
             <p className="text-sm">Talk to OrderPilot to activate your plan and bring online ordering back.</p>
             {supportWhatsapp ? (
               <a
-                className="inline-flex h-11 items-center justify-center rounded-lg bg-[#25D366] px-5 text-sm font-semibold text-white transition hover:bg-[#1ebe5b]"
+                className="inline-flex h-11 items-center justify-center rounded-control bg-accent px-5 text-sm font-semibold text-on-accent transition hover:bg-accent-strong"
                 href={`https://wa.me/${supportWhatsapp}?text=${encodeURIComponent(message)}`}
                 rel="noopener noreferrer"
                 target="_blank"
@@ -185,7 +193,7 @@ function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: Tr
                 Contact us on WhatsApp
               </a>
             ) : supportEmail ? (
-              <a className="text-sm font-semibold text-[#196E19] underline" href={`mailto:${supportEmail}`}>
+              <a className="text-sm font-semibold text-accent underline" href={`mailto:${supportEmail}`}>
                 Email {supportEmail}
               </a>
             ) : null}
@@ -198,44 +206,32 @@ function StoreTrialExpired({ restaurantName, supportWhatsapp, supportEmail }: Tr
 
 function StoreNotFound() {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4">
-      <Card className="w-full max-w-xl border-[#d9e4d6]">
-        <CardHeader>
-          <CardTitle className="text-3xl text-[#141e17]">Store not found</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
-          <p>The requested restaurant store could not be found.</p>
-          <p>Please check the URL or use a valid restaurant link.</p>
-        </CardContent>
-      </Card>
-    </div>
+    <StoreMessage testId="store-not-found" title="We couldn't find this restaurant">
+      <p>The link may be incomplete or out of date.</p>
+      <p>Ask the restaurant for its ordering link, or scan its QR code again.</p>
+    </StoreMessage>
   )
 }
 
 function StoreLoadError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4">
-      <Card className="w-full max-w-xl border-amber-200 bg-white">
-        <CardHeader>
-          <CardTitle className="text-3xl text-amber-700">Store temporarily unavailable</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-[#59635a]">
-          <p>We couldn&apos;t load this restaurant right now. Please try again.</p>
-          <Button onClick={onRetry} className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl">
-            Try Again
-          </Button>
-        </CardContent>
-      </Card>
-    </div>
+    <StoreMessage
+      actions={<Button onClick={onRetry}>Try Again</Button>}
+      testId="store-load-error"
+      title="We couldn't load the menu"
+      tone="warning"
+    >
+      <p>Check your connection and try again.</p>
+    </StoreMessage>
   )
 }
 
 function TableQrValidationLoading() {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-      <Card className="w-full max-w-md border-[#d9e4d6] bg-white">
-        <CardContent className="flex items-center justify-center gap-3 py-12 text-sm text-slate-700">
-          <div className="w-5 h-5 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
+    <div className="flex min-h-svh items-center justify-center px-4 bg-counter">
+      <Card className="w-full max-w-md border-line bg-paper">
+        <CardContent className="flex items-center justify-center gap-3 py-12 text-sm text-ink">
+          <div className="w-5 h-5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
           <span>Verifying table...</span>
         </CardContent>
       </Card>
@@ -255,21 +251,21 @@ function invalidTableQrMessage(code?: string) {
 
 function InvalidTableQr({ temporary, onRetry, code }: { temporary: boolean; onRetry: () => void; code?: string }) {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-      <Card className="w-full max-w-md border-rose-200 bg-white">
+    <div className="flex min-h-svh items-center justify-center px-4 bg-counter">
+      <Card className="w-full max-w-md border-danger/30 bg-paper">
         <CardHeader>
-          <CardTitle className="text-xl text-rose-700">
+          <CardTitle className="text-xl text-danger">
             {temporary ? "Unable to verify table QR" : "Invalid table QR"}
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4 text-sm text-slate-600">
+        <CardContent className="space-y-4 text-sm text-ink-muted">
           <p>
             {temporary
               ? "We couldn't verify this table right now. Please try again."
               : invalidTableQrMessage(code)}
           </p>
           {temporary && (
-            <Button onClick={onRetry} className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl">
+            <Button onClick={onRetry} className="w-full">
               Try Again
             </Button>
           )}
@@ -282,11 +278,13 @@ function InvalidTableQr({ temporary, onRetry, code }: { temporary: boolean; onRe
 function LiveOrderTrackingRoute({
   currencyLabel,
   restaurantName,
+  restaurantPhone,
   tableNumber,
   searchParams,
 }: {
   currencyLabel: string
   restaurantName?: string
+  restaurantPhone?: string
   tableNumber?: string | null
   isDineInMode: boolean
   searchParams: URLSearchParams
@@ -341,35 +339,48 @@ function LiveOrderTrackingRoute({
     }
   }, [activeOrderId, trackingToken])
 
+  async function sendReceipt(file: File) {
+    let result: { paymentStatus: string }
+    try {
+      result = await uploadPaymentReceipt(activeOrderId, trackingToken, file)
+    } catch (err) {
+      // Already under review or already verified: the page is out of date, so refresh it, then still tell the customer.
+      if (err instanceof StorefrontApiError && (err.code === "RECEIPT_ALREADY_SUBMITTED" || err.code === "PAYMENT_ALREADY_VERIFIED")) {
+        try {
+          setOrderData(await fetchOrderStatus(activeOrderId, trackingToken))
+        } catch {
+          // the next poll refreshes it
+        }
+      }
+      throw err
+    }
+    // Show the new state at once, then take the server's word for it.
+    setOrderData((current) => (current ? { ...current, paymentStatus: result.paymentStatus || "verification_pending", paymentRejectionReason: null } : current))
+    try {
+      setOrderData(await fetchOrderStatus(activeOrderId, trackingToken))
+    } catch {
+      // the next poll refreshes it
+    }
+  }
+
   if (loading) {
-    return (
-      <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-        <div className="flex items-center gap-2 text-sm text-slate-700">
-          <div className="w-5 h-5 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
-          <span>Fetching real-time order status...</span>
-        </div>
-      </div>
-    )
+    return <StorefrontLoading restaurantName={restaurantName} />
   }
 
   if (error || !orderData) {
     return (
-      <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
-        <Card className="w-full max-w-md border-rose-200 bg-white">
-          <CardHeader>
-            <CardTitle className="text-xl text-rose-700">Order Not Found</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4 text-slate-600 text-sm">
-            <p>Order could not be found or tracking link is invalid.</p>
-            <Button
-              onClick={() => navigate(withTenantQuery("/", searchParams))}
-              className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl"
-            >
-              Return to Store Menu
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <StoreMessage
+        actions={
+          <Button onClick={() => navigate(withTenantQuery("/", searchParams))} type="button">
+            Return to Store Menu
+          </Button>
+        }
+        restaurant={{ name: restaurantName, phone: restaurantPhone }}
+        testId="order-not-found"
+        title="We could not find this order"
+      >
+        <p>The tracking link may be incomplete or out of date. Go back to the menu, or call the restaurant with your order number.</p>
+      </StoreMessage>
     )
   }
 
@@ -383,7 +394,6 @@ function LiveOrderTrackingRoute({
   }))
 
   const isDineIn = orderData.fulfillmentType === "dine_in"
-  const isPickup = orderData.fulfillmentType === "pickup"
   const displayTable = orderData.tableNumber || tableNumber
 
   return (
@@ -402,18 +412,16 @@ function LiveOrderTrackingRoute({
       onMobileTabChange={(tab) => {
         if (tab === "menu") navigate(withTenantQuery("/", searchParams))
       }}
-      onWhatsAppConfirmation={() => undefined}
       orderId={`#${orderData.orderNumber}`}
+      placedAt={orderData.placedAt}
+      restaurantName={restaurantName}
+      restaurantPhone={restaurantPhone}
       paymentMethod={orderData.paymentMethod}
       paymentStatus={orderData.paymentStatus}
+      paymentRejectionReason={orderData.paymentRejectionReason}
+      paymentInstructions={orderData.paymentInstructions}
+      onUploadReceipt={trackingToken ? sendReceipt : undefined}
       riderEtaValue={isDineIn ? "" : ""}
-      trackingSteps={isPickup ? [
-        { id: "pending_confirmation", label: "Order Received", description: "Order received by restaurant" },
-        { id: "confirmed", label: "Order Confirmed", description: "Restaurant confirmed your order" },
-        { id: "preparing", label: "Preparing", description: "Kitchen is preparing your order" },
-        { id: "ready", label: "Ready for Pickup", description: "Your order is ready at the counter" },
-        { id: "completed", label: "Picked Up / Completed", description: "Order completed" },
-      ] : undefined}
       status={trackingStatus.status}
       successMessage={
         isDineIn
@@ -440,6 +448,8 @@ function StoreApp() {
   const [selectedDeal, setSelectedDeal] = useState<MenuDeal | null>(null)
   const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup" | "dine_in">("delivery")
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
+  // Why the last Place Order did not go through, shown next to the button (never in a browser pop-up box).
+  const [orderError, setOrderError] = useState<string | null>(null)
   const [tableQrValidation, setTableQrValidation] = useState<TableQrValidation | null>(null)
   const [tableQrRetry, setTableQrRetry] = useState(0)
   const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "ordering" | "recovery" | "ended">("idle")
@@ -452,6 +462,14 @@ function StoreApp() {
 
   const initialSlug = useMemo(() => getStoreSlug(), [])
   const [currentSlug, setCurrentSlug] = useState(initialSlug)
+  // The delivery area the customer chose (remembered on this device, per restaurant).
+  const [deliveryArea, setDeliveryArea] = useState(() => {
+    try {
+      return window.localStorage.getItem(`op:delivery-area:${initialSlug}`) ?? ""
+    } catch {
+      return ""
+    }
+  })
   const [isResolvingHost, setIsResolvingHost] = useState(!initialSlug)
 
   // Read table ordering params from QR code URL
@@ -469,6 +487,14 @@ function StoreApp() {
         : "validating"
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
+  // The table's orders that are still going, for the "orders in progress" card on the menu.
+  const ordersInProgress = useMemo(() => {
+    const open = (tableHubData?.orders ?? []).filter((order) => !["completed", "cancelled", "rejected", "delivered", "paid"].includes(String(order.status).toLowerCase()))
+    if (!open.length) return undefined
+    const numbers = open.slice(0, 3).map((order) => `#${order.orderNumber}`)
+
+    return { count: open.length, summary: open.length > 3 ? `${numbers.join(", ")} and ${open.length - 3} more` : numbers.join(", ") }
+  }, [tableHubData])
   const lastTrackedOrderId = isDineInMode ? "" : getLastTrackedOrderId(currentSlug)
 
   // Keep the cart across a page refresh. Restoring waits for the fresh catalog so
@@ -492,6 +518,17 @@ function StoreApp() {
     else clearCart(currentSlug, tableNumber)
   }, [cartItems, cartScopeKey, currentSlug, hydratedCartScope, tableNumber])
 
+  const deliveryZones = storeCatalog?.restaurant.deliveryZones
+  // An area the restaurant no longer serves is not treated as chosen.
+  const chosenDeliveryArea = (deliveryZones ?? []).some((zone) => zone.name === deliveryArea) ? deliveryArea : ""
+  useEffect(() => {
+    try {
+      if (deliveryArea) window.localStorage.setItem(`op:delivery-area:${currentSlug}`, deliveryArea)
+      else window.localStorage.removeItem(`op:delivery-area:${currentSlug}`)
+    } catch {
+      // not remembered: the customer simply chooses again next time
+    }
+  }, [currentSlug, deliveryArea])
   const documentTitle = storeCatalog?.restaurant.name
     ? isDineInMode && tableNumber
       ? `Table ${tableNumber} | ${storeCatalog.restaurant.name}`
@@ -506,9 +543,19 @@ function StoreApp() {
     }
   }, [documentTitle])
 
+  // The restaurant's own look (accent, font, corners). Until the server sends a theme every store uses OrderPilot's default.
+  useEffect(() => {
+    applyTheme(readThemeFromPayload(storeCatalog))
+  }, [storeCatalog])
+
   // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
   // uploaded logo gets no icon at all, never a default one.
   const faviconUrl = storeCatalog?.restaurant.imageUrl?.trim() || null
+  // Remember the logo and name so the next visit's loading screen can show them straight away.
+  const brandName = storeCatalog?.restaurant.name
+  useEffect(() => {
+    if (currentSlug && brandName) saveBrand(currentSlug, { name: brandName, logoUrl: faviconUrl })
+  }, [currentSlug, brandName, faviconUrl])
   useEffect(() => {
     if (!faviconUrl) return
     const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
@@ -524,6 +571,21 @@ function StoreApp() {
       else link.setAttribute("type", previousType)
     }
   }, [faviconUrl])
+
+  // After a refresh, bring back the Delivery / Pick-up choice the customer made. Never for a table visit.
+  const restoredModeFor = useRef("")
+  useEffect(() => {
+    if (!currentSlug || tableNumber || restoredModeFor.current === currentSlug) return
+    restoredModeFor.current = currentSlug
+    const mode = loadCheckoutDraft(currentSlug)?.mode
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (mode) setFulfillmentMode(mode)
+  }, [currentSlug, tableNumber])
+  function chooseFulfillmentMode(mode: "delivery" | "pickup") {
+    setFulfillmentMode(mode)
+    setOrderError(null)
+    if (currentSlug && !isDineInMode) saveCheckoutDraft(currentSlug, { mode })
+  }
 
   const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
     if (isDineInMode) return "dine_in"
@@ -676,13 +738,23 @@ function StoreApp() {
     const credential = getTableSessionCredential(currentSlug, tableNumber)
     if (!credential) return
     let active = true
+    // After a "too many requests" answer the poll quietly skips a growing number of ticks (10 s each, at most 60 s) and
+    // then carries on; the Hub stays as it was and nothing is shown to the guest.
+    let skipTicks = 0
+    let backoffTicks = 0
     const refresh = async () => {
       if (document.visibilityState !== "visible") return
       try {
         const data = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+        backoffTicks = 0
         if (active) setTableHubData(data)
       } catch (error) {
         if (!active) return
+        if (error instanceof StorefrontApiError && error.status === 429) {
+          backoffTicks = Math.min(backoffTicks === 0 ? 1 : backoffTicks * 2, 6)
+          skipTicks = backoffTicks
+          return
+        }
         const expired = trialExpiredInfoFrom(error)
         if (expired) {
           setTrialExpired(expired)
@@ -695,7 +767,14 @@ function StoreApp() {
         }
       }
     }
-    const interval = window.setInterval(() => void refresh(), 5000)
+    const tick = () => {
+      if (skipTicks > 0) {
+        skipTicks -= 1
+        return
+      }
+      void refresh()
+    }
+    const interval = window.setInterval(tick, TABLE_HUB_POLL_MS)
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") void refresh()
     }
@@ -868,6 +947,9 @@ function StoreApp() {
 
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string; deliveryAddress: string }
+    /** The delivery area picked in the checkout list. */
+    area?: string
+    /** The method code the customer chose ("cod", "jazzcash", "easypaisa", "bank_transfer"). */
     paymentMethod?: string
     notes?: string
   }) {
@@ -875,10 +957,11 @@ function StoreApp() {
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
     if (cartReviewRequired) return
 
+    setOrderError(null)
     setIsSubmittingOrder(true)
 
     try {
-      const paymentMethod = "cod"
+      const paymentMethod = orderData?.paymentMethod || "cod"
       const orderItems = cartItems.map((item) => {
         const customItem = item as typeof item & {
           variantId?: string
@@ -934,6 +1017,7 @@ function StoreApp() {
         customer_name: orderData?.customer?.fullName?.trim() || undefined,
         customer_phone: orderData?.customer?.phone?.trim() || undefined,
         delivery_address: effectiveFulfillmentMode === "delivery" ? orderData?.customer?.deliveryAddress?.trim() || undefined : undefined,
+        ...(effectiveFulfillmentMode === "delivery" && orderData?.area ? { area: orderData.area } : {}),
         payment_method: paymentMethod, items: orderItems,
         ...(orderNote ? { notes: orderNote } : {}),
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
@@ -956,6 +1040,8 @@ function StoreApp() {
       checkoutAttemptRef.current = { fingerprint: null, idempotencyKey: null }
       setCartReviewRequired(false)
       setCartItems([])
+      // The note belonged to this order; the choice and contact details are kept for the next one.
+      if (!isDineInMode) saveCheckoutDraft(currentSlug, { note: "" })
       if (result.tableSession) {
         const activeTable = tableNumber || ""
         saveTableSessionCredential(currentSlug, activeTable, result.tableSession.id, result.tableSession.token)
@@ -978,7 +1064,19 @@ function StoreApp() {
         } catch {
           // ignore error
         }
-        alert(err.message || "The selected service channel is currently disabled for this restaurant.")
+        setOrderError(err.message || "The selected service channel is currently disabled for this restaurant.")
+        return
+      }
+      if (err instanceof StorefrontApiError && err.code === "PAYMENT_METHOD_INVALID") {
+        // The owner switched that method off or it is not set up: reload what is offered so the customer can pick another.
+        try {
+          const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
+          setStoreCatalog(refreshedCatalog)
+          setTenantState("active")
+        } catch {
+          // ignore error
+        }
+        setOrderError(err.message || "That payment method is not available right now. Choose another way to pay.")
         return
       }
       if (err instanceof StorefrontApiError && err.code === "CART_CHANGED") {
@@ -1015,13 +1113,24 @@ function StoreApp() {
         setTrialExpired(expiredWhileOrdering)
         return
       }
+      if (err instanceof StorefrontApiError && err.code === "ONLINE_ORDERING_PAUSED") {
+        // The menu was older than the pause: re-read it so the page shows the pause, and keep the cart for later.
+        try {
+          setStoreCatalog(await fetchStorefrontMenu(currentSlug))
+          setTenantState("active")
+        } catch {
+          // the refusal below still explains it
+        }
+        setOrderError(err.message || ONLINE_ORDERING_PAUSED_FALLBACK)
+        return
+      }
       if (err instanceof StorefrontApiError && err.code === "RESTAURANT_CLOSED") {
-        alert("The restaurant is closed right now, so your order was not placed.")
+        setOrderError("The restaurant is closed right now, so your order was not placed.")
         return
       }
       const errorObj = err as { message?: string }
       console.error("Order placement failed:", err)
-      alert(errorObj.message || "Order placement failed. Please try again.")
+      setOrderError(errorObj.message || "Order placement failed. Please try again.")
     } finally {
       setIsSubmittingOrder(false)
     }
@@ -1030,33 +1139,47 @@ function StoreApp() {
   if (trialExpired) return <StoreTrialExpired {...trialExpired} />
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
   if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
-  if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
-  if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
+  const visitBrand = tableVisitState === "ended" || tableVisitState === "recovery" ? (storeCatalog?.restaurant ? { name: storeCatalog.restaurant.name, logoUrl: storeCatalog.restaurant.imageUrl } : currentSlug ? readBrand(currentSlug) : null) : null
+  if (tableVisitState === "ended") return (
+    <TableVisitMessage logoUrl={visitBrand?.logoUrl} restaurantName={visitBrand?.name} testId="table-visit-ended" title="Table visit ended">
+      <p>Thanks for dining with us.</p>
+      <p>Scan the table QR again to start a new visit.</p>
+    </TableVisitMessage>
+  )
+  if (tableVisitState === "recovery") {
+    return isSanitizedTableVisit ? (
+      <TableVisitMessage logoUrl={visitBrand?.logoUrl} restaurantName={visitBrand?.name} testId="table-in-use" title={`Table ${tableNumber} visit unavailable`}>
+        <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p>
+      </TableVisitMessage>
+    ) : (
+      <TableVisitMessage
+        actions={<Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button>}
+        logoUrl={visitBrand?.logoUrl}
+        restaurantName={visitBrand?.name}
+        testId="table-in-use"
+        title={`Table ${tableNumber} is in use`}
+      >
+        <p>Someone is already ordering at this table. If you are sitting here, please ask a staff member to help you. Otherwise scan the QR of another table.</p>
+      </TableVisitMessage>
+    )
+  }
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} code={tableQrValidation?.code} />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {
     return <InvalidTableQr temporary onRetry={() => setTableQrRetry((count) => count + 1)} />
   }
   if (tenantState === "loading") {
-    return (
-      <div className="flex min-h-svh items-center justify-center px-4">
-        <Card className="w-full max-w-xl border-[#d9e4d6]">
-          <CardHeader>
-            <CardTitle className="text-3xl text-[#141e17]">Resolving tenant</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-[#59635a]">
-            <p>Hostname: {window.location.hostname || "localhost"}</p>
-            <p>Matching the public store against the route contract.</p>
-          </CardContent>
-        </Card>
-      </div>
-    )
+    const brand = readBrand(currentSlug)
+    return <StorefrontLoading logoUrl={storeCatalog?.restaurant.imageUrl ?? brand?.logoUrl} restaurantName={storeCatalog?.restaurant.name ?? brand?.name} />
   }
 
   // Only delivery/pickup web ordering is paused by opening hours. Table (dine-in)
   // guests are never blocked, and isOpen === null (hours not set) is not "closed".
   const isOrderingClosed = !isDineInMode && storeCatalog?.restaurant.isOpen === false
-  if (tenantState === "unavailable") return <StoreUnavailable />
+  // Phase 8: the server may pause new orders of this channel (commercial access policy). Display only: the server decides.
+  const orderingPausedMessage = onlineOrderingPausedMessage(storeCatalog?.restaurant.onlineOrdering, isDineInMode)
+  const isOrderingBlocked = isOrderingClosed || orderingPausedMessage !== null
+  if (tenantState === "unavailable") return <StoreUnavailable restaurant={storeCatalog?.restaurant} />
   if (tenantState === "not_found") return <StoreNotFound />
   if (tenantState === "error") return <StoreLoadError onRetry={() => {
     setTenantState("loading")
@@ -1072,7 +1195,7 @@ function StoreApp() {
           element={
             <>
               {cartReviewRequired && (
-                <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 border-b border-warning/30 bg-warning-soft px-4 py-3 text-sm text-ink">
                   <span>One or more items changed since you opened the menu. Please review your cart.</span>
                   <span className="flex shrink-0 gap-2">
                     <Button type="button" variant="outline" onClick={() => navigate(withTenantQuery("/checkout", searchParams))}>
@@ -1084,25 +1207,8 @@ function StoreApp() {
                   </span>
                 </div>
               )}
-              {/* Dine-in table banner */}
-              {isDineInMode && (
-                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md tracking-wide">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
-                  <span>{`DINE-IN • TABLE ${tableNumber}`}</span>
-                  {isSessionOrdering && (
-                    <Button
-                      className="ml-2 h-8 border-white/60 bg-transparent px-3 text-white hover:bg-white/15 hover:text-white"
-                      onClick={() => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) }}
-                      type="button"
-                      variant="outline"
-                    >
-                      Back to My Table
-                    </Button>
-                  )}
-                </div>
-              )}
               {cartLimitMessage && (
-                <div className="mx-auto max-w-7xl px-4 pt-3 text-center text-sm font-medium text-amber-700">
+                <div className="mx-auto max-w-7xl px-4 pt-3 text-center text-sm font-medium text-warning">
                   {cartLimitMessage}
                 </div>
               )}
@@ -1136,6 +1242,11 @@ function StoreApp() {
                 }}
                 onCheckout={() => navigate(withTenantQuery("/checkout", searchParams))}
                 onTrackLastOrder={lastTrackedOrderId ? () => navigate(`/order/${lastTrackedOrderId}/track`) : undefined}
+                onViewOrders={isSessionOrdering ? () => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) } : undefined}
+                ordersInProgress={isSessionOrdering ? ordersInProgress : undefined}
+                deliveryArea={chosenDeliveryArea}
+                deliveryZones={deliveryZones}
+                onDeliveryAreaChange={setDeliveryArea}
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
@@ -1147,7 +1258,8 @@ function StoreApp() {
                 tax={0}
               />
               <CustomerDealDialog
-                orderingClosed={isOrderingClosed}
+                closedTitle={orderingPausedMessage ?? undefined}
+                orderingClosed={isOrderingBlocked}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deal={selectedDeal as DealDetails | null}
                 key={selectedDeal?.id ?? "deal-dialog-closed"}
@@ -1185,7 +1297,8 @@ function StoreApp() {
                 open={Boolean(selectedDeal)}
               />
               <CustomerProductCustomizationDialog
-                orderingClosed={isOrderingClosed}
+                closedTitle={orderingPausedMessage ?? undefined}
+                orderingClosed={isOrderingBlocked}
                 basePrice={selectedProduct?.price ?? 0}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 extras={selectedProduct?.addOns ?? []}
@@ -1257,6 +1370,8 @@ function StoreApp() {
             <CustomerCheckoutPage
               activeMobileTab="cart"
               bankDetails={storeCatalog?.restaurant.bankDetails ?? undefined}
+              paymentInstructions={storeCatalog?.restaurant.paymentInstructions}
+              paymentMethods={storeCatalog?.restaurant.paymentMethods}
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               deliveryFee={effectiveFulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0}
               initialCustomerDetails={{
@@ -1268,17 +1383,28 @@ function StoreApp() {
               isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
               isRestaurantClosed={isOrderingClosed}
+              orderingPausedMessage={orderingPausedMessage}
               isWebOrderingDisabled={!isDineInMode && (
                 (storeCatalog?.restaurant.deliveryEnabled === false && storeCatalog?.restaurant.takeawayEnabled === false) ||
                 (effectiveFulfillmentMode === "delivery" && storeCatalog?.restaurant.deliveryEnabled === false) ||
                 (effectiveFulfillmentMode === "pickup" && storeCatalog?.restaurant.takeawayEnabled === false)
               )}
               fulfillmentMode={effectiveFulfillmentMode}
+              deliveryArea={chosenDeliveryArea}
+              deliveryZones={deliveryZones}
+              onDeliveryAreaChange={setDeliveryArea}
+              onFulfillmentModeChange={chooseFulfillmentMode}
+              draftSlug={isDineInMode || isSessionOrdering ? undefined : currentSlug}
+              orderError={orderError}
+              onDismissOrderError={() => setOrderError(null)}
+              restaurantAddress={storeCatalog?.restaurant.address}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
+              restaurantName={storeCatalog?.restaurant.name}
               items={checkoutItems}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))
               }}
-              onDeliveryQuote={(address) => fetchStorefrontDeliveryQuote(currentSlug, address)}
+              onDeliveryQuote={(address, area) => fetchStorefrontDeliveryQuote(currentSlug, address, area)}
               onPlaceOrder={handlePlaceOrder}
               tableNumber={tableNumber || undefined}
               tax={0}
@@ -1292,6 +1418,7 @@ function StoreApp() {
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
               restaurantName={storeCatalog?.restaurant.name}
+              restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}
               tableNumber={tableNumber}
             />
@@ -1304,13 +1431,14 @@ function StoreApp() {
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
               restaurantName={storeCatalog?.restaurant.name}
+              restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}
               tableNumber={tableNumber}
             />
           }
           path="/order/:publicOrderId/success"
         />
-        <Route element={<StoreUnavailable />} path="/store-unavailable" />
+        <Route element={<StoreUnavailable restaurant={storeCatalog?.restaurant} />} path="/store-unavailable" />
         <Route element={<StoreNotFound />} path="/store-not-found" />
         <Route
           element={
@@ -1321,7 +1449,7 @@ function StoreApp() {
                 </CardHeader>
                 <CardContent className="flex flex-wrap gap-3">
                   <Link
-                    className="inline-flex h-10 items-center justify-center rounded-lg bg-[#196E19] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#145c14]"
+                    className="inline-flex h-10 items-center justify-center rounded-control bg-accent px-4 py-2 text-sm font-medium text-on-accent transition hover:bg-accent-strong"
                     to="/"
                   >
                     Menu

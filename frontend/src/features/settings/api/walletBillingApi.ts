@@ -1,4 +1,4 @@
-import { apiClient } from '../../../api/http';
+import { apiBlob, apiClient } from '../../../api/http';
 import { decimalToMinor, type CommercialReceivingAccount } from './commercialBillingApi';
 
 export { decimalToMinor };
@@ -27,7 +27,30 @@ export interface WalletTopUp {
   rejection_reason: string | null;
   reversed_at: string | null;
   reversal_reason: string | null;
+  /** Phase 8: true only when a proof file is recorded; the file itself is served by an owner/manager-only endpoint. */
+  has_proof?: boolean;
 }
+
+/** One ledger row of the restaurant's own wallet (Phase 8 adds the restaurant's own references). Amounts in paisa. */
+export interface WalletLedgerRow {
+  id: string;
+  type: 'credit' | 'reservation' | 'reservation_adjustment' | 'debit' | 'release' | 'reversal' | string;
+  amount_minor: number;
+  balance_delta_minor: number;
+  reserved_delta_minor: number;
+  balance_after_minor: number;
+  currency: string;
+  source_type: 'wallet_topup' | 'restaurant_order' | 'addon_purchase' | string;
+  source_id: string;
+  order_number?: string | null;
+  reference?: string | null;
+  reverses_transaction_id?: string | null;
+  reason: string | null;
+  created_at: string | null;
+}
+
+export type WalletLedgerKind = 'all' | 'commissions' | 'topups' | 'holds' | 'addons';
+export type PageMeta = { current_page: number; last_page: number; per_page: number; total: number };
 
 interface ApiResponse<T> {
   data: T;
@@ -42,6 +65,9 @@ export interface SubmitWalletTopUpInput {
   file: File;
   notes?: string;
 }
+
+/** The largest single top-up the server accepts (PKR 1,000,000, in paisa). */
+export const TOPUP_MAX_MINOR = 100_000_000;
 
 /** The proof the backend accepts: one file of at most 10 MB, as an image or a PDF. */
 export const TOPUP_PROOF_MAX_BYTES = 10 * 1024 * 1024;
@@ -72,6 +98,14 @@ export const walletBillingApi = {
     const response = await apiClient<ApiResponse<WalletTopUp[]>>(`/billing/wallet/topups?page=${page}&per_page=10`);
     return { data: response.data, meta: response.meta || { current_page: page, last_page: page, per_page: 10, total: response.data.length } };
   },
+
+  getTransactions: async (page = 1, kind: WalletLedgerKind = 'all', perPage = 20): Promise<{ data: WalletLedgerRow[]; meta: PageMeta }> => {
+    const response = await apiClient<ApiResponse<WalletLedgerRow[]>>(`/billing/wallet/transactions?page=${page}&per_page=${perPage}&kind=${kind}`);
+    return { data: response.data, meta: response.meta || { current_page: page, last_page: page, per_page: perPage, total: response.data.length } };
+  },
+
+  /** The proof file of one of this restaurant's own top-ups (authorized server-side; 404 when the file is not available). */
+  getTopUpProof: (topUpId: string): Promise<Blob> => apiBlob(`/billing/wallet/topups/${encodeURIComponent(topUpId)}/proof`),
 
   getReceivingAccounts: async (): Promise<CommercialReceivingAccount[]> =>
     (await apiClient<ApiResponse<CommercialReceivingAccount[]>>('/billing/receiving-accounts')).data,

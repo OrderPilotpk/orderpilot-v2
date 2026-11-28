@@ -19,7 +19,7 @@ const baseOrder: KitchenOrder = {
 
 describe('Kitchen preparation policy', () => {
   it('defines exactly To Prepare, Preparing, and Ready lanes', () => {
-    expect(KITCHEN_LANES.map((lane) => lane.label)).toEqual(['To Prepare', 'Preparing', 'Ready']);
+    expect(KITCHEN_LANES.map((lane) => lane.label)).toEqual(['To prepare', 'Preparing', 'Ready']);
   });
 
   it('maps only confirmed, preparing, and ready orders to the kitchen', () => {

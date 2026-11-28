@@ -31,14 +31,14 @@ export function SupportTicketModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-brand-border flex flex-col max-h-[90vh] space-y-4">
+      <div className="bg-paper rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-brand-border flex flex-col max-h-[90vh] space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
           <div>
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs font-bold text-brand-primary">{ticket.ticketNumber}</span>
               <StatusBadge status={ticket.status} />
-              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+              <span className="text-xs font-bold px-2 py-0.5 rounded bg-counter text-ink">
                 {ticket.priority} priority
               </span>
             </div>
@@ -60,10 +60,10 @@ export function SupportTicketModal({
               <button
                 key={st}
                 onClick={() => onUpdateStatus(ticket.id, st)}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize border transition-all ${
+                className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize border transition-colors ${
                   ticket.status === st
                     ? 'bg-brand-navy text-white border-brand-navy'
-                    : 'bg-white text-brand-slate hover:bg-brand-bg border-brand-border'
+                    : 'bg-paper text-brand-slate hover:bg-brand-bg border-brand-border'
                 }`}
               >
                 {st.replace('_', ' ')}
@@ -80,12 +80,12 @@ export function SupportTicketModal({
               <div
                 key={m.id}
                 className={`flex gap-3 p-3.5 rounded-xl text-xs ${
-                  isAdmin ? 'bg-purple-50 border border-purple-200/80 ml-6' : 'bg-white border border-brand-border/80 mr-6'
+                  isAdmin ? 'bg-counter border border-line ml-6' : 'bg-paper border border-brand-border/80 mr-6'
                 }`}
               >
                 <div
                   className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-white shrink-0 ${
-                    isAdmin ? 'bg-purple-600' : 'bg-brand-navy'
+                    isAdmin ? 'bg-accent' : 'bg-brand-navy'
                   }`}
                 >
                   {isAdmin ? 'SA' : m.senderName.charAt(0)}
@@ -95,7 +95,7 @@ export function SupportTicketModal({
                     <span className="font-bold text-brand-navy">
                       {m.senderName} ({m.senderRole})
                     </span>
-                    <span className="text-[11px] text-brand-muted">{m.timestamp}</span>
+                    <span className="text-xs text-brand-muted">{m.timestamp}</span>
                   </div>
                   <p className="text-brand-slate whitespace-pre-wrap leading-relaxed">{m.message}</p>
                 </div>
@@ -115,7 +115,7 @@ export function SupportTicketModal({
           />
           <button
             type="submit"
-            className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs flex items-center gap-1.5 shrink-0"
+            className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl flex items-center gap-1.5 shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
             Send Reply

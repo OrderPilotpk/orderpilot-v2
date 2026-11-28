@@ -325,7 +325,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
 
     // Check rendered tab buttons
     const tabButtons = Array.from(container.querySelectorAll('button')).filter((b) =>
-      ['Overview', 'Users', 'WhatsApp', 'AI & Knowledge', 'Plan & Access', 'Activity', 'Settings'].includes(
+      ['Overview', 'Users', 'WhatsApp', 'AI and knowledge', 'Plan and access', 'Activity', 'Settings'].includes(
         b.textContent?.trim() || ''
       )
     );
@@ -335,8 +335,8 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
       'Overview',
       'Users',
       'WhatsApp',
-      'AI & Knowledge',
-      'Plan & Access',
+      'AI and knowledge',
+      'Plan and access',
       'Activity',
       'Settings',
     ]);
@@ -458,11 +458,21 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     expect(container.textContent).toContain('Fees This Week');
     expect(container.textContent).toContain('Amount Due');
 
-    const financeCta = container.querySelector('a[href*="/admin/finance?section=restaurants"]');
+    // Accrued fees are not debt; weekly dues are separate and survive a mode change; wallet money is not fees.
+    const hint = (id: string) => container.querySelector(`[data-testid="${id}"]`)?.textContent ?? '';
+    expect(container.textContent).toContain('An accrued fee is not necessarily unpaid.');
+    expect(hint('b360-fees-hint')).toContain('not necessarily unpaid');
+    expect(hint('b360-due-hint')).toContain('Unpaid finalized weekly bills only');
+    const note = hint('b360-billing-note');
+    expect(note).toContain('even after a restaurant moves to prepaid billing');
+    expect(note).toContain('wallet top-ups are the restaurant');
+    expect(note).toContain('not fees');
+    expect(note).toContain('wallet commissions collected');
+
+    // The CTA opens the restaurant's full-page financial profile.
+    const financeCta = container.querySelector('a[href*="/admin/finance/restaurants/"]');
     expect(financeCta).not.toBeNull();
-    expect(financeCta?.getAttribute('href')).toBe(
-      '/admin/finance?section=restaurants&business_id=biz-1&detail_tab=overview'
-    );
+    expect(financeCta?.getAttribute('href')).toBe('/admin/finance/restaurants/biz-1');
   });
 
   it('proves no Change Pricing / Finalize Statement / Record Payment actions exist in Business360', async () => {
@@ -511,7 +521,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     await renderComponent(['/admin/businesses/biz-1']);
 
     const viewAsBizBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('View as Business')
+      (b) => b.textContent?.includes('View as business')
     );
     expect(viewAsBizBtn).toBeDefined();
 
@@ -531,7 +541,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     await renderComponent(['/admin/businesses/biz-1']);
 
     const viewAsBizBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.includes('View as Business')
+      (b) => b.textContent?.includes('View as business')
     );
 
     await act(async () => {
@@ -560,7 +570,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     await renderComponent(['/admin/businesses/biz-1']);
 
     const moreBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('More Actions')
+      b.textContent?.includes('More actions')
     );
     expect(moreBtn).toBeDefined();
 
@@ -569,7 +579,7 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
       moreBtn?.click();
     });
 
-    expect(container.textContent).toContain('Archive Business');
-    expect(container.textContent).toContain('Delete Permanently');
+    expect(container.textContent).toContain('Archive business');
+    expect(container.textContent).toContain('Delete permanently');
   });
 });

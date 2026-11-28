@@ -376,6 +376,49 @@ class SuperAdminTrialVisibilityTest extends TestCase
         $this->assertContains($activeExpired->id, $alertBizIds);
     }
 
+    public function test_topped_up_business_with_expired_trial_is_not_displayed_as_trial_expired(): void
+    {
+        $unpaid = $this->createBusiness([
+            'name' => 'Unpaid Diner',
+            'trial_ends_at' => now()->subDay(),
+        ]);
+        $paid = $this->createBusiness([
+            'name' => 'Paid Diner',
+            'trial_ends_at' => now()->subDay(),
+        ]);
+
+        \App\Models\BusinessAiBudgetEntry::create([
+            'business_id' => $paid->id,
+            'entry_type' => \App\Models\BusinessAiBudgetEntry::ENTRY_TYPE_TOP_UP,
+            'amount_minor' => 500000,
+            'currency' => 'PKR',
+            'created_by_type' => 'superadmin',
+            'created_by_id' => $this->superAdmin->id,
+            'reference' => 'topup-test-1',
+            'idempotency_key' => 'topup-test-1',
+        ]);
+
+        $paidRes = $this->actingAs($this->superAdmin)
+            ->getJson("/api/v1/superadmin/businesses/{$paid->id}");
+        $paidRes->assertStatus(200);
+        $this->assertFalse($paidRes->json('data.is_trial_expired'));
+        $this->assertEquals('active', $paidRes->json('data.status'));
+
+        $unpaidRes = $this->actingAs($this->superAdmin)
+            ->getJson("/api/v1/superadmin/businesses/{$unpaid->id}");
+        $this->assertTrue($unpaidRes->json('data.is_trial_expired'));
+        $this->assertEquals('trial_expired', $unpaidRes->json('data.status'));
+
+        $expiredList = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/businesses?status=trial_expired');
+        $ids = collect($expiredList->json('data.data'))->pluck('id')->all();
+        $this->assertContains($unpaid->id, $ids);
+        $this->assertNotContains($paid->id, $ids);
+
+        // Access control is untouched: model-level trial expiry still true.
+        $this->assertTrue($paid->fresh()->isTrialExpired());
+    }
+
     public function test_show_business_returns_is_active_and_authoritative_status_for_expired_trial(): void
     {
         $expiredActive = $this->createBusiness([

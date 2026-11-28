@@ -81,9 +81,9 @@ class WalletOrderIntegrationTest extends TestCase
         $order = RestaurantOrder::findOrFail($created['order_id'] ?? RestaurantOrder::where('order_number', $created['order_number'])->value('id'));
 
         $hold = WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->sole();
-        $this->assertSame([7_500, 'active', 'new'], [$hold->amount_minor, $hold->status, $order->status]);
+        $this->assertSame([10_000, 'active', 'new'], [$hold->amount_minor, $hold->status, $order->status]);
         $this->assertNotNull($hold->pricing_version_id);
-        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 7_500], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 10_000], $this->pick($this->wallet->summary($business->id)));
         $this->assertSame('converted', Cart::withoutGlobalScopes()->where('business_id', $business->id)->value('status'));
 
         $this->advanceToReady($order);
@@ -91,9 +91,9 @@ class WalletOrderIntegrationTest extends TestCase
         app(RestaurantOrderActionService::class)->complete($order->fresh());
 
         $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
-        $this->assertSame(['charged', 7_500], [$entry->billing_status, $entry->fee_amount_minor]);
+        $this->assertSame(['charged', 10_000], [$entry->billing_status, $entry->fee_amount_minor]);
         $this->assertSame((string) $hold->pricing_version_id, (string) $entry->pricing_version_id);
-        $this->assertSame(['balance_minor' => 42_500, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 40_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
         $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
         $this->assertSame('settled', $hold->fresh()->status);
         $this->assertTrue($this->wallet->verifyIntegrity($business->id)['ok']);
@@ -104,13 +104,13 @@ class WalletOrderIntegrationTest extends TestCase
         (new CommercialOrderBillingJob((string) $order->id))->handle(app(CommercialOrderBillingService::class));
         app(CommercialOrderBillingService::class)->process((string) $order->id);
         $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
-        $this->assertSame(42_500, $this->wallet->summary($business->id)['balance_minor']);
+        $this->assertSame(40_000, $this->wallet->summary($business->id)['balance_minor']);
     }
 
     public function test_an_order_the_wallet_cannot_hold_is_not_created_and_the_customer_hears_nothing_financial(): void
     {
         $business = $this->prepaidRestaurant();
-        $this->fund($business, 5_000); // the commission would be 7,500
+        $this->fund($business, 5_000); // the commission would be 10,000
         [$conversationId, $cart] = $this->cartFor($business);
         $orders = RestaurantOrder::count();
 
@@ -120,7 +120,7 @@ class WalletOrderIntegrationTest extends TestCase
         } catch (CommercialOrderRestrictedException $exception) {
             $this->assertStringContainsString('temporarily unavailable', $exception->getMessage());
             $this->assertStringNotContainsStringIgnoringCase('wallet', $exception->getMessage());
-            $this->assertStringNotContainsString('7500', $exception->getMessage());
+            $this->assertStringNotContainsString('10000', $exception->getMessage());
         }
 
         $this->assertSame($orders, RestaurantOrder::count());
@@ -133,7 +133,7 @@ class WalletOrderIntegrationTest extends TestCase
     public function test_orders_competing_for_limited_funds_never_hold_more_than_the_wallet_has(): void
     {
         $business = $this->prepaidRestaurant();
-        $this->fund($business, 25_000); // room for three holds of 7,500
+        $this->fund($business, 30_000); // room for three holds of 10,000
         $granted = 0;
         $refused = 0;
 
@@ -149,7 +149,7 @@ class WalletOrderIntegrationTest extends TestCase
 
         $this->assertSame([3, 5], [$granted, $refused]);
         $this->assertSame(3, RestaurantOrder::count());
-        $this->assertSame(['balance_minor' => 25_000, 'reserved_minor' => 22_500], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 30_000, 'reserved_minor' => 30_000], $this->pick($this->wallet->summary($business->id)));
         $this->assertTrue($this->wallet->verifyIntegrity($business->id)['ok']);
     }
 
@@ -166,7 +166,7 @@ class WalletOrderIntegrationTest extends TestCase
         $this->assertTrue($again['is_duplicate'] ?? $again['idempotent_replay'] ?? true);
         $this->assertSame(1, RestaurantOrder::count());
         $this->assertSame(1, WalletReservation::withoutGlobalScopes()->where('business_id', $business->id)->count());
-        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 7_500], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 10_000], $this->pick($this->wallet->summary($business->id)));
     }
 
     public function test_cancelling_an_order_gives_the_commission_back_once_and_charges_nothing(): void
@@ -209,8 +209,8 @@ class WalletOrderIntegrationTest extends TestCase
         $this->advanceToReady($order);
         app(RestaurantOrderActionService::class)->complete($order->fresh());
 
-        $this->assertSame(7_500, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->value('fee_amount_minor'));
-        $this->assertSame(92_500, $this->wallet->summary($business->id)['balance_minor']);
+        $this->assertSame(10_000, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->value('fee_amount_minor'));
+        $this->assertSame(90_000, $this->wallet->summary($business->id)['balance_minor']);
 
         // The next order is accepted under the new terms.
         $next = $this->orderFrom($this->placeOrder($business, 'Next customer'));
@@ -220,13 +220,13 @@ class WalletOrderIntegrationTest extends TestCase
     public function test_an_order_whose_value_changed_is_resized_at_completion_or_the_completion_is_refused_whole(): void
     {
         $business = $this->prepaidRestaurant();
-        $this->fund($business, 12_000);
-        // The commission of a PKR 1,000 order is 3,000; one bigger order holds 7,500 of the 12,000.
+        $this->fund($business, 17_000);
+        // The commission of a PKR 1,000 order is 5,000 (5%); one bigger order holds 10,000 of the 17,000.
         $small = $this->orderFrom($this->placeOrder($business, 'Small', 1_000));
         $big = $this->orderFrom($this->placeOrder($business, 'Big', 5_000));
-        $this->assertSame(10_500, $this->wallet->summary($business->id)['reserved_minor']);
+        $this->assertSame(15_000, $this->wallet->summary($business->id)['reserved_minor']);
 
-        // The small order grows to PKR 5,000 (commission 7,500, so 4,500 more) but only 1,500 is free.
+        // The small order grows to PKR 5,000 (commission 10,000, so 5,000 more) but only 2,000 is free.
         $this->changeOrderValue($small, 5_000);
         $this->advanceToReady($small);
         try {
@@ -234,19 +234,19 @@ class WalletOrderIntegrationTest extends TestCase
             $this->fail('The completion must be refused.');
         } catch (InvalidArgumentException $exception) {
             $this->assertStringStartsWith('WALLET_SETTLEMENT_FAILED', $exception->getMessage());
-            $this->assertStringNotContainsString('7500', $exception->getMessage());
+            $this->assertStringNotContainsString('10000', $exception->getMessage());
         }
 
         // Nothing changed: still ready, no fee record, no debit, the holds exactly as before.
         $this->assertSame('ready', $small->fresh()->status);
         $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $small->id)->count());
-        $this->assertSame(['balance_minor' => 12_000, 'reserved_minor' => 10_500], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 17_000, 'reserved_minor' => 15_000], $this->pick($this->wallet->summary($business->id)));
 
         // After a top-up the same completion works: the hold grows and the fee is taken in one step.
         $this->fund($business, 10_000);
         app(RestaurantOrderActionService::class)->complete($small->fresh());
-        $this->assertSame(7_500, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $small->id)->value('fee_amount_minor'));
-        $this->assertSame(['balance_minor' => 14_500, 'reserved_minor' => 7_500], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(10_000, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $small->id)->value('fee_amount_minor'));
+        $this->assertSame(['balance_minor' => 17_000, 'reserved_minor' => 10_000], $this->pick($this->wallet->summary($business->id)));
         $this->assertTrue($this->wallet->verifyIntegrity($business->id)['ok']);
         unset($big);
     }
@@ -266,6 +266,36 @@ class WalletOrderIntegrationTest extends TestCase
         $this->assertSame(['charged', 0], [$entry->billing_status, $entry->fee_amount_minor]);
         $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
         $this->assertSame('settled', WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('status'));
+    }
+
+    /**
+     * D1 (billing contract C-2): the price is pinned when the order is CREATED. An order created in the last second of the
+     * trial stays free even when completed later; one created at the trial-end instant (end exclusive) is a paid order.
+     */
+    public function test_the_price_is_pinned_at_creation_on_both_sides_of_the_trial_end_second(): void
+    {
+        $business = $this->prepaidRestaurant(approvedDaysAgo: 0); // trial: 2026-12-01 12:00:00 → 2026-12-15 12:00:00
+        $this->fund($business, 50_000);
+
+        Carbon::setTestNow('2026-12-15 11:59:59');
+        $lastTrialSecond = $this->orderFrom($this->placeOrder($business, 'Last Trial Second'));
+        Carbon::setTestNow('2026-12-15 12:00:00');
+        $firstPaidSecond = $this->orderFrom($this->placeOrder($business, 'First Paid Second'));
+
+        $holds = fn () => WalletReservation::withoutGlobalScopes()->whereIn('source_id', [(string) $lastTrialSecond->id, (string) $firstPaidSecond->id])
+            ->pluck('amount_minor', 'source_id')->map(fn ($v) => (int) $v)->all();
+        $this->assertSame([(string) $lastTrialSecond->id => 0, (string) $firstPaidSecond->id => 10_000], $holds(), 'launch terms: 5%, capped at PKR 100');
+
+        Carbon::setTestNow('2026-12-15 18:00:00');
+        foreach ([$lastTrialSecond, $firstPaidSecond] as $order) {
+            $this->advanceToReady($order);
+            app(RestaurantOrderActionService::class)->complete($order->fresh());
+        }
+
+        $fees = OrderBillingEntry::withoutGlobalScopes()->whereIn('restaurant_order_id', [$lastTrialSecond->id, $firstPaidSecond->id])
+            ->pluck('fee_amount_minor', 'restaurant_order_id')->map(fn ($v) => (int) $v)->all();
+        $this->assertSame([(string) $lastTrialSecond->id => 0, (string) $firstPaidSecond->id => 10_000], $fees);
+        $this->assertSame(['balance_minor' => 40_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
     }
 
     // ---- what stays free or unchanged -----------------------------------------------------------------------------
@@ -356,7 +386,7 @@ class WalletOrderIntegrationTest extends TestCase
         $datePriced->update(['completed_at' => now()->addDay()]);
         OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $datePriced->id)->delete();
         $this->makeDatePricedEntry($datePriced);
-        $this->settings->update(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
+        $this->settings->update(['commission_basis_points' => 600, 'max_fee_minor' => 12_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
 
         [$conversationId, $cart] = $this->cartFor($business);
         $orders = RestaurantOrder::count();
@@ -399,7 +429,7 @@ class WalletOrderIntegrationTest extends TestCase
         }
 
         $this->assertSame('ready', $order->fresh()->status);
-        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 7_500], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 10_000], $this->pick($this->wallet->summary($business->id)));
         $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
     }
 
@@ -427,7 +457,7 @@ class WalletOrderIntegrationTest extends TestCase
         $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
         $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
         $this->assertSame('active', WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('status'));
-        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 7_500], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 50_000, 'reserved_minor' => 10_000], $this->pick($this->wallet->summary($business->id)));
 
         // Once the totals are corrected, the same completion charges exactly once.
         RestaurantOrderItem::where('restaurant_order_id', $order->id)->update(['line_total' => '5000.00']);
@@ -435,9 +465,9 @@ class WalletOrderIntegrationTest extends TestCase
         app(RestaurantOrderActionService::class)->complete($order->fresh());
 
         $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
-        $this->assertSame(['charged', 7_500], [$entry->billing_status, $entry->fee_amount_minor]);
+        $this->assertSame(['charged', 10_000], [$entry->billing_status, $entry->fee_amount_minor]);
         $this->assertSame(1, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->where('type', 'debit')->count());
-        $this->assertSame(['balance_minor' => 42_500, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
+        $this->assertSame(['balance_minor' => 40_000, 'reserved_minor' => 0], $this->pick($this->wallet->summary($business->id)));
     }
 
     public function test_a_released_hold_can_never_stand_in_for_a_collected_commission(): void
@@ -456,7 +486,7 @@ class WalletOrderIntegrationTest extends TestCase
 
         // Corrupt state 2: a fee record already says "charged" while the hold was released. That is refused, not accepted as collected.
         $entry->forceFill([
-            'billing_status' => 'charged', 'fee_amount_minor' => 7_500, 'exclusion_reason' => null, 'finalized_at' => now(),
+            'billing_status' => 'charged', 'fee_amount_minor' => 10_000, 'exclusion_reason' => null, 'finalized_at' => now(),
             'pricing_version_id' => WalletReservation::withoutGlobalScopes()->where('source_id', (string) $order->id)->value('pricing_version_id'),
         ])->save();
         try {

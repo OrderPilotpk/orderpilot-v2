@@ -6,21 +6,17 @@ use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\CommercialBillingPlatformSetting;
-use App\Models\Customer;
-use App\Models\OrderBillingEntry;
-use App\Models\RestaurantOrder;
-use App\Models\RestaurantOrderItem;
 use App\Models\User;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
- * Approving a restaurant gives it its commercial pricing from the platform template: free (rate 0) during the
- * trial, the template rate afterwards. A restaurant that already has a price keeps it, and a missing template is
- * reported to the SuperAdmin instead of silently leaving the restaurant unpriced.
+ * Approving a NEW restaurant makes it wallet-funded PAYG: free (rate 0) for the 14-day trial, the PAYG terms afterwards. If PAYG
+ * onboarding is unavailable or the pricing cannot be created, the approval is refused whole (never a weekly-billed restaurant),
+ * and an existing weekly restaurant is untouched.
  */
 class ApprovalAppliesCommercialPricingTest extends TestCase
 {
@@ -33,6 +29,7 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         parent::setUp();
         $this->seed(PlanSeeder::class);
         $this->superAdmin = User::factory()->create(['is_superadmin' => true]);
+        config(['commercial_billing.prepaid_enabled' => true]);   // new restaurants are onboarded on wallet-funded PAYG only
     }
 
     protected function tearDown(): void
@@ -41,7 +38,7 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         parent::tearDown();
     }
 
-    private function template(int $basisPoints = 200): void
+    private function weeklyTemplate(int $basisPoints = 200): void
     {
         CommercialBillingPlatformSetting::updateOrCreate(['id' => CommercialBillingPlatformSetting::SINGLETON_ID], [
             'default_rate_basis_points' => $basisPoints,
@@ -64,7 +61,7 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         return Business::where('name', $name)->firstOrFail();
     }
 
-    private function approve(Business $business, int $trialDays = 3)
+    private function approve(Business $business, int $trialDays = 14)
     {
         return $this->actingAs($this->superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", ['plan_id' => 'business', 'trial_days' => $trialDays]);
     }
@@ -74,117 +71,107 @@ class ApprovalAppliesCommercialPricingTest extends TestCase
         return BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->orderBy('version')->get();
     }
 
-    public function test_approval_creates_a_free_trial_price_and_then_the_template_rate(): void
+    private function modes(Business $business): int
     {
-        $this->template(200);
+        return DB::table('business_billing_modes')->where('business_id', $business->id)->count();
+    }
+
+    public function test_approval_creates_a_free_trial_price_and_then_the_payg_terms(): void
+    {
         $business = $this->pendingBusiness('Priced Grill');
         Carbon::setTestNow('2026-11-10 12:00:00');
 
-        $this->approve($business, 3)->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
+        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
 
         [$free, $paid] = $this->versions($business)->all();
-        $this->assertSame(0, $free->rate_basis_points);
+        $this->assertSame(['payg_trial', 0], [$free->pricing_source, $free->rate_basis_points]);
         $this->assertSame('2026-11-10 12:00:00', $free->effective_from->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-11-13 12:00:00', $free->effective_until->format('Y-m-d H:i:s'));
-        $this->assertSame(200, $paid->rate_basis_points);
-        $this->assertSame('2026-11-13 12:00:00', $paid->effective_from->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-24 12:00:00', $free->effective_until->format('Y-m-d H:i:s'));
+        $this->assertSame('payg_global', $paid->pricing_source);
+        $this->assertGreaterThan(0, $paid->rate_basis_points);
+        $this->assertSame('2026-11-24 12:00:00', $paid->effective_from->format('Y-m-d H:i:s'));
         $this->assertNull($paid->effective_until);
-        $this->assertEquals(['whatsapp_ai', 'table_qr', 'web'], $paid->billable_sources);
-        $this->assertSame('after_discount', $paid->discount_treatment);
         $this->assertSame('PKR', $paid->currency);
+        $this->assertSame(1, DB::table('business_billing_modes')->where('business_id', $business->id)->where('mode', 'prepaid_payg')->count());
     }
 
-    public function test_without_a_trial_only_the_template_rate_is_created(): void
+    /** PAYG-only: a registration that already has pricing is never silently approved onto weekly billing. */
+    public function test_a_pending_restaurant_that_already_has_a_price_is_refused_not_approved_onto_weekly_billing(): void
     {
-        $this->template(300);
-        $business = $this->pendingBusiness('No Trial Grill');
-
-        $this->approve($business, 0)->assertOk();
-
-        $versions = $this->versions($business);
-        $this->assertCount(1, $versions);
-        $this->assertSame(300, $versions->first()->rate_basis_points);
-    }
-
-    public function test_orders_in_the_trial_cost_nothing_and_later_orders_are_charged(): void
-    {
-        $this->template(1000); // 10 percent
-        $business = $this->pendingBusiness('Fee Grill');
-        Carbon::setTestNow('2026-11-10 12:00:00');
-        $this->approve($business, 3)->assertOk();
-
-        $trialOrder = $this->completedOrder($business, Carbon::parse('2026-11-11 13:00:00'));
-        $laterOrder = $this->completedOrder($business, Carbon::parse('2026-11-14 13:00:00'));
-        Carbon::setTestNow('2026-11-15 12:00:00');
-        Artisan::call('commercial:reconcile-order-billing');
-
-        $fee = fn (RestaurantOrder $o) => OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $o->id)->first();
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $fee($trialOrder)->billing_status);
-        $this->assertSame(0, $fee($trialOrder)->fee_amount_minor);
-        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $fee($laterOrder)->billing_status);
-        $this->assertSame(1000, $fee($laterOrder)->fee_amount_minor, '10 percent of 100.00');
-    }
-
-    public function test_a_restaurant_that_already_has_a_price_keeps_it(): void
-    {
-        $this->template(200);
         $business = $this->pendingBusiness('Custom Grill');
         app(CommercialPricingVersionService::class)->create($business->id, [
             'rate_basis_points' => 500, 'billable_sources' => ['web'], 'eligible_value_components' => ['total'],
             'discount_treatment' => 'before_discount', 'currency' => 'PKR', 'effective_from' => now()->subDay(),
         ]);
 
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'already_priced');
+        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
 
-        $versions = $this->versions($business);
-        $this->assertCount(1, $versions);
-        $this->assertSame(500, $versions->first()->rate_basis_points);
+        $this->assertSame('pending', $business->fresh()->approval_status);
+        $this->assertCount(1, $this->versions($business));
+        $this->assertSame(0, $this->modes($business));
     }
 
-    public function test_approving_again_does_not_add_more_prices(): void
+    /** Phase 2 (D3): a second approval is a conflict; it neither adds prices nor restarts the trial. */
+    public function test_approving_again_is_refused_and_adds_no_prices(): void
     {
-        $this->template(200);
         $business = $this->pendingBusiness('Twice Grill');
 
         $this->approve($business)->assertOk();
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'already_priced');
+        $trialEnd = $business->fresh()->trial_ends_at->toIso8601String();
+        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'BUSINESS_ALREADY_APPROVED');
 
         $this->assertCount(2, $this->versions($business));
+        $this->assertSame($trialEnd, $business->fresh()->trial_ends_at->toIso8601String());
     }
 
-    public function test_a_missing_template_is_reported_and_approval_still_works(): void
+    /** With the rollout off the approval is refused whole: no trial, no price, no mode, still pending (no weekly fallback). */
+    public function test_with_payg_onboarding_off_the_approval_is_refused_and_nothing_is_written(): void
     {
+        config(['commercial_billing.prepaid_enabled' => false]);
+        $this->weeklyTemplate();                                      // even a configured weekly template is never used for a new restaurant
         $business = $this->pendingBusiness('Unpriced Grill');
 
-        $response = $this->approve($business)->assertOk();
+        $response = $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
 
-        $response->assertJsonPath('data.commercial_pricing', 'template_not_configured');
-        $this->assertStringContainsString('template is not configured', $response->json('data.message'));
+        $this->assertStringContainsString('pay-as-you-go', $response->json('error.message'));
         $this->assertCount(0, $this->versions($business));
-        $this->assertSame('approved', $business->fresh()->approval_status);
-        $this->assertTrue($business->fresh()->is_active);
+        $fresh = $business->fresh();
+        $this->assertSame(['pending', false, null, null], [$fresh->approval_status, (bool) $fresh->is_active, $fresh->trial_started_at, $fresh->trial_ends_at]);
+        $this->assertSame(0, DB::table('subscriptions')->where('business_id', $business->id)->count());
+        $this->assertSame(0, $this->modes($business));
     }
 
-    public function test_an_incomplete_template_counts_as_not_configured(): void
+    /** Missing pricing (the price store fails) rolls the whole approval back. */
+    public function test_a_pricing_failure_rolls_the_whole_approval_back(): void
     {
-        CommercialBillingPlatformSetting::updateOrCreate(['id' => CommercialBillingPlatformSetting::SINGLETON_ID], ['default_rate_basis_points' => 200, 'default_billable_sources' => null, 'default_eligible_components' => null, 'default_discount_treatment' => null]);
-        $business = $this->pendingBusiness('Half Grill');
+        $business = $this->pendingBusiness('Failing Grill');
+        BusinessBillingPricingVersion::creating(function (): void {
+            throw new \RuntimeException('pricing store unavailable');
+        });
 
-        $this->approve($business)->assertOk()->assertJsonPath('data.commercial_pricing', 'template_not_configured');
+        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
+
+        $fresh = $business->fresh();
+        $this->assertSame(['pending', false, null], [$fresh->approval_status, (bool) $fresh->is_active, $fresh->trial_ends_at]);
         $this->assertCount(0, $this->versions($business));
+        $this->assertSame(0, $this->modes($business));
+        $this->assertSame(0, DB::table('subscriptions')->where('business_id', $business->id)->count());
     }
 
-    private function completedOrder(Business $business, Carbon $completedAt): RestaurantOrder
+    /** An EXISTING weekly restaurant is untouched: same mode, prices and trial dates after a refused repeat approval. */
+    public function test_an_existing_weekly_restaurant_is_unchanged(): void
     {
-        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Customer '.uniqid(), 'phone' => '+92300'.random_int(1000000, 9999999)]);
-        $order = RestaurantOrder::create([
-            'business_id' => $business->id, 'customer_id' => $customer->id, 'order_number' => 'AP-'.uniqid(), 'status' => 'completed',
-            'fulfillment_type' => 'delivery', 'subtotal' => '80.00', 'delivery_fee' => '20.00', 'discount' => '0.00', 'total' => '100.00',
-            'payment_method' => 'cod', 'payment_status' => 'paid', 'source' => 'web', 'is_test' => false,
-            'placed_at' => $completedAt->copy()->subMinutes(30), 'completed_at' => $completedAt,
+        config(['commercial_billing.prepaid_enabled' => false]);
+        $legacy = Business::create(['name' => 'Old Diner', 'slug' => 'old-diner-'.uniqid(), 'type' => 'restaurant', 'is_active' => true, 'approval_status' => 'approved', 'trial_ends_at' => now()->subYear()]);
+        app(CommercialPricingVersionService::class)->create($legacy->id, [
+            'rate_basis_points' => 200, 'billable_sources' => ['web'], 'eligible_value_components' => ['total'],
+            'discount_treatment' => 'before_discount', 'currency' => 'PKR', 'effective_from' => now()->subYear(),
         ]);
-        RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Food item', 'unit_price' => '80.00', 'quantity' => 1, 'line_total' => '80.00']);
+        $before = [$legacy->fresh()->toArray(), $this->versions($legacy)->toArray()];
 
-        return $order;
+        $this->approve($legacy)->assertStatus(409)->assertJsonPath('error.code', 'BUSINESS_ALREADY_APPROVED');
+
+        $this->assertSame($before, [$legacy->fresh()->toArray(), $this->versions($legacy)->toArray()]);
+        $this->assertSame(0, $this->modes($legacy));
     }
 }

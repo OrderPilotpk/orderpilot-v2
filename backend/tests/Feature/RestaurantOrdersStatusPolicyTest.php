@@ -290,8 +290,10 @@ class RestaurantOrdersStatusPolicyTest extends TestCase
         $this->assertEquals('new', $order->fresh()->status);
     }
 
-    public function test_dine_in_unpaid_ready_to_completed_blocked(): void
+    public function test_dine_in_cash_unpaid_ready_order_can_be_completed_because_completed_means_served(): void
     {
+        Queue::fake([CommercialOrderBillingJob::class, SendWhatsAppMessage::class]);
+
         $order = $this->createOrder([
             'status' => 'ready',
             'fulfillment_type' => 'dine_in',
@@ -303,9 +305,62 @@ class RestaurantOrdersStatusPolicyTest extends TestCase
         $response = $this->actingAs($this->operatorUser)
             ->postJson("/api/v1/restaurant/orders/{$order->id}/complete");
 
-        $response->assertStatus(422)
-            ->assertJsonPath('error.code', 'DINE_IN_PAYMENT_REQUIRED');
-        $this->assertEquals('ready', $order->fresh()->status);
+        $response->assertOk()->assertJsonPath('data.status', 'completed');
+        $fresh = $order->fresh();
+        $this->assertEquals('completed', $fresh->status);
+        $this->assertEquals('pending', $fresh->payment_status);
+        $this->assertNotNull($fresh->completed_at);
+        $this->assertNull($fresh->payment_verified_at);
+    }
+
+    public function test_unpaid_non_dine_in_cod_order_completion_is_unaffected_by_the_table_rule(): void
+    {
+        Queue::fake([CommercialOrderBillingJob::class, SendWhatsAppMessage::class]);
+
+        $order = $this->createOrder([
+            'status' => 'ready',
+            'fulfillment_type' => 'delivery',
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+        ]);
+
+        $this->actingAs($this->operatorUser)
+            ->postJson("/api/v1/restaurant/orders/{$order->id}/complete")
+            ->assertOk();
+        $this->assertEquals('pending', $order->fresh()->payment_status);
+
+        // Cash settlement stays a dine-in cash feature only.
+        $this->actingAs($this->operatorUser)
+            ->postJson("/api/v1/restaurant/orders/{$order->id}/settle-cash")
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'CASH_SETTLEMENT_NOT_ALLOWED');
+    }
+
+    public function test_settle_cash_on_an_already_completed_dine_in_order_marks_it_paid_once(): void
+    {
+        Queue::fake([CommercialOrderBillingJob::class, SendWhatsAppMessage::class]);
+
+        $order = $this->createOrder([
+            'status' => 'completed',
+            'completed_at' => now()->subMinutes(10),
+            'fulfillment_type' => 'dine_in',
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'table_number' => '07',
+        ]);
+        $completedAt = $order->fresh()->completed_at->toISOString();
+
+        $this->actingAs($this->operatorUser)->postJson("/api/v1/restaurant/orders/{$order->id}/settle-cash")->assertOk()
+            ->assertJsonPath('data.paymentStatus', 'paid')->assertJsonPath('data.status', 'completed');
+        $verifiedAt = $order->fresh()->payment_verified_at->toISOString();
+        $this->actingAs($this->operatorUser)->postJson("/api/v1/restaurant/orders/{$order->id}/settle-cash")->assertOk();
+
+        $fresh = $order->fresh();
+        $this->assertSame($verifiedAt, $fresh->payment_verified_at->toISOString());
+        $this->assertSame($completedAt, $fresh->completed_at->toISOString());
+        $this->assertSame(1, $fresh->statusEvents()->where('action', 'settle_cash')->count());
+        // Completing already happened: settling must not queue a second commission run.
+        Queue::assertNothingPushed();
     }
 
     public function test_dine_in_cash_settlement_followed_by_completion_succeeds(): void

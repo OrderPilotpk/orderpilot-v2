@@ -39,7 +39,7 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
 }
 
 const desktop = (container: HTMLElement) => container.querySelector('.hidden.md\\:block') as HTMLElement;
-const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByText(title).closest('div[class*="min-w-[290px]"]') as HTMLElement;
+const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByRole('heading', { name: title }).closest('div[class*="min-w-[290px]"]') as HTMLElement;
 
 function renderBoard(orders: Order[]) {
   return render(<OrdersKanban ordersOverride={orders} />);
@@ -62,9 +62,13 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
 
       expect(card.textContent).toContain(order.orderNumber);
       expect(card.textContent).toContain(order.customerName);
-      expect(card.textContent).toContain('3 items · Zinger Burger +1 more');
+      const lines = within(card).getByTestId(`order-card-lines-${order.id}`);
+      expect(lines.textContent).toMatch(/2×\s*Zinger Burger/);
+      expect(lines.textContent).toMatch(/1×\s*Fries/);
       expect(card.textContent).toContain('Cash on delivery');
       expect(card.textContent).toContain('1,250');
+      // exactly one forward action on the slip
+      expect(within(card).getAllByRole('button', { name: 'Confirm' })).toHaveLength(1);
       expect(within(desktop(container)).queryByTestId(`order-card-details-${order.id}`)).toBeNull();
       expect(card.textContent).not.toContain('House 34');
     });
@@ -76,8 +80,8 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
 
       fireEvent.click(within(board.getByTestId(`order-card-${a.id}`)).getByRole('button', { name: 'Show order details' }));
       const details = board.getByTestId(`order-card-details-${a.id}`);
-      expect(details.textContent).toContain('2× Zinger Burger');
-      expect(details.textContent).toContain('1× Fries');
+      expect(details.textContent).toMatch(/2×\s*Zinger Burger/);
+      expect(details.textContent).toMatch(/1×\s*Fries/);
       expect(details.textContent).toContain('House 34, Qasimabad');
       expect(board.queryByTestId(`order-card-details-${b.id}`)).toBeNull();
       expect(mocks.openOrderDetail).not.toHaveBeenCalled();
@@ -98,9 +102,17 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       expect(mocks.openOrderDetail).toHaveBeenCalledWith(order.id);
     });
 
+    it('lets a long payment label wrap and keeps the full text in a tooltip instead of cutting it off', () => {
+      const order = makeOrder({ status: 'confirmed', source: 'web', paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
+      const { container } = renderBoard([order]);
+      const label = within(within(desktop(container)).getByTestId(`order-card-${order.id}`)).getAllByText('Screenshot received: verify')[0];
+      expect(label.className).not.toContain('truncate');
+      expect(label.parentElement?.getAttribute('title')).toBe('Screenshot received: verify');
+    });
+
     it('shows one payment badge for each payment state', () => {
       const cases: Array<[Partial<Order>, string]> = [
-        [{ paymentMethod: 'jazzcash', paymentStatus: 'paid' }, 'Paid · jazzcash'],
+        [{ paymentMethod: 'jazzcash', paymentStatus: 'paid' }, 'Paid · JazzCash'],
         [{ paymentMethod: 'cod', paymentStatus: 'paid' }, 'Paid'],
         [{ fulfillmentType: 'dine_in', tableNumber: '4', paymentMethod: 'cash', paymentStatus: 'pending' }, 'Pay at table'],
         [{ fulfillmentType: 'pickup', paymentMethod: 'cod', paymentStatus: 'pending' }, 'Pay at pickup'],
@@ -115,16 +127,16 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
   });
 
   describe('payment lanes on the board', () => {
-    it('shows Awaiting Receipt and Payment Verification as lanes in front of the kitchen stages, with their orders', () => {
+    it('shows Awaiting receipt and Payment verification as lanes in front of the kitchen stages, with their orders', () => {
       const receipt = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'awaiting_receipt' });
-      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', paymentReceiptPath: 'receipts/x.jpg' });
+      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
       const normal = makeOrder();
       const { container } = renderBoard([receipt, verify, normal]);
-      const titles = Array.from(desktop(container).querySelectorAll('span.uppercase')).map((el) => el.textContent);
+      const titles = Array.from(desktop(container).querySelectorAll('h3')).map((el) => el.textContent);
 
-      expect(titles.slice(0, 3)).toEqual(['Awaiting Receipt', 'Payment Verification', 'New']);
-      expect(within(lane(container, 'Awaiting Receipt')).getByTestId(`order-card-${receipt.id}`)).toBeTruthy();
-      expect(within(lane(container, 'Payment Verification')).getByTestId(`order-card-${verify.id}`)).toBeTruthy();
+      expect(titles.slice(0, 3)).toEqual(['Awaiting receipt', 'Payment verification', 'New']);
+      expect(within(lane(container, 'Awaiting receipt')).getByTestId(`order-card-${receipt.id}`)).toBeTruthy();
+      expect(within(lane(container, 'Payment verification')).getByTestId(`order-card-${verify.id}`)).toBeTruthy();
       expect(within(lane(container, 'New')).getByTestId(`order-card-${normal.id}`)).toBeTruthy();
       expect(within(lane(container, 'New')).queryByTestId(`order-card-${receipt.id}`)).toBeNull();
     });
@@ -132,8 +144,8 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
     it('has no payment lanes while no order waits for a payment decision', () => {
       const { container } = renderBoard([makeOrder(), makeOrder({ status: 'preparing' })]);
 
-      expect(within(desktop(container)).queryByText('Awaiting Receipt')).toBeNull();
-      expect(within(desktop(container)).queryByText('Payment Verification')).toBeNull();
+      expect(within(desktop(container)).queryByRole('heading', { name: 'Awaiting receipt' })).toBeNull();
+      expect(within(desktop(container)).queryByRole('heading', { name: 'Payment verification' })).toBeNull();
     });
 
     it('does not show cancelled or completed orders in a payment lane', () => {
@@ -142,12 +154,12 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
         makeOrder({ status: 'completed', paymentMethod: 'jazzcash', paymentStatus: 'verification_pending' }),
       ]);
 
-      expect(within(desktop(container)).queryByText('Awaiting Receipt')).toBeNull();
-      expect(within(desktop(container)).queryByText('Payment Verification')).toBeNull();
+      expect(within(desktop(container)).queryByRole('heading', { name: 'Awaiting receipt' })).toBeNull();
+      expect(within(desktop(container)).queryByRole('heading', { name: 'Payment verification' })).toBeNull();
     });
 
     it('Verify on a card verifies the payment and does not open the order', async () => {
-      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', paymentReceiptPath: 'receipts/x.jpg' });
+      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
       const { container } = renderBoard([verify]);
 
       fireEvent.click(within(within(desktop(container)).getByTestId(`order-card-${verify.id}`)).getByRole('button', { name: /Verify/ }));
@@ -157,7 +169,7 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
     });
 
     it('Reject asks for a reason, then rejects the payment with it', async () => {
-      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', paymentReceiptPath: 'receipts/x.jpg' });
+      const verify = makeOrder({ paymentMethod: 'jazzcash', paymentStatus: 'verification_pending', hasPaymentReceipt: true });
       const { container } = renderBoard([verify]);
 
       fireEvent.click(within(within(desktop(container)).getByTestId(`order-card-${verify.id}`)).getByRole('button', { name: 'Reject' }));
@@ -245,14 +257,15 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       await waitFor(() => expect(mocks.completeOrderAsync).toHaveBeenCalledWith(ready.id));
     });
 
-    it('a dine-in cash order that is not paid yet cannot be finished from the arrow', () => {
+    it('a dine-in cash order that is not paid yet can still be served from the arrow', async () => {
       const ready = makeOrder({ status: 'ready', fulfillmentType: 'dine_in', tableNumber: '3', paymentMethod: 'cash', paymentStatus: 'pending' });
       const { container } = renderBoard([ready]);
 
       fireEvent.click(within(within(desktop(container)).getByTestId(`order-card-${ready.id}`)).getByRole('button', { name: 'Mark served' }));
 
-      expect(mocks.toastError).toHaveBeenCalledWith(expect.stringMatching(/marked as paid/i));
-      expect(mocks.completeOrderAsync).not.toHaveBeenCalled();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark Served' }));
+      await waitFor(() => expect(mocks.completeOrderAsync).toHaveBeenCalledWith(ready.id));
     });
 
     it('Skip to ready starts preparing first and then marks the order ready, in that order', async () => {

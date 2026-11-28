@@ -99,7 +99,7 @@ class AiBillingConfigurationPolicyTest extends TestCase
         $this->assertSame(BusinessAiSetting::PROVIDER_MODE_BUSINESS_API, $selection->providerMode);
     }
 
-    public function test_configuration_denial_marks_attention_without_customer_fallback_or_retry_work(): void
+    public function test_configuration_denial_marks_attention_and_sends_one_fallback_reply_with_one_incident(): void
     {
         $business = $this->business(['ai_enabled' => true, 'plan' => 'Business']);
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Billing Policy Customer', 'phone' => '+923008888888']);
@@ -116,8 +116,14 @@ class AiBillingConfigurationPolicyTest extends TestCase
 
         (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
 
+        // WA-005 (was: no customer reply at all): the customer gets the generic fallback once, the owner gets one incident,
+        // and a retry of the same job neither answers nor records again.
         $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
-        $this->assertSame(0, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, \App\Models\BusinessIncident::where('business_id', $business->id)->count());
+        (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
+        $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(1, (int) \App\Models\BusinessIncident::where('business_id', $business->id)->value('occurrences'));
         Queue::assertNotPushed(SendWhatsAppMessage::class);
     }
 

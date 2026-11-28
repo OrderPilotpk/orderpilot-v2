@@ -147,18 +147,18 @@ export function AuthGuard({ children }: AuthGuardProps) {
   if (workspaceStatus === 'error') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-brand-bg p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-red-200 p-6 shadow-sm text-center space-y-4">
-          <div className="w-12 h-12 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
+        <div className="max-w-md w-full bg-paper rounded-2xl border border-danger/30 p-6 shadow-sm text-center space-y-4">
+          <div className="w-12 h-12 bg-danger-soft text-danger rounded-full flex items-center justify-center mx-auto text-xl font-bold">
             !
           </div>
           <div>
-            <h2 className="text-lg font-bold text-slate-900">Workspace Configuration Error</h2>
-            <p className="text-sm text-slate-600 mt-1">{workspaceError || 'Unable to load workspace configuration.'}</p>
+            <h2 className="text-lg font-bold text-ink">Workspace Configuration Error</h2>
+            <p className="text-sm text-ink-muted mt-1">{workspaceError || 'Unable to load workspace configuration.'}</p>
           </div>
           <div className="flex gap-2 justify-center pt-2">
             <button
               onClick={() => verifySession()}
-              className="px-4 py-2 bg-[#16A34A] text-white rounded-xl text-sm font-semibold hover:bg-[#15803D] transition-colors"
+              className="px-4 py-2 bg-accent text-white rounded-lg text-sm font-semibold hover:bg-accent-strong transition-colors"
             >
               Retry
             </button>
@@ -166,7 +166,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
               onClick={() => {
                 clearAuth();
               }}
-              className="px-4 py-2 border border-slate-200 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors"
+              className="px-4 py-2 border border-line-strong text-ink rounded-lg text-sm font-semibold hover:bg-counter transition-colors"
             >
               Sign Out
             </button>

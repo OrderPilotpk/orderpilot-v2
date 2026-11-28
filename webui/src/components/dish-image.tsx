@@ -31,14 +31,19 @@ export function DishImage({ src, alt, className }: DishImageProps) {
     )
   }
 
+  // A picture with no alt text is decoration (the dish name is right beside it): hide the placeholder instead of
+  // announcing an unnamed image.
+  const decorative = alt.trim() === ""
+
   return (
     <div
-      aria-label={alt}
+      aria-hidden={decorative ? true : undefined}
+      aria-label={decorative ? undefined : alt}
       className={cn(
-        "flex items-center justify-center bg-[#f4f7f4] text-[#9bb09b]",
+        "flex items-center justify-center bg-counter text-ink-subtle",
         className,
       )}
-      role="img"
+      role={decorative ? undefined : "img"}
     >
       <UtensilsCrossedIcon aria-hidden="true" className="size-1/3 max-h-10 min-h-4 max-w-10 min-w-4" />
     </div>
@@ -72,7 +77,7 @@ export function RestaurantLogo({ src, name, className }: RestaurantLogoProps) {
     <div
       aria-label={name}
       className={cn(
-        "flex items-center justify-center bg-[#196E19] font-bold text-white",
+        "flex items-center justify-center bg-accent font-bold text-on-accent",
         className,
       )}
       role="img"

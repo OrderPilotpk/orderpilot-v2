@@ -26,6 +26,9 @@ return [
     |
     */
 
+    // DB-005: business:purge-all deletes every tenant and refuses to run in production unless this is explicitly true.
+    'allow_purge_all' => (bool) env('ALLOW_PURGE_ALL', false),
+
     'env' => env('APP_ENV', 'production'),
 
     /*

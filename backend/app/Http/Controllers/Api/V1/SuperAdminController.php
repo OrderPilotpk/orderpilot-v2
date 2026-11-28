@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Http\Controllers\Api\V1;
+use App\Support\LikeSearch;
 
 use App\Domain\Agent\BotHealthReport;
 use App\Domain\Agent\Integration\AgentKernelRouting;
@@ -9,15 +10,18 @@ use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
 use App\Domain\AI\Runtime\ManagedGeminiCredentialService;
 use App\Domain\AI\Services\AiQualityEvaluationService;
+use App\Domain\Business\Services\BusinessApprovalException;
+use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
-use App\Domain\CommercialBilling\BillingModeService;
-use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\AiProviderCall;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
+use App\Models\BusinessWallet;
+use App\Models\WalletReservation;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
@@ -58,7 +62,7 @@ class SuperAdminController extends Controller
     {
         $totalBusinesses = Business::count();
         $trialActiveBusinesses = Business::trialActive()->count();
-        $trialExpiredBusinesses = Business::trialExpired()->count();
+        $trialExpiredBusinesses = Business::trialExpiredUnpaid()->count();
         $suspendedBusinesses = Business::where('is_active', false)
             ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
             ->count();
@@ -68,7 +72,7 @@ class SuperAdminController extends Controller
         $activeBusinesses = Business::where('is_active', true)
             ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
             ->whereNotIn('id', Business::trialActive()->select('id'))
-            ->whereNotIn('id', Business::trialExpired()->select('id'))
+            ->whereNotIn('id', Business::trialExpiredUnpaid()->select('id'))
             ->count();
 
         $totalUsers = User::count();
@@ -125,7 +129,7 @@ class SuperAdminController extends Controller
             ];
         })->values();
 
-        $trialAlerts = Business::trialExpired()
+        $trialAlerts = Business::trialExpiredUnpaid()
             ->with(['users'])
             ->latest('trial_ends_at')
             ->take(10)
@@ -180,7 +184,7 @@ class SuperAdminController extends Controller
                 ->take(6)
                 ->get()
                 ->map(function ($b) {
-                    $isTrialExpired = $b->isTrialExpired();
+                    $isTrialExpired = $b->isTrialExpiredForDisplay();
                     $isTrialActive = $b->isTrialActive();
 
                     $status = match ($b->approval_status) {
@@ -225,10 +229,10 @@ class SuperAdminController extends Controller
         $query = Business::query()->with(['users', 'whatsappConnection', 'activeSubscription.plan']);
 
         if ($request->filled('search')) {
-            $search = strtolower($request->query('search'));
+            $search = LikeSearch::contains(strtolower($request->query('search')));
             $query->where(function ($q) use ($search) {
-                $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
-                    ->orWhereRaw('LOWER(phone) LIKE ?', ["%{$search}%"]);
+                $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$search])
+                    ->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '!'", [$search]);
             });
         }
 
@@ -242,11 +246,11 @@ class SuperAdminController extends Controller
                 $query->where('is_active', true)
                     ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
                     ->whereNotIn('id', Business::trialActive()->select('id'))
-                    ->whereNotIn('id', Business::trialExpired()->select('id'));
+                    ->whereNotIn('id', Business::trialExpiredUnpaid()->select('id'));
             } elseif ($status === 'trial' || $status === 'trial_active') {
                 $query->trialActive();
             } elseif ($status === 'expired' || $status === 'trial_expired') {
-                $query->trialExpired();
+                $query->trialExpiredUnpaid();
             } elseif ($status === 'pending') {
                 $query->where('approval_status', 'pending');
             } elseif ($status === 'suspended') {
@@ -280,7 +284,7 @@ class SuperAdminController extends Controller
                 'approval_status' => $b->approval_status ?? 'approved',
                 'requested_plan' => $b->requested_plan ?? 'trial',
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
-                'is_trial_expired' => $b->isTrialExpired(),
+                'is_trial_expired' => $b->isTrialExpiredForDisplay(),
                 'is_trial_active' => $b->isTrialActive(),
                 'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
                 'ai_enabled' => $b->isAiEnabled(),
@@ -471,7 +475,7 @@ class SuperAdminController extends Controller
             ] : null,
             'requested_plan' => $business->requested_plan,
             'business_trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
-            'trial_expired' => $business->isTrialExpired(),
+            'trial_expired' => $business->isTrialExpiredForDisplay(),
         ];
 
         $computedStatus = match ($business->approval_status) {
@@ -479,7 +483,7 @@ class SuperAdminController extends Controller
             'rejected' => 'rejected',
             default => ! $business->is_active
                 ? 'suspended'
-                : ($business->isTrialExpired()
+                : ($business->isTrialExpiredForDisplay()
                     ? 'trial_expired'
                     : ($business->isTrialActive()
                         ? 'trial_active'
@@ -557,9 +561,11 @@ class SuperAdminController extends Controller
 
         $hasAuthoritativePlan = (bool) ($activeSub && $activeSub->plan);
         $accessPolicy = app(BusinessAccessPolicy::class);
-        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan, $accessPolicy) {
+        $resolver = app(EntitlementResolver::class);
+        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan, $accessPolicy, $resolver) {
             $key = $feat['featureKey'];
             $planAccess = $hasAuthoritativePlan ? (bool) $activeSub->plan->hasFeature($key) : null;
+            $entitlement = $resolver->resolve($business, $key);
 
             return [
                 'featureKey' => $key,
@@ -569,6 +575,9 @@ class SuperAdminController extends Controller
                 'adminOverride' => $business->getFeatureOverride($key),
                 'finalAccess' => $accessPolicy->featureEnabled($business, $key),
                 'overrideReason' => $business->getFeatureOverrideReason($key),
+                // Phase 6: the canonical decision behind finalAccess (for PAYG, planAccess is legacy information only).
+                'entitlementState' => $entitlement->state,
+                'entitlementSource' => $entitlement->source,
             ];
         }, $featuresCatalog);
 
@@ -585,7 +594,7 @@ class SuperAdminController extends Controller
             'approval_status' => $business->approval_status ?? 'approved',
             'requested_plan' => $business->requested_plan ?? 'trial',
             'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
-            'is_trial_expired' => $business->isTrialExpired(),
+            'is_trial_expired' => $business->isTrialExpiredForDisplay(),
             'is_trial_active' => $business->isTrialActive(),
             'plan' => $computedPlan,
             'whatsappStatus' => $waConn?->status ?? 'disconnected',
@@ -731,63 +740,37 @@ class SuperAdminController extends Controller
     }
 
     /**
-     * Approve business registration request and initiate the free trial (length from platform settings) or chosen plan
+     * Approve a pending business registration: the one approval instant starts the free trial (exactly 14 days for a new
+     * PAYG restaurant) and its pricing, all in one transaction (BusinessApprovalService). A business that is not pending
+     * is a 409 and nothing changes; a trial length other than the allowed one is a 422; a business that cannot be priced
+     * is not approved (409).
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
-        $business = Business::findOrFail($id);
+        Business::findOrFail($id);
 
-        $planSlug = strtolower($request->input('plan_id', $business->requested_plan ?: 'business'));
-        if ($planSlug === 'trial') {
-            $planSlug = 'business';
+        try {
+            $result = app(BusinessApprovalService::class)
+                ->approve($id, $request->only(['plan_id', 'trial_days']), (string) $request->user()?->id);
+        } catch (BusinessApprovalException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), 409);
         }
 
-        $plan = Plan::where('id', $planSlug)
-            ->orWhere('slug', $planSlug)
-            ->orWhere('id', 'plan-'.$planSlug)
-            ->first() ?: Plan::where('slug', 'business')->first();
-
-        $trialDays = (int) $request->input('trial_days', app(PlatformSettingsService::class)->getTrialDays());
-
-        $approvedAt = now();
-        $business->approval_status = 'approved';
-        $business->is_active = true;
-        $business->trial_ends_at = $approvedAt->copy()->addDays($trialDays);
-        $business->save();
-
-        // The restaurant gets its commercial pricing now (free during the trial, the platform rate after it).
-        $pricingResult = app(CommercialPricingProvisioner::class)
-            ->applyPlatformTemplate($business, $approvedAt, $business->trial_ends_at, (string) $request->user()?->id);
-        $pricingNote = match ($pricingResult) {
-            CommercialPricingProvisioner::APPLIED => ' Commercial pricing was applied from the platform template.',
-            CommercialPricingProvisioner::TEMPLATE_NOT_CONFIGURED => ' WARNING: the platform pricing template is not configured, so this restaurant has no commercial pricing yet. Set the template or add its pricing by hand.',
-            CommercialPricingProvisioner::FAILED => ' WARNING: commercial pricing could not be applied. Add the pricing of this restaurant by hand.',
-            default => '',
-        };
-
-        // Create or update active subscription for the free trial or plan
-        Subscription::updateOrCreate(
-            ['business_id' => $business->id],
-            [
-                'plan_id' => $plan ? $plan->id : 'plan-business',
-                'status' => $trialDays > 0 ? 'trialing' : 'active',
-                'billing_cycle' => 'monthly',
-                'amount' => $trialDays > 0 ? 0.00 : ($plan ? $plan->price_monthly : 0.00),
-                'currency' => $business->currency ?? 'PKR',
-                'starts_at' => now(),
-                'trial_ends_at' => now()->addDays($trialDays),
-                'current_period_ends_at' => now()->addDays($trialDays),
-            ]
-        );
+        $business = $result->business;
+        $pricingNote = $result->pricing === CommercialPricingProvisioner::APPLIED ? ' Commercial pricing was applied.' : ' Its existing commercial pricing was kept.';
+        $trialNote = $result->trialKept
+            ? 'Its original free trial dates were kept.'
+            : "{$result->trialDays}-day free trial started.";
 
         return ApiResponse::success([
             'id' => $business->id,
             'name' => $business->name,
             'approval_status' => 'approved',
             'is_active' => true,
-            'trial_ends_at' => $business->trial_ends_at->toIso8601String(),
-            'commercial_pricing' => $pricingResult,
-            'message' => "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.{$pricingNote}",
+            'trial_started_at' => $business->trial_started_at?->toIso8601String(),
+            'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
+            'commercial_pricing' => $result->pricing,
+            'message' => "Registration approved for {$business->name}. {$trialNote}{$pricingNote}",
         ]);
     }
 
@@ -796,10 +779,12 @@ class SuperAdminController extends Controller
      */
     public function rejectBusiness(Request $request, string $id): JsonResponse
     {
-        $business = Business::findOrFail($id);
-        $business->approval_status = 'rejected';
-        $business->is_active = false;
-        $business->save();
+        Business::findOrFail($id);
+        try {
+            $business = app(BusinessApprovalService::class)->reject($id);
+        } catch (BusinessApprovalException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), 409);
+        }
 
         return ApiResponse::success([
             'id' => $business->id,
@@ -860,13 +845,37 @@ class SuperAdminController extends Controller
     /**
      * Permanently delete / Purge business from database
      */
-    public function purgeBusiness(string $id): JsonResponse
+    public function purgeBusiness(Request $request, string $id): JsonResponse
     {
         $business = Business::withTrashed()->findOrFail($id);
         $name = $business->name;
+        $force = $request->boolean('force');
+
+        // DB-005: money must not vanish silently. A wallet with a balance or an active hold needs an explicit force.
+        $wallet = Schema::hasTable('business_wallets')
+            ? BusinessWallet::withoutGlobalScopes()->where('business_id', $business->id)->first()
+            : null;
+        $activeHolds = $wallet
+            ? WalletReservation::withoutGlobalScopes()->where('wallet_id', $wallet->id)->where('status', WalletReservation::STATUS_ACTIVE)->count()
+            : 0;
+        $balanceMinor = (int) ($wallet?->balance_minor ?? 0);
+        if (($balanceMinor !== 0 || $activeHolds > 0) && ! $force) {
+            return ApiResponse::error(
+                'BUSINESS_PURGE_WALLET_NOT_EMPTY',
+                "Business '{$name}' still has wallet funds or active holds. Resolve them, or repeat the request with force=true to purge anyway.",
+                409,
+                ['balance_minor' => $balanceMinor, 'active_holds' => $activeHolds],
+            );
+        }
+
+        // Files are removed only after the database transaction has committed, so a rollback never leaves a business
+        // whose rows survive but whose files are gone.
+        $localFiles = [];
+        $publicFiles = [];
+        $directories = [];
 
         try {
-            DB::transaction(function () use ($business) {
+            DB::transaction(function () use ($business, &$localFiles, &$publicFiles, &$directories) {
                 // 1. Revoke tokens and delete user accounts associated exclusively with this business
                 $usersToEvaluate = $business->users;
                 foreach ($usersToEvaluate as $u) {
@@ -892,25 +901,23 @@ class SuperAdminController extends Controller
                 $messages = Message::where('business_id', $business->id)->get();
                 foreach ($messages as $msg) {
                     $voicePath = $msg->metadata['voice_file_path'] ?? null;
-                    if (! empty($voicePath) && file_exists($voicePath)) {
-                        @unlink($voicePath);
+                    if (! empty($voicePath)) {
+                        $localFiles[] = $voicePath;
                     }
                 }
 
                 // 3. Delete physical uploaded menu flyer documents from disk
                 $flyers = MenuFlyer::where('business_id', $business->id)->get();
                 foreach ($flyers as $flyer) {
-                    if ($flyer->file_path && Storage::disk('public')->exists($flyer->file_path)) {
-                        Storage::disk('public')->delete($flyer->file_path);
+                    if ($flyer->file_path) {
+                        $publicFiles[] = $flyer->file_path;
                     }
                 }
 
                 // 4. Delete physical business logo file if custom uploaded
                 if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
                     $logoPath = 'business-logos/'.basename($business->logo_url);
-                    if (Storage::disk('public')->exists($logoPath)) {
-                        Storage::disk('public')->delete($logoPath);
-                    }
+                    $publicFiles[] = $logoPath;
                 }
 
                 // 5. Delete menu item images if uploaded to storage
@@ -918,9 +925,7 @@ class SuperAdminController extends Controller
                 foreach ($menuItems as $item) {
                     if ($item->image_url && str_contains($item->image_url, 'storage/')) {
                         $relativePath = Str::after($item->image_url, 'storage/');
-                        if (Storage::disk('public')->exists($relativePath)) {
-                            Storage::disk('public')->delete($relativePath);
-                        }
+                        $publicFiles[] = $relativePath;
                     }
                 }
 
@@ -930,8 +935,8 @@ class SuperAdminController extends Controller
                         ->where('business_id', $business->id)
                         ->get();
                     foreach ($ksList as $ks) {
-                        if (! empty($ks->file_path) && Storage::disk('public')->exists($ks->file_path)) {
-                            Storage::disk('public')->delete($ks->file_path);
+                        if (! empty($ks->file_path)) {
+                            $publicFiles[] = $ks->file_path;
                         }
                     }
                 }
@@ -939,7 +944,7 @@ class SuperAdminController extends Controller
                 // 7. Delete Baileys / WhatsApp session directory on disk if present
                 $baileysSessionDir = storage_path("app/baileys_sessions/{$business->id}");
                 if (is_dir($baileysSessionDir)) {
-                    File::deleteDirectory($baileysSessionDir);
+                    $directories[] = $baileysSessionDir;
                 }
 
                 // 8. Delete child table records that do not have business_id column directly (via subqueries)
@@ -1037,6 +1042,35 @@ class SuperAdminController extends Controller
                 $business->forceDelete();
             });
 
+            foreach ($localFiles as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
+            }
+            foreach (array_unique($publicFiles) as $file) {
+                try {
+                    if (Storage::disk('public')->exists($file)) {
+                        Storage::disk('public')->delete($file);
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning("Purge of business {$id}: could not delete a stored file.", ['error' => $e->getMessage()]);
+                }
+            }
+            foreach ($directories as $dir) {
+                File::deleteDirectory($dir);
+            }
+
+            // CommercialAuditService rows reference the business and are cascade-deleted with it, so the trail of a purge
+            // lives in the application log (who, what was left in the wallet, forced or not).
+            Log::warning('Business purged by SuperAdmin', [
+                'business_id' => $id,
+                'business_name' => $name,
+                'actor_id' => (string) $request->user()?->id,
+                'forced' => $force,
+                'wallet_balance_minor' => $balanceMinor,
+                'active_holds' => $activeHolds,
+            ]);
+
             return ApiResponse::success([
                 'id' => $id,
                 'message' => "Business '{$name}' and all associated database records, user accounts, WhatsApp voice notes, and media files have been permanently purged.",
@@ -1046,18 +1080,13 @@ class SuperAdminController extends Controller
                 'exception' => get_class($e),
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
-                'trace' => $e->getTraceAsString(),
             ]);
 
+            // The exception class, file and line stay in the log; the response says only that the purge failed.
             return ApiResponse::error(
-                "Failed to purge business '{$name}': ".$e->getMessage(),
                 'BUSINESS_PURGE_FAILED',
+                "Failed to purge business '{$name}'.",
                 500,
-                [
-                    'error_class' => get_class($e),
-                    'file' => basename($e->getFile()),
-                    'line' => $e->getLine(),
-                ]
             );
         }
     }
@@ -1079,9 +1108,8 @@ class SuperAdminController extends Controller
             'activate_immediately' => 'nullable|boolean',
         ]);
 
-        $configuredTrialDays = app(PlatformSettingsService::class)->getTrialDays();
         try {
-            $result = DB::transaction(function () use ($validated, $configuredTrialDays, $request) {
+            $result = DB::transaction(function () use ($validated, $request) {
                 $user = User::create([
                     'name' => $validated['name'],
                     'email' => $validated['email'],
@@ -1091,21 +1119,20 @@ class SuperAdminController extends Controller
                 ]);
 
                 $businessName = $validated['business_name'];
-                $businessType = $validated['business_type'];
-                $activateImmediately = $validated['activate_immediately'] ?? true;
                 $requestedPlan = strtolower($validated['plan_id'] ?? 'business');
 
+                // Created as a pending registration; "activate immediately" is then exactly the registration approval
+                // (BusinessApprovalService): same trial rules, same pricing, same compatibility subscription, same refusals.
                 $business = Business::create([
                     'name' => $businessName,
                     'slug' => strtolower(Str::slug($businessName).'-'.Str::random(5)),
-                    'type' => $businessType,
+                    'type' => $validated['business_type'],
                     'phone' => $validated['phone'] ?? null,
                     'currency' => $validated['currency'] ?? 'PKR',
                     'timezone' => 'Asia/Karachi',
-                    'is_active' => $activateImmediately,
-                    'approval_status' => $activateImmediately ? 'approved' : 'pending',
+                    'is_active' => false,
+                    'approval_status' => 'pending',
                     'requested_plan' => $requestedPlan,
-                    'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
                 ]);
 
                 BusinessMember::create([
@@ -1125,37 +1152,10 @@ class SuperAdminController extends Controller
                     ]);
                 }
 
-                if ($activateImmediately) {
-                    $planSlug = $requestedPlan === 'trial' ? 'business' : $requestedPlan;
-                    $plan = Plan::where('id', $planSlug)
-                        ->orWhere('slug', $planSlug)
-                        ->orWhere('id', 'plan-'.$planSlug)
-                        ->first() ?: Plan::where('slug', 'business')->first();
-
-                    Subscription::create([
-                        'business_id' => $business->id,
-                        'plan_id' => $plan ? $plan->id : 'plan-business',
-                        'status' => 'trialing',
-                        'billing_cycle' => 'monthly',
-                        'amount' => 0.00,
-                        'currency' => $business->currency ?? 'PKR',
-                        'starts_at' => now(),
-                        'trial_ends_at' => now()->addDays($configuredTrialDays),
-                        'current_period_ends_at' => now()->addDays($configuredTrialDays),
-                    ]);
-
-                    // Same commercial set-up as approving a registration: while the prepaid rollout is on, a new account is priced
-                    // (free trial, then the PAYG terms) and recorded as prepaid in one step. With the rollout off nothing changes and
-                    // the account stays on weekly billing. A prepaid-intended account is never left half set up: if that set-up
-                    // fails, this whole creation (owner, business, hours, subscription) is rolled back.
-                    $modes = app(BillingModeService::class);
-                    if ($modes->isEligibleAsNewBusiness($business)) {
-                        $result = app(CommercialPricingProvisioner::class)
-                            ->applyPlatformTemplate($business, now(), $business->trial_ends_at, (string) $request->user()?->id);
-                        if ($result !== CommercialPricingProvisioner::APPLIED || ! $modes->isPrepaid((string) $business->id)) {
-                            throw new CommercialAccountingException('PREPAID_INIT_FAILED: Prepaid billing could not be set up for the new business.');
-                        }
-                    }
+                if ($validated['activate_immediately'] ?? true) {
+                    // A refusal (e.g. the restaurant cannot be priced) throws, which rolls back this whole creation.
+                    $business = app(BusinessApprovalService::class)
+                        ->approve((string) $business->id, ['plan_id' => $requestedPlan], (string) $request->user()?->id)->business;
                 }
 
                 return [
@@ -1163,11 +1163,11 @@ class SuperAdminController extends Controller
                     'business' => $business,
                 ];
             });
-        } catch (CommercialAccountingException $exception) {
-            // Nothing was created (the transaction rolled back).
-            Log::error('SuperAdmin business creation rolled back.', ['error' => $exception->getMessage()]);
+        } catch (BusinessApprovalException $exception) {
+            // Nothing was created (the transaction rolled back): no owner, business, hours, pricing, mode or subscription.
+            Log::error('SuperAdmin business creation rolled back.', ['error' => $exception->errorCode]);
 
-            return ApiResponse::error('PREPAID_INIT_FAILED', 'The business was not created because its prepaid billing could not be set up. Nothing was saved; check the PAYG pricing settings and try again.', 500);
+            return ApiResponse::error($exception->errorCode, 'The business was not created and nothing was saved. '.$exception->getMessage(), 409);
         }
 
         return ApiResponse::success([
@@ -1728,10 +1728,10 @@ class SuperAdminController extends Controller
         $query = User::query()->with('businesses');
 
         if ($request->filled('search')) {
-            $search = strtolower($request->query('search'));
+            $search = LikeSearch::contains(strtolower($request->query('search')));
             $query->where(function ($q) use ($search) {
-                $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
-                    ->orWhereRaw('LOWER(email) LIKE ?', ["%{$search}%"]);
+                $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$search])
+                    ->orWhereRaw("LOWER(email) LIKE ? ESCAPE '!'", [$search]);
             });
         }
 
@@ -1837,7 +1837,7 @@ class SuperAdminController extends Controller
         $plan = Plan::findOrFail($id);
 
         $validated = $request->validate([
-            'name' => 'sometimes|string',
+            'name' => 'sometimes|required|string',
             'price_monthly' => 'sometimes|numeric|min:0',
             'price_yearly' => 'sometimes|numeric|min:0',
             'max_staff_users' => 'sometimes|integer|min:1',

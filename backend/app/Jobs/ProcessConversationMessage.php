@@ -812,6 +812,33 @@ class ProcessConversationMessage implements ShouldQueue
                     $conversation->update(['ai_status' => 'needs_attention']);
                     event(new ConversationUpdated($conversation));
 
+                    // The customer must not be left in silence, and the platform owner must hear about it. A retry of
+                    // this job (the message already has a reply) neither answers nor records again.
+                    $alreadyAnswered = Message::where('conversation_id', $conversation->id)
+                        ->where('direction', 'outbound')
+                        ->whereIn('sender_type', ['ai', 'agent'])
+                        ->where(fn ($q) => $q->where('metadata->source_message_id', (string) $message->id)->orWhere('metadata->reply_to_message_id', (string) $message->id))
+                        ->exists();
+                    if (! $alreadyAnswered) {
+                        $haltCode = (string) $result['error_code'];
+                        app(BusinessIncidentService::class)->record(
+                            (string) $conversation->business_id,
+                            in_array($haltCode, [AiMeteringUnavailableException::ERROR_CODE, AiProviderAttemptFinalizationException::ERROR_CODE], true)
+                                ? BusinessIncidentService::KIND_AI_ERROR
+                                : BusinessIncidentService::KIND_AI_DISABLED,
+                            'AI runtime halted: '.$haltCode,
+                            (string) $conversation->id,
+                        );
+
+                        $this->sendDeterministicReply($conversation, 'Maazrat, thora technical issue aaya hai. Barah-e-karam dobara try karein. 🙏', [
+                            'error_type' => 'ai_runtime_unavailable',
+                            'error_code' => $haltCode,
+                            'source_message_id' => (string) $message->id,
+                            'reply_to_message_id' => (string) $message->id,
+                            'is_deterministic' => true,
+                        ]);
+                    }
+
                     return;
                 }
 

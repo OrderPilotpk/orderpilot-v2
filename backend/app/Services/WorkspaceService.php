@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\Business;
 use App\Models\BusinessHour;
@@ -65,12 +67,15 @@ class WorkspaceService
             $formattedPaymentSettings['status'] = $paymentResolution['status'];
             // Cash on delivery is always on while the restaurant offers home delivery.
             $formattedPaymentSettings['cod_enabled'] = BusinessPaymentMethodService::codIsOn($business);
+            // Web storefront switch for digital payments: absent means on.
+            $formattedPaymentSettings['web_online_payments_enabled'] = BusinessPaymentMethodService::webOnlinePaymentsEnabled($business);
             // Receipts are no longer a setting (digital payments always need one); never echo a stale value.
             unset($formattedPaymentSettings['receipt_required']);
         } else {
             $formattedPaymentSettings = [
                 'status' => $paymentResolution['status'],
                 'cod_enabled' => BusinessPaymentMethodService::codIsOn($business),
+                'web_online_payments_enabled' => true,
                 'jazzcash' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
@@ -79,24 +84,25 @@ class WorkspaceService
             ];
         }
 
-        $aiRequestedActive = (bool) ($metadata['ai_active'] ?? $business->ai_enabled ?? false);
+        $aiRequestedActive = $business->aiRequestedActive(); // the bot's own switch rule (Business::isAiEnabled())
         $aiEntitled = $business->hasFeature('ai_bot');
         $aiEffectiveEnabled = $business->isAiEnabled();
 
-        $aiDisabledReason = null;
-        if (! $aiEntitled) {
-            $aiDisabledReason = empty($business->plan) ? 'PLAN_NOT_CONFIGURED' : 'FEATURE_NOT_ENTITLED';
-        } elseif (! $aiRequestedActive) {
-            $aiDisabledReason = 'AI_REQUESTED_DISABLED';
-        } elseif (! $aiEffectiveEnabled) {
-            $aiDisabledReason = 'ADMIN_OVERRIDE_DISABLED';
-        }
+        // Phase 6: one canonical entitlement decision. PAYG restaurants have no plan: their AI is core, and after the trial
+        // only the wallet admission floor pauses NEW paid AI orders, which is reported as such (never as a plan problem).
+        $resolver = app(EntitlementResolver::class);
+        $payg = $resolver->isPaygCohort($business);
+        $entitlements = $resolver->forBusiness($business);
+        // Phase 8: the one explanation of the effective AI state (shared with /billing/summary). Same codes as before, except that
+        // a PAYG restaurant whose pricing cannot be read now says PRICING_UNAVAILABLE instead of asking for a top-up.
+        $aiDisabledReason = app(\App\Domain\CommercialBilling\Access\AiOrderStatusResolver::class)->resolve($business)['reason_code'];
 
         return [
             'id' => $business->id,
             'name' => $business->name,
             'slug' => $business->slug,
-            'plan' => $business->plan,
+            'plan' => $payg ? 'payg' : $business->plan,
+            'billing_model' => $payg ? 'payg' : 'legacy_weekly',
             'vertical' => $profile['vertical'],
             'business_type' => $profile['vertical'],
             'phone' => $profile['phone'],
@@ -138,7 +144,12 @@ class WorkspaceService
                 'catalog_sync' => $business->hasFeature('catalog_sync'),
                 'order_placement' => $business->hasFeature('order_placement'),
                 'voice_ordering' => $business->hasFeature('voice_ordering'),
+                'table_ordering' => $entitlements['table_ordering']->allowed(),
             ],
+            // The same decisions with their state (core / trial / paid_addon / not_purchased / administratively_denied / unavailable).
+            'entitlements' => array_map(fn ($e) => $e->toArray(), $entitlements),
+            // Phase 7: the commercial access dimension (healthy / grace / paused); display only, enforced in Laravel.
+            'commercial_access' => app(\App\Domain\CommercialBilling\Access\CommercialAccessLifecycle::class)->decide($business)->toOwnerArray(),
             'role' => $membership?->role->value ?? 'operator',
             'whatsapp_status' => $whatsapp?->status ?? 'disconnected',
             'address' => $profile['address'],

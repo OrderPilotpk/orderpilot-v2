@@ -45,6 +45,41 @@ class SensitiveDataRedactor
     }
 
     /**
+     * Text that is safe to write to a log: secrets, phone numbers and e-mail addresses are masked. Use it for any message that
+     * came from another system or from an exception, because those can repeat what a customer typed.
+     */
+    public static function forLog(?string $text): string
+    {
+        $text = self::maskPhonesIn(self::redact($text));
+
+        return preg_replace('/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/', '[email]', $text) ?? $text;
+    }
+
+    /**
+     * What to log about a reply from Meta instead of the whole body: the error numbers, the trace id Meta asks for in support
+     * cases, a masked error message, and only the NAMES of the other fields (a body can carry phone numbers, tokens and
+     * signed download links).
+     *
+     * @return array<string, mixed>
+     */
+    public static function metaBody(mixed $body): array
+    {
+        if (! is_array($body)) {
+            return [];
+        }
+        $error = is_array($body['error'] ?? null) ? $body['error'] : [];
+
+        return array_filter([
+            'error_code' => $error['code'] ?? null,
+            'error_subcode' => $error['error_subcode'] ?? null,
+            'error_type' => $error['type'] ?? null,
+            'fbtrace_id' => $error['fbtrace_id'] ?? null,
+            'error_message' => isset($error['message']) ? self::forLog((string) $error['message']) : null,
+            'fields' => array_keys($body),
+        ], fn ($value) => $value !== null);
+    }
+
+    /**
      * Keep just enough of a phone number or WhatsApp id to tell conversations apart in a log (first 4 and last
      * 2 digits): 923001234567@s.whatsapp.net -> 9230******67@s.whatsapp.net.
      */

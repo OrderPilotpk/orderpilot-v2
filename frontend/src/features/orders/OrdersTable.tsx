@@ -1,28 +1,92 @@
-import { useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useOrders } from '../../hooks/useOrders';
 import { useUIStore } from '../../store/ui.store';
 import { useDateFilterStore } from '../../store/dateFilter.store';
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
-} from '../../components/ui/table';
-import { StatusBadge } from '../../components/shared/StatusBadge';
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../../components/ui/table';
 import { formatPKR, timeAgo } from '../../lib/utils';
-import { cn } from '../../lib/utils';
-import { Eye, Clock, Globe, MessageCircle, QrCode } from 'lucide-react';
-import { OrderStatus } from '../../types';
+import type { Order } from '../../types';
 import { matchesOrderFilters, matchesOrderSearch, orderSourceLabel, orderTypeContext, paymentMethodLabel, type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
+import { paymentBadgeFor } from './OrderBoardCard';
+import { StatusLabel } from './orderStatusUi';
+import { listAdvanceLabel, useOrderAdvance } from './OrderAdvance';
+import { Button } from '../../components/ui/button';
+import { useWorkspaceStore } from '../../store/workspace.store';
 
 interface OrdersTableProps {
   searchQuery?: string;
   statusFilter?: string;
   sourceFilter?: OrderSourceFilter;
   fulfillmentFilter?: FulfillmentFilter;
-  ordersOverride?: import('../../types').Order[];
+  ordersOverride?: Order[];
+}
+
+/** True from the md breakpoint up. Where matchMedia does not exist (tests, old browsers) the wide layout is used. */
+function useIsDesktop(): boolean {
+  const query = '(min-width: 768px)';
+  const [matches, setMatches] = useState(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : true));
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener?.('change', update);
+
+    return () => list.removeEventListener?.('change', update);
+  }, []);
+
+  return matches;
+}
+
+function Message({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted' | 'danger' }) {
+  return <p role={tone === 'danger' ? 'alert' : 'status'} className={`p-8 text-center text-sm ${tone === 'danger' ? 'text-danger' : 'text-ink-muted'}`}>{children}</p>;
+}
+
+/** On a phone a seven-column table cannot be read, so each order is its own chit in a list: number and age, who, what, payment and total. */
+function OrderChitList({ orders, onOpen, onAdvance, busyOrderId }: { orders: Order[]; onOpen: (id: string) => void; onAdvance: (order: Order) => void; busyOrderId: string | null }) {
+  return (
+    <ul className="space-y-3" data-testid="orders-chit-list">
+      {orders.map((order) => {
+        const payment = paymentBadgeFor(order);
+        const items = order.items ?? [];
+        const step = listAdvanceLabel(order);
+
+        return (
+          <li key={order.id}>
+            <button type="button" onClick={() => onOpen(order.id)} className="chit block w-full px-3 pb-3 text-left hover:border-line-strong" aria-label={`Open order ${order.orderNumber}, ${order.customerName}`}>
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="text-base font-bold tabular-nums text-ink">{order.orderNumber}</span>
+                <span className="text-xs text-ink-muted">{timeAgo(order.createdAt)}</span>
+              </span>
+              <span className="mt-1 block truncate text-sm font-semibold text-ink">{order.customerName}</span>
+              <span className="block truncate text-xs text-ink-muted">{orderSourceLabel(order.source)} · {orderTypeContext(order)}</span>
+              <span className="mt-2 block truncate border-t border-dashed border-line pt-2 text-sm text-ink">
+                {items.length === 0 ? 'No items' : items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+              </span>
+              <span className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-line pt-2">
+                <StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} />
+                <span className="text-base font-bold tabular-nums text-ink">{formatPKR(order.total)}</span>
+              </span>
+              <span className="mt-1 block text-sm text-ink-muted">{payment.label}</span>
+            </button>
+            {step && (
+              <Button
+                type="button"
+                variant={step.kind === 'advance' ? 'default' : 'outline'}
+                className="mt-2 w-full"
+                disabled={busyOrderId === order.id}
+                onClick={() => (step.kind === 'advance' ? onAdvance(order) : onOpen(order.id))}
+                aria-label={`${step.label}, order ${order.orderNumber}`}
+                data-testid={`order-advance-${order.id}`}
+              >
+                {step.label}
+              </Button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilter = 'all', fulfillmentFilter = 'all', ordersOverride }: OrdersTableProps) {
@@ -31,139 +95,104 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilt
   const { isLoading, error } = ordersData;
   const { openOrderDetail } = useUIStore();
   const { isDateInFilter } = useDateFilterStore();
+  const isDesktop = useIsDesktop();
+  const role = useWorkspaceStore((state) => state.currentUser?.role) || 'owner';
+  const { advance, busyOrderId, dialogs } = useOrderAdvance(ordersData, role);
 
   const filteredOrders = orders.filter((o) => {
-    if (!isDateInFilter(o.createdAt)) {
-      return false;
-    }
-    if (statusFilter !== 'all' && o.status !== statusFilter) {
-      return false;
-    }
+    if (!isDateInFilter(o.createdAt)) return false;
+    if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+
     return matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery);
   });
 
+  const state = isLoading
+    ? <Message>Loading orders…</Message>
+    : error
+      ? <Message tone="danger">Orders could not be loaded. Check your connection; the list refreshes on its own.</Message>
+      : orders.length === 0
+        ? <Message>No orders yet. Orders from WhatsApp, the web menu, table QR codes and New order appear here.</Message>
+        : filteredOrders.length === 0
+          ? <Message>No orders match your search and filters.</Message>
+          : null;
+
+  if (state) return <div className="rounded-xl border border-line bg-paper">{state}</div>;
+  if (!isDesktop) return <><OrderChitList orders={filteredOrders} onOpen={openOrderDetail} onAdvance={advance} busyOrderId={busyOrderId} />{dialogs}</>;
+
   return (
-    <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+    <div className="overflow-x-auto rounded-xl border border-line bg-paper">
+      {dialogs}
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-[120px]">Order ID</TableHead>
+            <TableHead className="w-[140px]">Order</TableHead>
             <TableHead>Customer</TableHead>
-            <TableHead>Area</TableHead>
-            <TableHead className="min-w-[160px]">Order Type</TableHead>
-            <TableHead>Items Summary</TableHead>
-            <TableHead>Total Amount</TableHead>
+            <TableHead className="min-w-[160px]">Source and type</TableHead>
+            <TableHead>Items</TableHead>
+            <TableHead className="text-right">Total</TableHead>
             <TableHead>Payment</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="w-[80px] text-right">Action</TableHead>
+            <TableHead>Stage</TableHead>
+            <TableHead className="w-[180px] whitespace-nowrap text-right">Next step</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {isLoading ? (
-            <TableRow>
-              <TableCell colSpan={9} className="h-32 text-center text-slate-400 text-sm">
-                <div className="flex items-center justify-center gap-2">
-                  <div className="w-4 h-4 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
-                  <span>Loading orders...</span>
-                </div>
-              </TableCell>
-            </TableRow>
-          ) : error ? (
-            <TableRow>
-              <TableCell colSpan={9} className="h-32 text-center text-rose-500 text-sm">
-                Failed to load orders from server.
-              </TableCell>
-            </TableRow>
-          ) : orders.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={9} className="h-32 text-center text-slate-400 text-sm">
-                No orders recorded yet.
-              </TableCell>
-            </TableRow>
-          ) : filteredOrders.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={9} className="h-32 text-center text-slate-400 text-sm">
-                No orders match your filter criteria.
-              </TableCell>
-            </TableRow>
-          ) : (
-            filteredOrders.map((order) => (
-              <TableRow
-                key={order.id}
-                onClick={() => openOrderDetail(order.id)}
-                className="cursor-pointer hover:bg-slate-50/60 transition-colors"
-              >
-                <TableCell className="font-bold text-[#16A34A]">
+          {filteredOrders.map((order) => (
+            <TableRow key={order.id} onClick={() => openOrderDetail(order.id)} className="cursor-pointer hover:bg-counter">
+              <TableCell>
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); openOrderDetail(order.id); }}
+                  className="min-h-9 font-bold tabular-nums text-accent-strong underline-offset-4 hover:underline"
+                  aria-label={`Open order ${order.orderNumber}`}
+                >
                   {order.orderNumber}
-                  <span className="text-[11px] font-normal text-slate-400 flex items-center gap-1 mt-0.5">
-                    <Clock className="w-3 h-3" />
-                    {timeAgo(order.createdAt)}
-                  </span>
-                </TableCell>
+                </button>
+                <span className="block text-xs text-ink-muted">{timeAgo(order.createdAt)}</span>
+              </TableCell>
 
-                <TableCell>
-                  <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-                    {order.customerName}
-                  </p>
-                  <p className="text-xs text-slate-400">{order.customerPhone}</p>
-                </TableCell>
+              <TableCell>
+                <p className="text-sm font-semibold text-ink">{order.customerName}</p>
+                <p className="text-xs text-ink-muted">{order.customerPhone}{order.area ? ` · ${order.area}` : ''}</p>
+              </TableCell>
 
-                <TableCell className="text-xs font-medium text-slate-700">
-                  {order.area}
-                </TableCell>
+              <TableCell className="min-w-[160px] text-sm">
+                <p className="font-medium text-ink">{orderSourceLabel(order.source)}</p>
+                <p className="whitespace-nowrap text-ink-muted">{orderTypeContext(order)}</p>
+              </TableCell>
 
-                <TableCell className="min-w-[160px] text-xs">
-                  <p className={cn(
-                    'flex items-center gap-1.5 font-semibold',
-                    order.source === 'qr_menu' ? 'text-purple-700' : order.source === 'web' ? 'text-sky-700' : 'text-emerald-600'
-                  )}>
-                    {order.source === 'qr_menu' ? <QrCode className="h-3.5 w-3.5" /> : order.source === 'web' ? <Globe className="h-3.5 w-3.5" /> : <MessageCircle className="h-3.5 w-3.5" />}
-                    {orderSourceLabel(order.source)}
-                  </p>
-                  <p className="mt-0.5 whitespace-nowrap text-slate-500">{orderTypeContext(order)}</p>
-                </TableCell>
+              <TableCell className="max-w-[12rem] truncate text-sm text-ink-muted">{(order.items ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')}</TableCell>
 
-                <TableCell className="max-w-xs truncate text-xs text-slate-500">
-                  {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                </TableCell>
+              <TableCell className="text-right text-sm font-bold tabular-nums text-ink">{formatPKR(order.total)}</TableCell>
 
-                <TableCell className="font-bold text-sm text-slate-900">
-                  {formatPKR(order.total)}
-                </TableCell>
+              <TableCell>
+                <span className="block text-sm text-ink">{paymentMethodLabel(order)}</span>
+                <span className="block text-xs text-ink-muted">{paymentBadgeFor(order).label}{order.hasPaymentReceipt ? ' · receipt attached' : ''}</span>
+              </TableCell>
 
-                <TableCell>
-                  <span className="block text-xs font-medium text-slate-500">
-                    {paymentMethodLabel(order)}
-                  </span>
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <StatusBadge status={order.paymentStatus} className="text-[10px]" />
-                    {order.paymentReceiptPath && (
-                      <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200">
-                        Receipt
-                      </span>
-                    )}
-                  </div>
-                </TableCell>
+              <TableCell><StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} /></TableCell>
 
-                <TableCell>
-                  <StatusBadge status={order.status} />
-                </TableCell>
+              <TableCell className="whitespace-nowrap text-right">
+                {(() => {
+                  const step = listAdvanceLabel(order);
+                  if (!step) return <span className="text-sm text-ink-muted">Done</span>;
 
-                <TableCell className="text-right">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openOrderDetail(order.id);
-                    }}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                    title="View Details"
-                  >
-                    <Eye className="w-4 h-4" />
-                  </button>
-                </TableCell>
-              </TableRow>
-            ))
-          )}
+                  return (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={step.kind === 'advance' ? 'default' : 'outline'}
+                      disabled={busyOrderId === order.id}
+                      onClick={(e) => { e.stopPropagation(); if (step.kind === 'advance') advance(order); else openOrderDetail(order.id); }}
+                      aria-label={`${step.label}, order ${order.orderNumber}`}
+                      data-testid={`order-advance-${order.id}`}
+                    >
+                      {step.label}
+                    </Button>
+                  );
+                })()}
+              </TableCell>
+            </TableRow>
+          ))}
         </TableBody>
       </Table>
     </div>

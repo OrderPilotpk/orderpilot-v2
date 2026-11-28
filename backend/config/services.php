@@ -59,6 +59,15 @@ return [
         'system_user_token' => env('META_SYSTEM_USER_TOKEN'),
         // "typing…" shown to the customer while the bot works on the reply (set false to switch it off).
         'typing_indicator' => filter_var(env('META_TYPING_INDICATOR', true), FILTER_VALIDATE_BOOLEAN),
+        // Keep the billing facts (pricing/conversation classification, no content) of signed status webhooks in
+        // whatsapp_message_billing_events. Capture only: nothing is priced or charged. Off until the table is migrated.
+        'billing_capture_enabled' => filter_var(env('META_BILLING_CAPTURE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        // Phase 5: how long captured billing facts are kept (days), then pruned daily (whatsapp:prune-billing-events). Bounded by
+        // design: 400 days covers a billing year plus reconciliation. PROPOSED value, needs privacy sign-off; min 30.
+        'billing_capture_retention_days' => max(30, (int) env('META_BILLING_CAPTURE_RETENTION_DAYS', 400)),
+        // Phase 5: free delivered SERVICE messages per WhatsApp business number per calendar month (Meta rule from
+        // 2026-10-01, plan §6.1). Used for visibility and cross-checking; Meta's own billable flag is the evidence.
+        'free_service_messages_per_number_month' => (int) env('META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH', 1000),
     ],
 ];
 

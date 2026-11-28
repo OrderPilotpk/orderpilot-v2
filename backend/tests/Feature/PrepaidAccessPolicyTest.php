@@ -75,7 +75,7 @@ class PrepaidAccessPolicyTest extends TestCase
 
     private function exposure(Business $business): int
     {
-        return app(BusinessAccessPolicy::class)->maximumExposureMinor($business);
+        return (int) app(BusinessAccessPolicy::class)->admissionFloorMinor($business);
     }
 
     private function as(User $user, Business $business)
@@ -170,8 +170,10 @@ class PrepaidAccessPolicyTest extends TestCase
         $this->assertGreaterThan(0, $needed);
         $this->assertLessThan(PHP_INT_MAX, $needed);
 
-        $this->fund($business, $needed - 1);
-        $this->assertFalse($business->fresh()->isAiEnabled());
+        if ($needed > 1) {
+            $this->fund($business, $needed - 1);
+        }
+        $this->assertFalse($business->fresh()->isAiEnabled(), 'below the admission floor (an empty wallet for the launch terms, whose floor is 1 paisa)');
 
         $this->fund($business, 1);
         $business = $business->fresh();
@@ -194,12 +196,16 @@ class PrepaidAccessPolicyTest extends TestCase
         $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['ai_active' => false])])->save();
         $this->assertFalse($business->fresh()->isAiEnabled(), 'AI switched off for the restaurant stays off.');
 
-        [, $unentitled] = $this->restaurant(prepaid: true);
-        $unentitled->forceFill(['plan' => null])->save();
-        $unentitled->forceFill(['metadata' => ['ai_active' => true, 'plan' => null]])->save();
-        $this->fund($unentitled, 10_000_000);
-        $this->assertFalse($unentitled->fresh()->hasFeature('ai_bot'));
-        $this->assertFalse($unentitled->fresh()->isAiEnabled(), 'Funds never create an AI entitlement.');
+        // Phase 6 (contract S-5 / E-2): a PAYG restaurant's AI is a core entitlement, not a plan feature, so having no plan does
+        // not remove it. Funds still never create an entitlement: an explicit SuperAdmin switch-off stays off whatever the wallet.
+        [, $planless] = $this->restaurant(prepaid: true);
+        $planless->forceFill(['plan' => null])->save();
+        $planless->forceFill(['metadata' => ['ai_active' => true, 'plan' => null]])->save();
+        $this->fund($planless, 10_000_000);
+        $this->assertTrue($planless->fresh()->hasFeature('ai_bot'), 'no plan: still core for PAYG');
+        $planless->fresh()->setFeatureOverride('ai_bot', false, 'Switched off');
+        $this->assertFalse($planless->fresh()->hasFeature('ai_bot'));
+        $this->assertFalse($planless->fresh()->isAiEnabled(), 'Funds never create an AI entitlement.');
     }
 
     public function test_a_weekly_restaurant_never_gets_the_bot_back_after_an_expired_trial_whatever_its_wallet(): void
@@ -289,11 +295,12 @@ class PrepaidAccessPolicyTest extends TestCase
         $this->expiredSubscription($weekly);
         $this->assertFalse($weekly->fresh()->isAiEnabled());
 
-        // A running trial with an expired subscription record is still paused (the exception is only for expired trials).
+        // Phase 6 (contract S-5): a PAYG restaurant never depends on a subscription record or its expiry, so a running trial
+        // with an expired (compatibility) subscription record keeps its bot. Before Phase 6 this paused it.
         [, $running] = $this->restaurant(prepaid: true, trialDays: 5);
         $this->expiredSubscription($running);
         $this->fund($running, 10_000_000);
-        $this->assertFalse($running->fresh()->isAiEnabled());
+        $this->assertTrue($running->fresh()->isAiEnabled());
 
         [, $disabled] = $this->restaurant(prepaid: true);
         $this->expiredSubscription($disabled);
@@ -309,28 +316,37 @@ class PrepaidAccessPolicyTest extends TestCase
         $this->assertFalse($suspended->fresh()->isAiEnabled());
     }
 
-    public function test_uncapped_pricing_fails_closed_however_large_the_wallet_and_capped_overrides_still_work(): void
+    /**
+     * Phase 3 (contract C-6): an uncapped price no longer fails closed with a synthetic PHP_INT_MAX exposure. Its admission floor
+     * is its minimum fee (here PKR 5); each order's exact fee is then held when the order is created.
+     */
+    public function test_uncapped_pricing_admits_a_funded_restaurant_from_its_minimum_fee_and_capped_overrides_still_work(): void
     {
         [, $uncapped] = $this->restaurant(prepaid: true);
         $this->override($uncapped, null);
-        $this->fund($uncapped, 10_000_000);
-        $this->assertSame(PHP_INT_MAX, $this->exposure($uncapped));
+        $this->assertSame(500, $this->exposure($uncapped));
+        $this->fund($uncapped, 499);
         $this->assertFalse($uncapped->fresh()->isAiEnabled());
         $status = app(BusinessAccessPolicy::class)->status($uncapped->fresh());
         $this->assertSame(['insufficient', 'PREPAID_TOP_UP_REQUIRED'], [$status['wallet_state'], $status['reason_code']]);
+        $this->fund($uncapped, 1);
+        $this->assertTrue($uncapped->fresh()->isAiEnabled());
+        $status = app(BusinessAccessPolicy::class)->status($uncapped->fresh());
+        $this->assertSame(['sufficient', 'PREPAID_FUNDED'], [$status['wallet_state'], $status['reason_code']]);
 
+        // Phase 3 review: a capped price no longer needs its whole cap available — only the smallest fee an order can cost
+        // (its PKR 5 minimum). The cap itself is unchanged and still bounds every fee.
         [, $capped] = $this->restaurant(prepaid: true);
         $this->override($capped, 2_000);
-        $this->assertSame(2_000, $this->exposure($capped));
-        $this->fund($capped, 1_999);
+        $this->assertSame(500, $this->exposure($capped));
+        $this->fund($capped, 499);
         $this->assertFalse($capped->fresh()->isAiEnabled());
         $this->fund($capped, 1);
         $this->assertTrue($capped->fresh()->isAiEnabled());
 
-        // The standard capped PAYG terms are unchanged.
+        // The standard capped launch terms (switch off, PKR 100 cap, no minimum): any positive balance admits the bot.
         [, $standard] = $this->restaurant(prepaid: true);
-        $this->assertGreaterThan(0, $this->exposure($standard));
-        $this->assertLessThan(PHP_INT_MAX, $this->exposure($standard));
+        $this->assertSame(1, $this->exposure($standard));
     }
 
     // ---- 10. tenant and role isolation -------------------------------------------------------------------------------------

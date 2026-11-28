@@ -1,4 +1,30 @@
+/** One delivery area the restaurant serves, with its fee (set in the dashboard under Settings, Delivery zones). */
+export type StorefrontDeliveryZone = { name: string; fee: number; minOrder?: number | null }
+
+export type StorefrontPaymentMethod = {
+  code: string
+  name: string
+  details?: string
+  account_title?: string
+  account_number?: string
+  bank_name?: string
+  iban?: string
+  requires_receipt?: boolean
+}
+
+/** Where to send an online payment, as the order status gives it (null once verified, and for cash). */
+export type PaymentInstructions = {
+  methodName: string
+  accountTitle?: string | null
+  accountNumber?: string | null
+  bankName?: string | null
+  iban?: string | null
+  instructions?: string | null
+}
+
 export type StorefrontCatalog = {
+  /** The restaurant's look (accent, font, corners). Optional and validated field by field in lib/theme.ts. */
+  theme?: unknown
   restaurant: {
     id: string
     name: string
@@ -14,14 +40,15 @@ export type StorefrontCatalog = {
     deliveryFee: number
     minOrder: number
     tableOrderingEnabled: boolean
+    /** Phase 7: which public channels take new orders right now (server decision; missing = open, the server enforces). */
+    onlineOrdering?: { tableQr?: boolean; web?: boolean; pausedMessage?: string | null }
     deliveryEnabled?: boolean
     takeawayEnabled?: boolean
-    paymentMethods?: Array<{
-      code: string
-      name: string
-      details?: string
-      requires_receipt?: boolean
-    }>
+    /** The areas the restaurant delivers to, with fees. Empty or missing: the customer just types an address. */
+    deliveryZones?: StorefrontDeliveryZone[]
+    /** Only what the web menu may offer right now; the owner can switch the online methods off, then only `cod` remains. */
+    paymentMethods?: StorefrontPaymentMethod[]
+    webOnlinePayments?: boolean
     paymentInstructions?: string | null
     bankDetails: {
       bankName: string
@@ -121,7 +148,10 @@ export type TableOrderRequest = { id:string; orderId:string; type:"change_order"
 export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[]; bill?: { tableTotal: number; amountPaid: number; amountDue: number }; requests?: TableSessionServiceRequest[]; orderRequests?: TableOrderRequest[] }
 export type TableSessionResolveResponse = { state: "available" | "active_authorized" | "active_requires_recovery"; tableNumber?: string; session?: { id: string; tableNumber: string; status: string; lastActivityAt: string } }
 
-export type OrderStatusResponse = PlaceOrderResponse
+export type OrderStatusResponse = PlaceOrderResponse & {
+  paymentRejectionReason?: string | null
+  paymentInstructions?: PaymentInstructions | null
+}
 
 export type TableQrValidationResponse = {
   valid: true
@@ -142,6 +172,10 @@ export class StorefrontApiError extends Error {
     this.name = "StorefrontApiError"
   }
 }
+
+/** What the customer sees when the server says "too many requests" (HTTP 429), instead of the server's raw "Too Many Attempts.". */
+export const TOO_MANY_TRIES_MESSAGE = "Too many tries in a row. Please wait a minute and try again."
+export const TOO_MANY_RECEIPTS_MESSAGE = "Too many tries in a row. Please wait a minute and send the screenshot again."
 
 function errorDetails(json: unknown): Record<string, unknown> | undefined {
   const details = (json as { error?: { details?: unknown } } | null)?.error?.details
@@ -226,7 +260,7 @@ export async function placeStorefrontOrder(
 
   if (!res.ok) {
     throw new StorefrontApiError(
-      json.error?.message || json.message || `Order failed (${res.status})`,
+      res.status === 429 ? TOO_MANY_TRIES_MESSAGE : json.error?.message || json.message || `Order failed (${res.status})`,
       res.status,
       json.error?.code || json.code,
       errorDetails(json),
@@ -241,7 +275,7 @@ export async function placeWebStorefrontOrder(slug: string, payload: PlaceOrderP
     method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload),
   })
   const json = await res.json().catch(() => ({}))
-  if (!res.ok) throw new StorefrontApiError(json.error?.message || json.message || `Order failed (${res.status})`, res.status, json.error?.code || json.code, errorDetails(json))
+  if (!res.ok) throw new StorefrontApiError(res.status === 429 ? TOO_MANY_TRIES_MESSAGE : json.error?.message || json.message || `Order failed (${res.status})`, res.status, json.error?.code || json.code, errorDetails(json))
   return json.data
 }
 
@@ -290,5 +324,31 @@ export async function fetchOrderStatus(orderId: string, trackingToken?: string):
   }
 
   const json = await res.json()
+  return json.data
+}
+
+/** Sends the customer's payment screenshot. Uses the order's tracking token, like the status call. */
+export async function uploadPaymentReceipt(orderId: string, trackingToken: string, file: File): Promise<{ paymentStatus: string }> {
+  const body = new FormData()
+  body.append("receipt", file)
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/orders/${encodeURIComponent(orderId)}/payment-receipt`, {
+      method: "POST",
+      headers: storefrontHeaders({ "X-Order-Tracking-Token": trackingToken }),
+      body,
+    })
+  } catch {
+    throw new StorefrontApiError("We could not send your screenshot. Check your connection and try again.")
+  }
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new StorefrontApiError(
+      res.status === 429 ? TOO_MANY_RECEIPTS_MESSAGE : json.error?.message || json.message || (res.status === 404 ? "We could not find this order. Open the tracking link again." : `Upload failed (${res.status})`),
+      res.status,
+      json.error?.code || json.code,
+      errorDetails(json),
+    )
+  }
   return json.data
 }

@@ -123,7 +123,9 @@ final class CommercialPricingVersionService
         }
         $sources = array_values(array_unique(array_map('strval', $attributes['billable_sources'] ?? [])));
         $components = array_values(array_unique(array_map('strval', $attributes['eligible_value_components'] ?? [])));
-        if ($sources === [] || $components === [] || array_diff($components, ['items', 'delivery', 'total']) !== []) {
+        // A PAYG version may charge no channel at all (the SuperAdmin switched every channel off); every other price needs one.
+        $noChannelAllowed = str_starts_with((string) ($attributes['pricing_source'] ?? ''), 'payg_');
+        if (($sources === [] && ! $noChannelAllowed) || $components === [] || array_diff($components, ['items', 'delivery', 'total']) !== []) {
             throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Use only supported items, delivery, or total value components.');
         }
         if (in_array('total', $components, true) && count($components) > 1) {

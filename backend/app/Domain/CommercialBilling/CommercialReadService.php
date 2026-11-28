@@ -1,16 +1,20 @@
 <?php
 
 namespace App\Domain\CommercialBilling;
+use App\Support\LikeSearch;
 
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialPaymentAllocation;
 use App\Models\CommercialStatementDocument;
 use App\Models\OrderBillingEntry;
+use App\Models\WalletTransaction;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 
 final class CommercialReadService
 {
@@ -167,15 +171,16 @@ final class CommercialReadService
             $query->where('pricing_version_id', $filters['pricing_version_id']);
         }
         if (! empty($filters['search'])) {
-            $term = '%'.strtolower($filters['search']).'%';
+            $term = LikeSearch::contains(strtolower($filters['search']));
             $query->where(function ($q) use ($term) {
-                $q->whereRaw('LOWER(order_number_snapshot) LIKE ?', [$term])
-                    ->orWhereHas('order.customer', fn ($customer) => $customer->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(phone) LIKE ?', [$term]));
+                $q->whereRaw("LOWER(order_number_snapshot) LIKE ? ESCAPE '!'", [$term])
+                    ->orWhereHas('order.customer', fn ($customer) => $customer->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$term])->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '!'", [$term]));
             });
         }
 
         $paginator = $query->orderByDesc('created_at')->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
-        $paginator->setCollection($paginator->getCollection()->map(fn (OrderBillingEntry $entry) => $this->orderRow($entry)));
+        $refunds = $this->commissionRefundsFor((string) $business->id, $paginator->getCollection()->pluck('restaurant_order_id')->all());
+        $paginator->setCollection($paginator->getCollection()->map(fn (OrderBillingEntry $entry) => $this->orderRow($entry, false, $refunds[(string) $entry->restaurant_order_id] ?? null)));
 
         return $paginator;
     }
@@ -189,7 +194,7 @@ final class CommercialReadService
             ->whereKey($entryId)
             ->firstOrFail();
 
-        return $this->orderRow($entry, true);
+        return $this->orderRow($entry, true, $this->commissionRefundsFor((string) $business->id, [(string) $entry->restaurant_order_id])[(string) $entry->restaurant_order_id] ?? null);
     }
 
     /** @param array<string, mixed> $filters */
@@ -197,7 +202,7 @@ final class CommercialReadService
     {
         $query = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id);
         if (! empty($filters['search'])) {
-            $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
+            $query->whereRaw("LOWER(statement_number) LIKE ? ESCAPE '!'", [LikeSearch::contains(strtolower($filters['search']))]);
         }
         if (! empty($filters['status'])) {
             $query->where('statement_status', $filters['status']);
@@ -319,8 +324,39 @@ final class CommercialReadService
             });
     }
 
-    /** @return array<string, mixed> */
-    private function orderRow(OrderBillingEntry $entry, bool $detail = false): array
+    /**
+     * The SuperAdmin commission refunds (D6) of these orders, derived from the append-only wallet ledger: a `reversal` row of
+     * the order's `debit`. The order billing entry is immutable and keeps the gross fee it charged, so a refund is never
+     * expressed by changing it; read models show it next to the gross instead. One query for the whole page.
+     *
+     * @param  list<string|null>  $orderIds
+     * @return array<string, array{reversal_transaction_id: string, refunded_minor: int, refunded_at: ?string}>
+     */
+    private function commissionRefundsFor(string $businessId, array $orderIds): array
+    {
+        $orderIds = array_values(array_filter(array_map(fn ($id) => $id === null ? null : (string) $id, $orderIds)));
+        if ($orderIds === []) {
+            return [];
+        }
+
+        return DB::table('wallet_transactions as r')
+            ->join('wallet_transactions as d', 'd.id', '=', 'r.reverses_transaction_id')
+            ->where('r.business_id', $businessId)->where('d.business_id', $businessId)
+            ->where('r.type', WalletTransaction::TYPE_REVERSAL)->where('d.type', WalletTransaction::TYPE_DEBIT)
+            ->where('d.source_type', WalletService::SOURCE_ORDER)->whereIn('d.source_id', $orderIds)
+            ->get(['d.source_id', 'r.id', 'r.amount_minor', 'r.created_at'])
+            ->mapWithKeys(fn ($row) => [(string) $row->source_id => [
+                'reversal_transaction_id' => (string) $row->id,
+                'refunded_minor' => (int) $row->amount_minor,
+                'refunded_at' => $row->created_at === null ? null : Carbon::parse($row->created_at)->toIso8601String(),
+            ]])->all();
+    }
+
+    /**
+     * @param  array{reversal_transaction_id: string, refunded_minor: int, refunded_at: ?string}|null  $refund
+     * @return array<string, mixed>
+     */
+    private function orderRow(OrderBillingEntry $entry, bool $detail = false, ?array $refund = null): array
     {
         $order = $entry->order;
         $row = [
@@ -338,6 +374,13 @@ final class CommercialReadService
             'billing_status' => $entry->billing_status,
             'exclusion_reason' => $entry->exclusion_reason,
             'currency' => $entry->currency,
+            // `fee` and `billing_status` are the immutable gross; a commission refund is shown here and in net_fee.
+            'commission_refund' => $refund === null ? null : [
+                'refunded' => $this->money($refund['refunded_minor'], $entry->currency),
+                'refunded_at' => $refund['refunded_at'],
+                'reversal_transaction_id' => $refund['reversal_transaction_id'],
+            ],
+            'net_fee' => $this->money(max(0, (int) $entry->fee_amount_minor - (int) ($refund['refunded_minor'] ?? 0)), $entry->currency),
         ];
         if (! $detail) {
             return $row;

@@ -92,6 +92,36 @@ class StorefrontWebOrderingTest extends TestCase
             ->assertJsonPath('data.deliveryFee', 200)->assertJsonPath('data.total', 1960);
     }
 
+    public function test_the_area_the_customer_picked_decides_between_two_zones_named_in_the_address(): void
+    {
+        $this->business->update(['metadata' => array_merge($this->business->metadata, ['delivery_zones' => [
+            ['id' => 'lat', 'name' => 'Latifabad', 'fee' => 150, 'min_order' => 500, 'keywords' => ['latifabad']],
+            ['id' => 'qas', 'name' => 'Qasimabad', 'fee' => 300, 'min_order' => 1000, 'keywords' => ['qasimabad']],
+        ]])]);
+        $address = 'Qasimabad Road, Latifabad';
+
+        // Without the chosen area the address names two zones with different fees: unchanged behaviour, no quote.
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address])->assertStatus(422)->assertJsonPath('error.code', 'DELIVERY_UNAVAILABLE');
+        $this->place(['delivery_address' => $address, 'idempotency_key' => 'no-area'])->assertStatus(422)->assertJsonPath('error.code', 'DELIVERY_UNAVAILABLE');
+
+        // With it (any letter case) the exact zone is used.
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'Latifabad'])
+            ->assertOk()->assertJsonPath('data.fee', 150)->assertJsonPath('data.area', 'Latifabad')->assertJsonPath('data.minimumOrder', 500);
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'LATIFABAD'])
+            ->assertOk()->assertJsonPath('data.fee', 150);
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'qasimabad'])
+            ->assertOk()->assertJsonPath('data.fee', 300)->assertJsonPath('data.area', 'Qasimabad')->assertJsonPath('data.minimumOrder', 1000);
+
+        $created = $this->place(['delivery_address' => $address, 'area' => 'Latifabad', 'idempotency_key' => 'with-area'])->assertCreated()
+            ->assertJsonPath('data.deliveryFee', 150)->assertJsonPath('data.area', 'Latifabad')->assertJsonPath('data.total', 1910);
+        $this->assertSame('Latifabad', RestaurantOrder::findOrFail($created->json('data.id'))->area);
+
+        // An area the address does not mention, or one that is no zone, never changes the result.
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address, 'area' => 'Nowhere'])->assertStatus(422);
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => 'Some Street, Hyderabad', 'area' => 'Latifabad'])
+            ->assertOk()->assertJsonPath('data.fee', 200);
+    }
+
     public function test_web_deal_snapshots_canonical_components(): void
     {
         $variant = MenuItemVariant::create(['business_id' => $this->business->id, 'item_id' => $this->item->id, 'name' => 'Large', 'price_override' => 1760]);
@@ -184,6 +214,20 @@ class StorefrontWebOrderingTest extends TestCase
 
         $this->place(['fulfillment_type' => 'delivery', 'idempotency_key' => 'new-post-reenable'])
             ->assertCreated();
+    }
+
+    public function test_a_malformed_order_id_is_not_found_and_never_reaches_the_database(): void
+    {
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+
+        foreach (['does-not-exist', '123', '0000', 'not-a-uuid-at-all'] as $malformed) {
+            $this->getJson('/api/v1/storefront/orders/'.$malformed.'/status', ['X-Order-Tracking-Token' => 'anything'])
+                ->assertNotFound()
+                ->assertJsonPath('error.code', 'NOT_FOUND');
+        }
+
+        $touched = collect(\Illuminate\Support\Facades\DB::getQueryLog())->contains(fn ($q) => str_contains($q['query'], 'restaurant_orders'));
+        $this->assertFalse($touched, 'A malformed id must not be sent to the restaurant_orders query (PostgreSQL rejects it with a uuid syntax error).');
     }
 
     private function place(array $overrides = []): \Illuminate\Testing\TestResponse

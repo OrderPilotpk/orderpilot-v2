@@ -31,6 +31,15 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, \App\Domain\CommercialBilling\Notifications\MailPaygNoticeTransport::class);
+
+        // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).
+        $this->app->bind('db.connector.pgsql', fn () => new \App\Support\Testing\GuardedPostgresConnector);
+        // Every other driver: in a test environment only in-memory SQLite may be used. Enforced when the connection object is created
+        // (before any command can use it), because Laravel dispatches no CommandStarting under APP_ENV=testing and db:wipe on a SQLite
+        // file never opens a connection. Transparent outside test environments.
+        \App\Support\Testing\TestEnvironmentConnectionGuard::register();
+
         $this->app->bind(
             WhatsAppGateway::class,
             DualWhatsAppGateway::class
@@ -86,6 +95,20 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Schema/destructive commands (migrate*, db:wipe, db:seed) run, in a test context or against the dedicated test database,
+        // only against the connection they will REALLY use (--database or the default), and only if that is a verified
+        // throw-away container or SQLite :memory: (see DisposableDatabaseGuard).
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Console\Events\CommandStarting::class, function (\Illuminate\Console\Events\CommandStarting $event): void {
+            \App\Support\Testing\DisposableDatabaseGuard::guardCommand(
+                $event,
+                (string) app()->environment(),
+                (string) config('database.default'),
+                static fn (string $name): ?array => is_array(config("database.connections.{$name}")) ? config("database.connections.{$name}") : null,
+                \App\Support\Testing\DisposableDatabaseGuard::token(),
+                \App\Support\Testing\DisposableDatabaseGuard::context(),
+            );
+        });
+
         // Default ceiling for the whole API: a logged-in client (by its token) gets 600 requests a minute, which
         // is far above what a dashboard or kitchen screen polls; anything without a token is counted by address.
         \Illuminate\Support\Facades\RateLimiter::for('api', function (\Illuminate\Http\Request $request) {
@@ -94,6 +117,26 @@ class AppServiceProvider extends ServiceProvider
             return $token
                 ? \Illuminate\Cache\RateLimiting\Limit::perMinute(600)->by('token:'.sha1($token))
                 : \Illuminate\Cache\RateLimiting\Limit::perMinute(1200)->by('ip:'.$request->ip());
+        });
+
+        // The storefront table hub is polled every 10 seconds per open phone. Phones sharing a restaurant wifi share one IP address,
+        // so counting per IP starved the guests; the limit counts per table-session token (hashed) and only falls back to the address.
+        \Illuminate\Support\Facades\RateLimiter::for('table-session-hub', function (\Illuminate\Http\Request $request) {
+            $token = (string) $request->header('X-Table-Session-Token', '');
+
+            return $token !== ''
+                ? \Illuminate\Cache\RateLimiting\Limit::perMinute(60)->by('table-hub-token:'.sha1($token))
+                : \Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by('table-hub-ip:'.$request->ip());
+        });
+
+        // Payment screenshot uploads on the public storefront. Customers on one restaurant wifi share an IP address, so the main limit
+        // counts per order AND address (10 a minute: enough for retries of one screenshot), with a higher per-address ceiling
+        // (60 a minute) that still stops a script spraying many order ids.
+        \Illuminate\Support\Facades\RateLimiter::for('payment-receipt', function (\Illuminate\Http\Request $request) {
+            return \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by('receipt:'.(string) $request->route('orderId').'|'.$request->ip());
+        });
+        \Illuminate\Support\Facades\RateLimiter::for('payment-receipt-ip', function (\Illuminate\Http\Request $request) {
+            return \Illuminate\Cache\RateLimiting\Limit::perMinute(60)->by('receipt-ip:'.$request->ip());
         });
 
         if (str_starts_with((string) config('app.url'), 'https://') || app()->environment('production', 'staging')) {

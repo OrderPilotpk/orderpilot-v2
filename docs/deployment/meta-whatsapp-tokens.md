@@ -25,7 +25,7 @@ dashboard asks its own server which app to use, and each server only knows its o
 |---|---|---|
 | `META_APP_ID`, `META_APP_SECRET` | Secrets Manager (`.../backend` secret) | The Meta app of THIS environment. Staging and production use different apps. |
 | `META_SYSTEM_USER_TOKEN` | Secrets Manager | System user token, expiry **Never**. Only a fallback and for webhook/media. |
-| `META_VERIFY_TOKEN` | Secrets Manager | Webhook verification. |
+| `META_WEBHOOK_VERIFY_TOKEN` | Secrets Manager | Webhook verification (the code reads exactly this name; `META_VERIFY_TOKEN` is not used). |
 | `META_EMBEDDED_SIGNUP_CONFIG_ID` | Staging: GitHub variable `STAGING_META_EMBEDDED_SIGNUP_CONFIG_ID`. Production: GitHub variable `META_EMBEDDED_SIGNUP_CONFIG_ID`. Both are put on the API service by the deploy. | The Embedded Signup configuration of that same environment's app (Meta developer dashboard). Not a secret. Production needs it only if its `META_APP_ID` is not the original app `1290604882561765`, which keeps its built-in configuration. |
 
 If the configuration ID is missing, the dashboard says *"Meta sign-in is not set up for this environment yet"* instead of using another app's.

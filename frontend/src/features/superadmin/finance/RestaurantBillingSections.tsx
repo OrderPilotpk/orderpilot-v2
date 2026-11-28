@@ -1,0 +1,836 @@
+import { useState, useMemo } from 'react';
+import { useQuery, useMutation } from '@tanstack/react-query';
+import {
+  Clock,
+  Eye,
+  History,
+  Info,
+  Loader2,
+  Search,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Badge } from '../../../components/ui/badge';
+import { Button } from '../../../components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog';
+import { Input } from '../../../components/ui/input';
+import {
+  commercialBillingAdminApi,
+  percentToBasisPoints,
+  parseDecimalToMinor,
+  type BusinessDetailResponse,
+  type BusinessDetailOverview,
+  type CommercialAccountLimitPayload,
+} from '../api/commercialBillingAdminApi';
+import {
+  AccountProtectionSettingsSection,
+} from './AccountProtectionSection';
+
+// ==========================================
+// FREE TRIAL CLARIFICATION
+// ==========================================
+type FreeTrialInfo = NonNullable<BusinessDetailOverview['free_trial']>;
+
+const daysLeftLabel = (days: number | null) => `${days ?? 0} ${days === 1 ? 'day' : 'days'} left`;
+
+/** Why every fee on this restaurant is zero right now (so nobody mistakes it for a billing error). */
+export function FreeTrialNotice({ freeTrial, feeRatePercent }: { freeTrial: FreeTrialInfo; feeRatePercent: string | null }) {
+  const endsOn = freeTrial.ends_at ? new Date(freeTrial.ends_at).toLocaleDateString() : null;
+  return (
+    <div
+      data-testid="free-trial-notice"
+      className="mb-5 flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sky-900"
+    >
+      <Info className="mt-0.5 h-5 w-5 shrink-0 text-sky-600" />
+      <div className="space-y-1 text-xs leading-relaxed sm:text-sm">
+        <p className="font-bold">
+          This restaurant is on a free trial &middot; {daysLeftLabel(freeTrial.days_remaining)}
+          {endsOn ? ` (ends ${endsOn})` : ''}
+        </p>
+        <p>
+          OrderPilot does not charge anything during the trial, so the 0.00% rate and Rs. 0.00 fees you see on its orders
+          are expected, not a billing mistake.{' '}
+          {feeRatePercent
+            ? `Pay As You Go fees (${feeRatePercent} of eligible order value) start after the trial ends.`
+            : 'Pay As You Go fees start after the trial ends, once a fee rate is set.'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
+// 2. DETAIL ORDERS TAB
+// ==========================================
+export function DetailOrdersTab({
+  businessId,
+  onSelectOrder,
+  onFreeTrial = false,
+}: {
+  businessId: string;
+  onSelectOrder: (orderId: string) => void;
+  /** The restaurant is on its free trial: a zero fee is expected and is labelled as such. */
+  onFreeTrial?: boolean;
+}) {
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [source, setSource] = useState('');
+
+  const filters = {
+    page,
+    search: search || undefined,
+    billing_status: status || undefined,
+    source: source || undefined,
+  };
+
+  const ordersQuery = useQuery({
+    queryKey: ['admin-commercial-orders', businessId, filters],
+    queryFn: () => commercialBillingAdminApi.orders(businessId, filters),
+  });
+
+  const orders = ordersQuery.data?.data || [];
+  const meta = ordersQuery.data?.meta;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-44 flex-1">
+          <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-ink-subtle" />
+          <Input
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            placeholder="Search order number..."
+            className="pl-8 min-h-11 sm:min-h-0 sm:h-8 text-xs"
+          />
+        </div>
+        <select
+          value={status}
+          onChange={(e) => { setStatus(e.target.value); setPage(1); }}
+          className="min-h-11 sm:min-h-0 sm:h-8 rounded-lg border border-line bg-paper px-2.5 text-xs text-ink"
+        >
+          <option value="">All statuses</option>
+          <option value="charged">Charged</option>
+          <option value="excluded">Excluded</option>
+          <option value="pending">Pending</option>
+        </select>
+        <select
+          value={source}
+          onChange={(e) => { setSource(e.target.value); setPage(1); }}
+          className="min-h-11 sm:min-h-0 sm:h-8 rounded-lg border border-line bg-paper px-2.5 text-xs text-ink"
+        >
+          <option value="">All sources</option>
+          <option value="web">Web</option>
+          <option value="whatsapp_ai">WhatsApp AI</option>
+          <option value="table_qr">Table QR</option>
+          <option value="manual">Manual</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-line bg-paper">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-counter text-ink-muted font-semibold border-b border-line">
+            <tr>
+              <th className="p-3">Order Number</th>
+              <th className="p-3">Source</th>
+              <th className="p-3">Billable Sales</th>
+              <th className="p-3">Rate</th>
+              <th className="p-3">OrderPilot Fee</th>
+              <th className="p-3">Status</th>
+              <th className="p-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {ordersQuery.isLoading ? (
+              <tr>
+                <td colSpan={7} className="p-8 text-center text-ink-muted">
+                  <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                </td>
+              </tr>
+            ) : orders.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="p-8 text-center text-ink-muted">
+                  No orders found.
+                </td>
+              </tr>
+            ) : (
+              orders.map((order) => (
+                <tr key={order.id} className="hover:bg-counter">
+                  <td className="p-3 font-semibold text-ink">
+                    {order.order_number}
+                    <div className="text-xs font-normal text-ink-subtle">
+                      {order.date ? new Date(order.date).toLocaleDateString() : '—'}
+                    </div>
+                  </td>
+                  <td className="p-3 text-ink-muted capitalize">{order.source_label}</td>
+                  <td className="p-3 font-medium text-ink">{order.eligible_value.formatted}</td>
+                  <td className="p-3 text-ink-muted">{order.applied_rate?.percent || '—'}</td>
+                  <td className="p-3 font-semibold text-ink">
+                    {order.fee.formatted}
+                    {onFreeTrial && order.fee.minor === 0 && (
+                      <div className="text-xs font-medium text-sky-600" data-testid="order-free-trial-tag">Free trial: no fee</div>
+                    )}
+                  </td>
+                  <td className="p-3">
+                    <Badge
+                      variant="outline"
+                      className={
+                        order.billing_status === 'charged'
+                          ? 'border-accent/30 bg-accent-soft text-accent-strong'
+                          : order.billing_status === 'excluded'
+                          ? 'border-line bg-counter text-ink-muted'
+                          : 'border-warning/30 bg-warning-soft text-warning'
+                      }
+                    >
+                      {order.billing_status}
+                    </Badge>
+                  </td>
+                  <td className="p-3 text-right">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => onSelectOrder(order.id)}
+                      className="min-h-11 sm:min-h-0 sm:h-7 px-2 text-xs"
+                    >
+                      <Eye className="h-3.5 w-3.5 mr-1" /> View
+                    </Button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {meta && meta.last_page > 1 && (
+        <div className="flex items-center justify-between text-xs text-ink-muted pt-2">
+          <span>Page {meta.current_page} of {meta.last_page} ({meta.total} orders)</span>
+          <div className="flex gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={page <= 1}
+              onClick={() => setPage(page - 1)}
+              className="min-h-11 sm:min-h-0 sm:h-7 text-xs"
+            >
+              Previous
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={page >= meta.last_page}
+              onClick={() => setPage(page + 1)}
+              className="min-h-11 sm:min-h-0 sm:h-7 text-xs"
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ==========================================
+// 5. DETAIL SETTINGS TAB
+// ==========================================
+export function DetailSettingsTab({
+  businessId,
+  data,
+  accountLimitQuery,
+  onUpdateSuccess,
+  omitHistory = false,
+}: {
+  businessId: string;
+  /** The profile page shows the fee-rate history in its own Pricing section. */
+  omitHistory?: boolean;
+  data: BusinessDetailResponse;
+  accountLimitQuery: {
+    data?: CommercialAccountLimitPayload;
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => void;
+  };
+  onUpdateSuccess: () => void;
+}) {
+  const { billing_status, current_pricing_version, pricing_versions } = data;
+  const currentPricing = current_pricing_version ?? null;
+
+  // Check if a future / scheduled version exists
+  const scheduledVersion = useMemo(() => {
+    return pricing_versions.find((v) => new Date(v.effective_from).getTime() > Date.now()) || null;
+  }, [pricing_versions]);
+
+  // Status Change Dialog
+  const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [statusReason, setStatusReason] = useState('');
+  const statusMutation = useMutation({
+    mutationFn: () => {
+      const nextStatus = billing_status === 'active' ? 'paused' : 'active';
+      return commercialBillingAdminApi.updateStatus(businessId, nextStatus, statusReason.trim());
+    },
+    onSuccess: () => {
+      toast.success('Billing status updated successfully');
+      setStatusDialogOpen(false);
+      setStatusReason('');
+      onUpdateSuccess();
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Failed to update billing status');
+    },
+  });
+
+  // Rate Change Dialog
+  const [rateDialogOpen, setRateDialogOpen] = useState(false);
+  const [feeRatePercent, setFeeRatePercent] = useState('');
+  const [effectiveFrom, setEffectiveFrom] = useState('');
+  const [rateReason, setRateReason] = useState('');
+  const [rateError, setRateError] = useState<string | null>(null);
+
+  // Initial policy form states (explicitly collected when no pricing exists)
+  const [billableSources, setBillableSources] = useState<string[]>([]);
+  const [valueComponentsOption, setValueComponentsOption] = useState<'' | 'items' | 'items_delivery' | 'total'>('');
+  const [discountTreatment, setDiscountTreatment] = useState<'' | 'after_discount' | 'before_discount'>('');
+  const [minFeeInput, setMinFeeInput] = useState('');
+  const [maxFeeInput, setMaxFeeInput] = useState('');
+
+  const openRateDialog = () => {
+    setFeeRatePercent(currentPricing ? (currentPricing.rate_basis_points / 100).toString() : '');
+    setEffectiveFrom(new Date().toISOString().slice(0, 16));
+    setRateReason('');
+    setRateError(null);
+    if (!currentPricing) {
+      setBillableSources([]);
+      setValueComponentsOption('');
+      setDiscountTreatment('');
+      setMinFeeInput('');
+      setMaxFeeInput('');
+    }
+    setRateDialogOpen(true);
+  };
+
+  const rateMutation = useMutation({
+    mutationFn: async () => {
+      const basisPoints = percentToBasisPoints(feeRatePercent);
+      if (basisPoints === null) {
+        throw new Error('Rate must be a valid percentage between 0 and 100 with at most 2 decimal places.');
+      }
+
+      if (currentPricing) {
+        if (!rateReason.trim()) {
+          throw new Error('Reason is required when superseding fee rate.');
+        }
+        if (scheduledVersion) {
+          throw new Error('A future scheduled version already exists. Remove or wait for the scheduled version before superseding.');
+        }
+        return commercialBillingAdminApi.supersedePricing(businessId, {
+          rate_basis_points: basisPoints,
+          effective_from: new Date(effectiveFrom).toISOString(),
+          reason: rateReason.trim(),
+          currency: currentPricing.currency || data.business.currency || 'PKR',
+          billable_sources: currentPricing.billable_sources,
+          eligible_value_components: currentPricing.eligible_value_components,
+          discount_treatment: currentPricing.discount_treatment,
+          minimum_fee_minor: currentPricing.minimum_fee_minor ?? null,
+          maximum_fee_minor: currentPricing.maximum_fee_minor ?? null,
+          charge_trigger: currentPricing.charge_trigger || 'completed',
+          billing_cycle: currentPricing.billing_cycle || 'per_order',
+          billing_model: currentPricing.billing_model || 'percentage',
+        });
+      } else {
+        if (scheduledVersion) {
+          throw new Error('A future scheduled version already exists. Remove or wait for the scheduled version before setting pricing.');
+        }
+        if (billableSources.length === 0) {
+          throw new Error('Please select at least one billable order source.');
+        }
+        if (!valueComponentsOption) {
+          throw new Error('Please select eligible value components.');
+        }
+        if (!discountTreatment) {
+          throw new Error('Please select discount treatment.');
+        }
+        let eligibleComponents: string[] = [];
+        if (valueComponentsOption === 'items') {
+          eligibleComponents = ['items'];
+        } else if (valueComponentsOption === 'items_delivery') {
+          eligibleComponents = ['items', 'delivery'];
+        } else if (valueComponentsOption === 'total') {
+          eligibleComponents = ['total'];
+        }
+
+        let minFeeMinor: number | null = null;
+        if (minFeeInput.trim()) {
+          minFeeMinor = parseDecimalToMinor(minFeeInput);
+          if (minFeeMinor === null) {
+            throw new Error('Minimum fee must be a valid non-negative amount with at most 2 decimal places.');
+          }
+        }
+
+        let maxFeeMinor: number | null = null;
+        if (maxFeeInput.trim()) {
+          maxFeeMinor = parseDecimalToMinor(maxFeeInput);
+          if (maxFeeMinor === null) {
+            throw new Error('Maximum fee must be a valid non-negative amount with at most 2 decimal places.');
+          }
+        }
+
+        if (minFeeMinor !== null && maxFeeMinor !== null && maxFeeMinor < minFeeMinor) {
+          throw new Error('Maximum fee cannot be less than minimum fee.');
+        }
+
+        return commercialBillingAdminApi.createPricing(businessId, {
+          rate_basis_points: basisPoints,
+          effective_from: new Date(effectiveFrom).toISOString(),
+          currency: data.business.currency || 'PKR',
+          billable_sources: billableSources,
+          eligible_value_components: eligibleComponents,
+          discount_treatment: discountTreatment,
+          minimum_fee_minor: minFeeMinor,
+          maximum_fee_minor: maxFeeMinor,
+          charge_trigger: 'completed',
+          billing_cycle: 'per_order',
+          billing_model: 'percentage',
+        });
+      }
+    },
+    onSuccess: () => {
+      toast.success(currentPricing ? 'Fee rate superseded with new version' : 'Fee rate created successfully');
+      setRateDialogOpen(false);
+      onUpdateSuccess();
+    },
+    onError: (err: Error) => {
+      setRateError(err.message || 'Failed to update fee rate.');
+    },
+  });
+
+  return (
+    <div className="space-y-6">
+      {/* 0. Scheduled Version Notice if present */}
+      {scheduledVersion && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-900 flex items-start gap-3">
+          <Clock className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">Future Scheduled Pricing Active</p>
+            <p className="mt-0.5 text-blue-700">
+              Version v{scheduledVersion.version} ({scheduledVersion.percent}) is scheduled to take effect on{' '}
+              {new Date(scheduledVersion.effective_from).toLocaleString()}. Additional fee changes cannot be created or superseded from this surface until the scheduled version becomes active or is otherwise rescheduled/removed by supported workflow.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* 1. Billing Status Section */}
+      <div className="rounded-xl border border-line bg-paper p-5">
+        <div className="flex items-center justify-between">
+          <div>
+            <h4 className="text-sm font-semibold text-ink">Billing Status</h4>
+            <p className="text-xs text-ink-muted">Control commercial charging and statement generation for this restaurant.</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <Badge
+              variant={billing_status === 'active' ? 'outline' : 'secondary'}
+              className={billing_status === 'active' ? 'border-accent/30 bg-accent-soft text-accent-strong' : 'bg-counter text-ink-muted'}
+            >
+              {billing_status === 'active' ? 'Active' : 'Paused'}
+            </Badge>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setStatusDialogOpen(true)}
+              className="text-xs"
+            >
+              {billing_status === 'active' ? 'Pause Billing' : 'Activate Billing'}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. Fee Rate Management Section */}
+      <div className="rounded-xl border border-line bg-paper p-5">
+        <div className="flex items-center justify-between border-b border-line pb-4">
+          <div>
+            <h4 className="text-sm font-semibold text-ink">Fee Rate</h4>
+            <p className="text-xs text-ink-muted">OrderPilot commission percentage on billable completed orders.</p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            onClick={openRateDialog}
+            disabled={Boolean(scheduledVersion)}
+            title={scheduledVersion ? 'A future pricing version is already scheduled' : undefined}
+            className="text-xs font-medium"
+          >
+            {currentPricing ? 'Change Fee Rate' : 'Set Fee Rate'}
+          </Button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-4 text-xs">
+          <div className="rounded-lg bg-counter p-3">
+            <span className="text-ink-muted uppercase tracking-wider font-medium">Current Rate</span>
+            <div className="mt-1 text-lg font-bold text-ink">
+              {currentPricing ? currentPricing.percent : 'Not configured'}
+            </div>
+          </div>
+          <div className="rounded-lg bg-counter p-3">
+            <span className="text-ink-muted uppercase tracking-wider font-medium">Active Version</span>
+            <div className="mt-1 text-lg font-bold text-ink">
+              {currentPricing ? `v${currentPricing.version}` : 'None'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Fee Rate History (Pricing Versions) */}
+      {!omitHistory && (
+      <div className="rounded-xl border border-line bg-paper p-5">
+        <h4 className="text-sm font-semibold text-ink">Fee Rate History</h4>
+        <p className="text-xs text-ink-muted mb-4">Historical audit record of all pricing policies applied to this restaurant.</p>
+
+        <div className="overflow-x-auto rounded-lg border border-line">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-counter text-ink-muted font-semibold border-b border-line">
+              <tr>
+                <th className="p-2.5">Version</th>
+                <th className="p-2.5">Fee Rate</th>
+                <th className="p-2.5">Effective From</th>
+                <th className="p-2.5">Effective Until</th>
+                <th className="p-2.5">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {pricing_versions.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="p-4 text-center text-ink-muted">No pricing versions recorded.</td>
+                </tr>
+              ) : (
+                pricing_versions.map((ver) => {
+                  const isCurrent = currentPricing?.id === ver.id;
+                  const isScheduled = !isCurrent && new Date(ver.effective_from).getTime() > Date.now();
+                  return (
+                    <tr key={ver.id} className="hover:bg-counter">
+                      <td className="p-2.5 font-bold text-ink">v{ver.version}</td>
+                      <td className="p-2.5 font-semibold text-accent-strong">{ver.percent}</td>
+                      <td className="p-2.5 text-ink-muted">{new Date(ver.effective_from).toLocaleDateString()}</td>
+                      <td className="p-2.5 text-ink-muted">
+                        {ver.effective_until ? new Date(ver.effective_until).toLocaleDateString() : isScheduled ? 'Until superseded' : 'Present (Current)'}
+                      </td>
+                      <td className="p-2.5">
+                        {isCurrent ? (
+                          <Badge variant="outline" className="border-accent/30 bg-accent-soft text-accent-strong text-xs">
+                            Current
+                          </Badge>
+                        ) : isScheduled ? (
+                          <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700 text-xs">
+                            Scheduled
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="border-line bg-counter text-ink-muted text-xs">
+                            Historical
+                          </Badge>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      )}
+
+      {/* 4. Account Limit & Collection Protection Section */}
+      <AccountProtectionSettingsSection
+        businessId={businessId}
+        businessCurrency={data.business?.currency || 'PKR'}
+        payload={accountLimitQuery.data}
+        isLoading={accountLimitQuery.isLoading}
+        isError={accountLimitQuery.isError}
+        onRetry={() => accountLimitQuery.refetch()}
+        onUpdated={() => {
+          accountLimitQuery.refetch();
+          onUpdateSuccess();
+        }}
+      />
+
+      {/* Dialog: Billing Status Change */}
+      <Dialog open={statusDialogOpen} onOpenChange={setStatusDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {billing_status === 'active' ? 'Pause Commercial Billing' : 'Activate Commercial Billing'}
+            </DialogTitle>
+            <DialogDescription>
+              {billing_status === 'active'
+                ? 'Pausing stops automatic commercial statement billing for this restaurant. Orders will remain recorded.'
+                : 'Activating resumes normal weekly statement finalization and commercial invoicing.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <label className="text-xs font-semibold text-ink">
+              Reason for status change <span className="text-danger">*</span>
+              <Input
+                value={statusReason}
+                onChange={(e) => setStatusReason(e.target.value)}
+                placeholder="Operational reason for audit log..."
+                className="mt-1 text-xs"
+              />
+            </label>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setStatusDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={!statusReason.trim() || statusMutation.isPending}
+              onClick={() => statusMutation.mutate()}
+            >
+              {statusMutation.isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+              Confirm Change
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog: Fee Rate Change / Supersede */}
+      <Dialog open={rateDialogOpen} onOpenChange={setRateDialogOpen}>
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {currentPricing ? 'Change Fee Rate' : 'Set Fee Rate'}
+            </DialogTitle>
+            <DialogDescription>
+              Existing orders keep their historical rate. The new rate applies according to the selected effective date.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            <div className="rounded-lg bg-blue-50/70 border border-blue-100 p-3 text-blue-900">
+              <p className="font-semibold">Immutable Historical Policy</p>
+              <p className="mt-0.5 text-xs text-blue-700">
+                A new version will be created. Historical bills and closed statements remain protected and frozen.
+              </p>
+            </div>
+
+            <div>
+              <label className="font-semibold text-ink">
+                Fee Rate Percentage (%) <span className="text-danger">*</span>
+              </label>
+              <div className="relative mt-1">
+                <Input
+                  type="text"
+                  inputMode="decimal"
+                  value={feeRatePercent}
+                  onChange={(e) => {
+                    setFeeRatePercent(e.target.value);
+                    if (rateError) setRateError(null);
+                  }}
+                  placeholder="e.g. 10 or 2.75"
+                  className="pr-8 text-xs font-semibold"
+                />
+                <span className="absolute right-3 top-2.5 text-ink-subtle font-bold">%</span>
+              </div>
+              <p className="mt-1 text-xs text-ink-muted">
+                {feeRatePercent.trim() !== ''
+                  ? percentToBasisPoints(feeRatePercent) !== null
+                    ? `Equivalent to ${percentToBasisPoints(feeRatePercent)} basis points.`
+                    : 'Invalid percentage. Use standard decimal format (max 2 decimal places, 0-100).'
+                  : 'Enter a fee percentage.'}
+              </p>
+            </div>
+
+            <div>
+              <label className="font-semibold text-ink">
+                Effective From Date <span className="text-danger">*</span>
+              </label>
+              <Input
+                type="datetime-local"
+                value={effectiveFrom}
+                onChange={(e) => setEffectiveFrom(e.target.value)}
+                className="mt-1 text-xs"
+              />
+            </div>
+
+            {/* When superseding: Preserved configuration display */}
+            {currentPricing && (
+              <div className="rounded-lg bg-counter border border-line p-3 space-y-1 text-xs text-ink-muted">
+                <p className="font-semibold text-ink mb-1">Preserved Pricing Policy</p>
+                <p>Sources: <span className="font-medium text-ink">{currentPricing.billable_sources?.join(', ') || 'web'}</span></p>
+                <p>Components: <span className="font-medium text-ink">{currentPricing.eligible_value_components?.join(', ') || 'items'}</span></p>
+                <p>Discount: <span className="font-medium text-ink">{currentPricing.discount_treatment || 'after_discount'}</span></p>
+                <p>Currency: <span className="font-medium text-ink">{currentPricing.currency}</span></p>
+              </div>
+            )}
+
+            {currentPricing && (
+              <div>
+                <label className="font-semibold text-ink">
+                  Reason for rate change <span className="text-danger">*</span>
+                </label>
+                <Input
+                  value={rateReason}
+                  onChange={(e) => setRateReason(e.target.value)}
+                  placeholder="e.g. Renegotiated contract tier..."
+                  className="mt-1 text-xs"
+                />
+              </div>
+            )}
+
+            {/* When creating initial pricing: Explicit policy configuration */}
+            {!currentPricing && (
+              <div className="space-y-4 rounded-lg border border-line bg-counter p-3">
+                <p className="font-semibold text-ink">Commercial Policy Configuration</p>
+                <p className="text-xs text-ink-muted">
+                  Configure billing rules for this restaurant. Defaults are not assumed.
+                </p>
+
+                {/* Billable Sources */}
+                <div>
+                  <label className="font-semibold text-ink block mb-1.5">
+                    Billable Order Sources <span className="text-danger">*</span>
+                  </label>
+                  <div className="space-y-1.5">
+                    {[
+                      { id: 'web', label: 'Web Storefront (web)' },
+                      { id: 'whatsapp_ai', label: 'WhatsApp AI (whatsapp_ai)' },
+                      { id: 'table_qr', label: 'Table QR (table_qr)' },
+                    ].map((src) => (
+                      <label key={src.id} className="flex items-center gap-2 cursor-pointer text-ink">
+                        <input
+                          type="checkbox"
+                          checked={billableSources.includes(src.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setBillableSources([...billableSources, src.id]);
+                            } else {
+                              setBillableSources(billableSources.filter((s) => s !== src.id));
+                            }
+                          }}
+                          className="h-3.5 w-3.5 rounded border-line-strong text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>{src.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Eligible Value Components */}
+                <div>
+                  <label className="font-semibold text-ink block mb-1.5">
+                    Eligible Value Components <span className="text-danger">*</span>
+                  </label>
+                  <select
+                    aria-label="Eligible Value Components"
+                    value={valueComponentsOption}
+                    onChange={(e) => setValueComponentsOption(e.target.value as '' | 'items' | 'items_delivery' | 'total')}
+                    className="w-full min-h-11 sm:min-h-0 sm:h-8 rounded-md border border-line-strong bg-paper px-2.5 text-xs text-ink"
+                  >
+                    <option value="" disabled>Select value components…</option>
+                    <option value="items_delivery">Items & Delivery (items, delivery)</option>
+                    <option value="items">Items Only (items)</option>
+                    <option value="total">Total Order Value (total)</option>
+                  </select>
+                </div>
+
+                {/* Discount Treatment */}
+                <div>
+                  <label className="font-semibold text-ink block mb-1.5">
+                    Discount Treatment <span className="text-danger">*</span>
+                  </label>
+                  <select
+                    aria-label="Discount Treatment"
+                    value={discountTreatment}
+                    onChange={(e) => setDiscountTreatment(e.target.value as '' | 'after_discount' | 'before_discount')}
+                    className="w-full min-h-11 sm:min-h-0 sm:h-8 rounded-md border border-line-strong bg-paper px-2.5 text-xs text-ink"
+                  >
+                    <option value="" disabled>Select discount treatment…</option>
+                    <option value="after_discount">After Discount (Commission on net discounted order value)</option>
+                    <option value="before_discount">Before Discount (Commission on gross pre-discount value)</option>
+                  </select>
+                </div>
+
+                {/* Min / Max Fee Bounds */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-semibold text-ink block mb-1">
+                      Min Fee ({data.business.currency || 'PKR'}) (Optional)
+                    </label>
+                    <Input
+                      type="text"
+                      inputMode="decimal"
+                      value={minFeeInput}
+                      onChange={(e) => setMinFeeInput(e.target.value)}
+                      placeholder="e.g. 10.00"
+                      className="min-h-11 sm:min-h-0 sm:h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-ink block mb-1">
+                      Max Fee ({data.business.currency || 'PKR'}) (Optional)
+                    </label>
+                    <Input
+                      type="text"
+                      inputMode="decimal"
+                      value={maxFeeInput}
+                      onChange={(e) => setMaxFeeInput(e.target.value)}
+                      placeholder="e.g. 500.00"
+                      className="min-h-11 sm:min-h-0 sm:h-8 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Read-Only System Fixed Policies */}
+                <div className="grid grid-cols-2 gap-2 text-xs text-ink-muted bg-paper border border-line rounded p-2.5">
+                  <div><span className="font-medium text-ink">Currency:</span> {data.business.currency || 'PKR'}</div>
+                  <div><span className="font-medium text-ink">Model:</span> Percentage</div>
+                  <div><span className="font-medium text-ink">Cycle:</span> Per Order</div>
+                  <div><span className="font-medium text-ink">Trigger:</span> Completed Orders Only</div>
+                </div>
+              </div>
+            )}
+
+            {rateError && (
+              <div className="rounded-md bg-danger-soft border border-danger/30 p-2 text-danger text-xs">
+                {rateError}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setRateDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={
+                percentToBasisPoints(feeRatePercent) === null ||
+                Boolean(scheduledVersion) ||
+                (currentPricing ? !rateReason.trim() : (billableSources.length === 0 || !valueComponentsOption || !discountTreatment)) ||
+                rateMutation.isPending
+              }
+              onClick={() => rateMutation.mutate()}
+            >
+              {rateMutation.isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+              {currentPricing ? 'Supersede Rate' : 'Save Rate'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

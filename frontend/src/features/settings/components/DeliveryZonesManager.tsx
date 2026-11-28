@@ -158,21 +158,18 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
 
   return (
     <>
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
+      <Card className="p-6 sm:p-8 space-y-6 rounded-xl border border-line bg-paper">
+        <div className="flex flex-col gap-3 pb-3 border-b border-line sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-              <Navigation className="w-4.5 h-4.5 stroke-[2]" />
-            </div>
-            <CardTitle className="text-base font-bold text-slate-900">Delivery Zones & Area Rates ({deliveryZones.length})</CardTitle>
+            <CardTitle className="text-base font-bold text-ink">Delivery zones and area rates ({deliveryZones.length})</CardTitle>
           </div>
-          {canMutate && <Button type="button" onClick={handleOpenAddZone} className="h-11 w-full min-w-[180px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm whitespace-nowrap sm:w-auto">
+          {canMutate && <Button type="button" onClick={handleOpenAddZone} className="h-11 w-full min-w-[180px] px-5 text-sm font-semibold gap-2 bg-accent hover:bg-accent-strong text-white rounded-xl whitespace-nowrap sm:w-auto">
             <Plus className="w-4 h-4" />
             <span>Add Delivery Zone</span>
           </Button>}
         </div>
 
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-ink-muted">
           Define custom delivery fees and minimum order requirements for specific areas. The WhatsApp bot automatically matches the customer's area and calculates the exact delivery fee.
         </p>
 
@@ -180,19 +177,19 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
           {deliveryZones.map((zone) => (
             <div
               key={zone.id}
-              className="p-4 rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between gap-3 relative hover:border-slate-300 transition-all"
+              className="p-4 rounded-xl border border-line bg-paper flex flex-col justify-between gap-3 relative hover:border-line-strong transition-colors"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="font-bold text-sm text-slate-900 truncate">{zone.name}</h4>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/60 text-[#16A34A] font-bold text-xs shrink-0">
+                  <h4 className="font-bold text-sm text-ink truncate">{zone.name}</h4>
+                  <span className="px-2 py-0.5 rounded-md bg-accent-soft border border-accent/30 text-accent font-bold text-sm shrink-0">
                     Rs {zone.fee}
                   </span>
                 </div>
 
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-sm text-ink-muted mt-1">
                   Min. Order:{' '}
-                  <strong className="text-slate-900 font-semibold">
+                  <strong className="text-ink font-semibold">
                     {zone.min_order !== null && zone.min_order !== undefined
                       ? (zone.min_order === 0 ? 'Rs 0 (No minimum)' : `Rs ${zone.min_order}`)
                       : currentWorkspace.minOrder !== null && currentWorkspace.minOrder !== undefined
@@ -206,13 +203,13 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
                     {zone.keywords.slice(0, 4).map((kw, i) => (
                       <span
                         key={i}
-                        className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 font-medium"
+                        className="text-xs px-1.5 py-0.5 rounded-md bg-counter border border-line text-ink font-medium"
                       >
                         {kw}
                       </span>
                     ))}
                     {zone.keywords.length > 4 && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 font-medium">
+                      <span className="text-xs px-1.5 py-0.5 rounded-md bg-counter text-ink-muted font-medium">
                         +{zone.keywords.length - 4} more
                       </span>
                     )}
@@ -220,21 +217,21 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
                 <button
                   onClick={() => handleOpenEditZone(zone)}
                   disabled={!canMutate}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-[#16A34A]"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-sm font-medium text-ink-muted transition-colors hover:border-accent/30 hover:bg-accent-soft hover:text-accent"
                   title="Edit Zone"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>Edit</span>
                 </button>
-                <span className="text-slate-300">|</span>
+                <span className="text-ink-subtle">|</span>
                 <button
                   onClick={() => canMutate && setZoneToDelete(zone)}
                   disabled={!canMutate}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-sm font-medium text-ink-muted transition-colors hover:border-danger/30 hover:bg-danger-soft hover:text-danger"
                   title="Delete Zone"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -257,12 +254,12 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
 
           <form onSubmit={handleSaveZone} className="space-y-4">
             {zoneError && (
-              <div className="text-xs text-red-600 font-semibold bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg">
+              <div className="text-sm text-danger font-semibold bg-danger-soft border border-danger/30 px-3 py-1.5 rounded-lg">
                 {zoneError}
               </div>
             )}
             <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
+              <label className="text-sm font-semibold text-brand-slate">
                 Zone Name
               </label>
               <Input
@@ -274,7 +271,7 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
+              <label className="text-sm font-semibold text-brand-slate">
                 Keywords / Sub-areas (Comma Separated)
               </label>
               <Input
@@ -282,14 +279,14 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setZoneKeywords(e.target.value)}
                 placeholder="e.g. qasimabad, wadhu wah, nasim nagar, citizen colony"
               />
-              <span className="text-[11px] text-brand-muted block">
+              <span className="text-sm text-brand-muted block">
                 The bot uses these keywords to detect customer delivery locations on WhatsApp.
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
+                <label className="text-sm font-semibold text-brand-slate">
                   Delivery Fee (PKR)
                 </label>
                 <Input
@@ -302,7 +299,7 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-semibold uppercase text-brand-slate">
+                <label className="text-sm font-semibold text-brand-slate">
                   Min. Order Requirement (PKR)
                 </label>
                 <Input

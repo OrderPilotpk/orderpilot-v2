@@ -80,7 +80,7 @@ class PaygConversionAndOverrideTest extends TestCase
         $this->assertSame((string) $old->id, (string) $was->id);
         $this->assertSame([1000, ['web', 'table_qr', 'whatsapp_ai'], null], [$was->rate_basis_points, $was->billable_sources, $was->pricing_source]);
         $this->assertTrue($was->effective_until->equalTo($now->effective_from));
-        $this->assertSame([300, 7_500, ['whatsapp_ai'], 'payg_global'], [$now->rate_basis_points, $now->maximum_fee_minor, $now->billable_sources, $now->pricing_source]);
+        $this->assertSame([500, 10_000, ['whatsapp_ai'], 'payg_global'], [$now->rate_basis_points, $now->maximum_fee_minor, $now->billable_sources, $now->pricing_source]);
         $this->assertSame('payg_terms', $mode->readiness_snapshot['pricing_choice']);
         $this->assertSame((string) $now->id, $mode->readiness_snapshot['pricing_version_id']);
 
@@ -89,13 +89,13 @@ class PaygConversionAndOverrideTest extends TestCase
         $this->assertSame($statementBefore, json_encode(app(CommercialReadService::class)->statement($business, $statement->id)));
         $this->assertSame(1, DB::table('commercial_billing_collections')->where('business_id', $business->id)->count());
 
-        // New orders: QR and web stay free; a WhatsApp AI order is held at 3%, capped at PKR 75.
+        // New orders: QR and web stay free; a WhatsApp AI order is held at 5%, capped at PKR 100.
         $this->fund($business, 100_000);
         $lifecycle = app(WalletOrderLifecycle::class);
         $this->assertNull($lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed', 'web')));
         $this->assertNull($lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed', 'table_qr')));
         $hold = $lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed', 'whatsapp_ai'));
-        $this->assertSame(7_500, $hold['reservation']->amount_minor);
+        $this->assertSame(10_000, $hold['reservation']->amount_minor); // 5% of PKR 5,000 = 250, capped at 100
         $this->assertSame((string) $now->id, (string) $hold['reservation']->pricing_version_id);
     }
 
@@ -144,7 +144,7 @@ class PaygConversionAndOverrideTest extends TestCase
 
         $this->modes->switchToPrepaid($unpriced->id, (string) $this->admin->id, 'Take the terms', BillingModeService::PRICING_PAYG_TERMS);
         $created = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $unpriced->id)->sole();
-        $this->assertSame(['payg_global', 300, 7_500], [$created->pricing_source, $created->rate_basis_points, $created->maximum_fee_minor]);
+        $this->assertSame(['payg_global', 500, 10_000], [$created->pricing_source, $created->rate_basis_points, $created->maximum_fee_minor]);
     }
 
     public function test_a_price_scheduled_for_later_must_be_settled_before_a_restaurant_can_move(): void
@@ -180,18 +180,18 @@ class PaygConversionAndOverrideTest extends TestCase
         $this->fund($business, 300_000);
         $lifecycle = app(WalletOrderLifecycle::class);
         $before = $lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed'));
-        $this->assertSame(7_500, $before['reservation']->amount_minor);
+        $this->assertSame(10_000, $before['reservation']->amount_minor); // 5% of 5,000 = 250, capped at 100
 
         $start = now()->addDays(2);
         app(CommercialPricingVersionService::class)->supersede($business->id, $this->versionAttributes(rate: 100, from: $start, cap: 2_000) + ['pricing_source' => 'payg_override'], 'Special deal', (string) $this->admin->id);
-        $this->settings->update(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
+        $this->settings->update(['commission_basis_points' => 700, 'max_fee_minor' => 15_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
 
         // Before the override starts, the new global terms apply (the old global rate does not linger).
         $between = $lifecycle->reserveForOrder($this->order($business, 5_000, 'confirmed'));
-        $this->assertSame(10_000, $between['reservation']->amount_minor); // 5% of 5,000 = 250, capped at 100
+        $this->assertSame(15_000, $between['reservation']->amount_minor); // 7% of 5,000 = 350, capped at 150
         $versions = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->orderBy('effective_from')->get();
         $this->assertSame(['payg_trial', 'payg_global', 'payg_global', 'payg_override'], $versions->pluck('pricing_source')->all());
-        $this->assertSame([300, 500, 100], $versions->slice(1)->pluck('rate_basis_points')->all());
+        $this->assertSame([500, 700, 100], $versions->slice(1)->pluck('rate_basis_points')->all());
         $this->assertTrue($versions[1]->effective_until->equalTo($versions[2]->effective_from));   // no gap
         $this->assertTrue($versions[2]->effective_until->equalTo($versions[3]->effective_from));   // no overlap
         $this->assertNull($versions[3]->effective_until);                                          // the override is exactly as scheduled
@@ -219,7 +219,7 @@ class PaygConversionAndOverrideTest extends TestCase
         $datePriced = $this->order($business, 5_000, 'completed', 'whatsapp_ai');
         $datePriced->update(['completed_at' => now()->addDay()]);
         app(CommercialOrderBillingService::class)->process($datePriced->id);
-        $this->settings->update(['commission_basis_points' => 500, 'max_fee_minor' => 10_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
+        $this->settings->update(['commission_basis_points' => 700, 'max_fee_minor' => 15_000, 'minimum_topup_minor' => 50_000], 'Raise now', (string) $this->admin->id);
 
         $versionsBefore = BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->get(['id', 'effective_until'])->map(fn ($v) => [$v->id, $v->effective_until?->toIso8601String()])->all();
         $holdsBefore = WalletReservation::withoutGlobalScopes()->where('business_id', $business->id)->count();

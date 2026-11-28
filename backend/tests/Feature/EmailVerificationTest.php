@@ -16,10 +16,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class EmailVerificationTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -55,10 +58,11 @@ class EmailVerificationTest extends TestCase
 
         Mail::assertSent(VerifyEmailMail::class, function ($mail) use ($user) {
             $this->assertEquals($user->id, $mail->user->id);
-            $this->assertStringContainsString('/verify-email?id=' . $user->id, $mail->verificationUrl);
-            $this->assertStringContainsString('hash=' . sha1($user->email), $mail->verificationUrl);
+            $this->assertStringContainsString('/verify-email?id='.$user->id, $mail->verificationUrl);
+            $this->assertStringContainsString('hash='.sha1($user->email), $mail->verificationUrl);
             $this->assertStringContainsString('signature=', $mail->verificationUrl);
             $this->assertStringContainsString('expires=', $mail->verificationUrl);
+
             return true;
         });
     }
@@ -102,7 +106,7 @@ class EmailVerificationTest extends TestCase
 
         $business = Business::create([
             'name' => 'Legacy Cafe',
-            'slug' => 'legacy-cafe-' . \Illuminate\Support\Str::random(5),
+            'slug' => 'legacy-cafe-'.Str::random(5),
             'type' => 'restaurant',
             'currency' => 'PKR',
             'timezone' => 'Asia/Karachi',
@@ -147,7 +151,7 @@ class EmailVerificationTest extends TestCase
         $parsed = parse_url($signedUrl);
         parse_str($parsed['query'] ?? '', $query);
 
-        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/" . sha1($user->email) . "?expires={$query['expires']}&signature={$query['signature']}");
+        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$query['expires']}&signature={$query['signature']}");
 
         $verifyRes->assertStatus(200);
         $verifyRes->assertJsonPath('data.verified', true);
@@ -174,7 +178,7 @@ class EmailVerificationTest extends TestCase
         $parsed = parse_url($signedUrl);
         parse_str($parsed['query'] ?? '', $query);
 
-        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/" . sha1($user->email) . "?expires={$query['expires']}&signature={$query['signature']}");
+        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$query['expires']}&signature={$query['signature']}");
 
         $verifyRes->assertStatus(400);
         $verifyRes->assertJsonPath('error.code', 'EXPIRED_VERIFICATION_LINK');
@@ -199,9 +203,9 @@ class EmailVerificationTest extends TestCase
         parse_str($parsed['query'] ?? '', $query);
 
         // Tamper with signature
-        $invalidSignature = 'bad_sig_' . substr($query['signature'], 8);
+        $invalidSignature = 'bad_sig_'.substr($query['signature'], 8);
 
-        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/" . sha1($user->email) . "?expires={$query['expires']}&signature={$invalidSignature}");
+        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$query['expires']}&signature={$invalidSignature}");
 
         $verifyRes->assertStatus(400);
         $verifyRes->assertJsonPath('error.code', 'INVALID_VERIFICATION_LINK');
@@ -225,7 +229,7 @@ class EmailVerificationTest extends TestCase
         $parsed = parse_url($signedUrl);
         parse_str($parsed['query'] ?? '', $query);
 
-        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/" . sha1($user->email) . "?expires={$query['expires']}&signature={$query['signature']}");
+        $verifyRes = $this->postJson("/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$query['expires']}&signature={$query['signature']}");
 
         $verifyRes->assertStatus(400);
         $verifyRes->assertJsonPath('error.code', 'EMAIL_ALREADY_VERIFIED');
@@ -270,7 +274,7 @@ class EmailVerificationTest extends TestCase
 
     public function test_resend_verification_email_is_rate_limited(): void
     {
-        RateLimiter::clear('resend_verification_email:' . sha1('ratelimit@example.com'));
+        RateLimiter::clear('resend_verification_email:'.sha1('ratelimit@example.com'));
         RateLimiter::clear('resend_verification_ip:127.0.0.1');
 
         $user = User::factory()->create([
@@ -303,7 +307,7 @@ class EmailVerificationTest extends TestCase
 
         $business = Business::create([
             'name' => 'Unverified Owner Cafe',
-            'slug' => 'unverified-cafe-' . \Illuminate\Support\Str::random(5),
+            'slug' => 'unverified-cafe-'.Str::random(5),
             'type' => 'restaurant',
             'currency' => 'PKR',
             'timezone' => 'Asia/Karachi',
@@ -319,10 +323,11 @@ class EmailVerificationTest extends TestCase
             'is_active' => true,
         ]);
 
+        config(['commercial_billing.prepaid_enabled' => true]); // new restaurants are approved onto PAYG only
         $this->actingAs($superAdmin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
                 'plan_id' => 'business',
-                'trial_days' => 3,
+                'trial_days' => 14,
             ])
             ->assertStatus(200);
 
@@ -394,8 +399,9 @@ class EmailVerificationTest extends TestCase
         Mail::assertSent(VerifyEmailMail::class, function ($mail) use ($registeredUser) {
             $this->assertEquals($registeredUser->id, $mail->user->id);
             $this->assertEquals('Owner@Restaurant.com', $mail->user->email);
-            $this->assertStringContainsString('/verify-email?id=' . $registeredUser->id, $mail->verificationUrl);
-            $this->assertStringContainsString('hash=' . sha1('Owner@Restaurant.com'), $mail->verificationUrl);
+            $this->assertStringContainsString('/verify-email?id='.$registeredUser->id, $mail->verificationUrl);
+            $this->assertStringContainsString('hash='.sha1('Owner@Restaurant.com'), $mail->verificationUrl);
+
             return true;
         });
 
@@ -439,7 +445,7 @@ class EmailVerificationTest extends TestCase
 
         $biz1 = Business::create([
             'name' => 'Owner Cafe',
-            'slug' => 'owner-cafe-' . \Illuminate\Support\Str::random(5),
+            'slug' => 'owner-cafe-'.Str::random(5),
             'type' => 'restaurant',
             'currency' => 'PKR',
             'timezone' => 'Asia/Karachi',
@@ -466,7 +472,7 @@ class EmailVerificationTest extends TestCase
 
         $biz2 = Business::create([
             'name' => 'Neighbor Cafe',
-            'slug' => 'neighbor-cafe-' . \Illuminate\Support\Str::random(5),
+            'slug' => 'neighbor-cafe-'.Str::random(5),
             'type' => 'restaurant',
             'currency' => 'PKR',
             'timezone' => 'Asia/Karachi',
@@ -494,6 +500,7 @@ class EmailVerificationTest extends TestCase
             $this->assertTrue($mail->hasTo('Owner@Restaurant.com'));
             $this->assertFalse($mail->hasTo('owner@restaurant.com'));
             $capturedCode = $mail->resetCode;
+
             return true;
         });
         $this->assertNotNull($capturedCode);
@@ -554,7 +561,7 @@ class EmailVerificationTest extends TestCase
                 'password' => bcrypt('Password123!'),
                 'phone' => '+923001122999',
             ]);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             $caughtException = true;
             $msg = strtolower($e->getMessage());
             $this->assertTrue(str_contains($msg, 'unique') || str_contains($msg, 'users_email_lower_unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true));
@@ -571,18 +578,18 @@ class EmailVerificationTest extends TestCase
         Mail::fake();
 
         $user = User::factory()->create([
-            'name'                        => 'Repeat Reset Owner',
-            'email'                       => 'RepeatReset@Example.com',
-            'password'                    => bcrypt('OriginalPass123!'),
+            'name' => 'Repeat Reset Owner',
+            'email' => 'RepeatReset@Example.com',
+            'password' => bcrypt('OriginalPass123!'),
             'email_verification_required' => false,
-            'email_verified_at'           => now(),
+            'email_verified_at' => now(),
         ]);
 
         // Seed a legacy case-variant reset record (simulates a record written under
         // a differently-cased email before account normalisation was introduced).
         DB::table('password_reset_tokens')->insert([
-            'email'      => 'repeatreset@example.com',   // lowercase variant
-            'token'      => bcrypt('000000'),
+            'email' => 'repeatreset@example.com',   // lowercase variant
+            'token' => bcrypt('000000'),
             'created_at' => now()->subHour(),
         ]);
         $this->assertEquals(1, DB::table('password_reset_tokens')
@@ -636,8 +643,8 @@ class EmailVerificationTest extends TestCase
         // Message deliberately includes 'email' in the SQL text (as a column name)
         // but the violated constraint is users.phone — reproducing the exact false-positive
         // that the generic str_contains($msg, 'email') guard produced.
-        $phoneConstraintSql  = 'insert into "users" ("name", "email", "phone") values (?, ?, ?)';
-        $phoneConstraintMsg  = 'UNIQUE constraint failed: users.phone';
+        $phoneConstraintSql = 'insert into "users" ("name", "email", "phone") values (?, ?, ?)';
+        $phoneConstraintMsg = 'UNIQUE constraint failed: users.phone';
 
         $this->mock(PlatformSettingsService::class, function ($mock) {
             $mock->shouldReceive('isPublicSignupAllowed')->andReturn(true);
@@ -658,13 +665,13 @@ class EmailVerificationTest extends TestCase
         $this->expectException(QueryException::class);
 
         $this->postJson('/api/v1/auth/signup', [
-            'name'          => 'Test User',
-            'email'         => 'fresh-no-conflict@example.com',
-            'password'      => 'SecurePass123!',
-            'phone'         => '+923009876543',
+            'name' => 'Test User',
+            'email' => 'fresh-no-conflict@example.com',
+            'password' => 'SecurePass123!',
+            'phone' => '+923009876543',
             'business_name' => 'Test Bistro',
             'business_type' => 'restaurant',
-            'address'       => 'Test Address, Lahore',
+            'address' => 'Test Address, Lahore',
             'requested_plan' => 'trial',
         ]);
     }
@@ -685,10 +692,10 @@ class EmailVerificationTest extends TestCase
         $this->expectException(QueryException::class);
 
         app(AuthService::class)->signup([
-            'name'          => 'Impostor',
-            'email'         => 'INDEXCHECK@EXAMPLE.COM',
-            'password'      => 'SecurePass123!',
-            'phone'         => '+923001122446',
+            'name' => 'Impostor',
+            'email' => 'INDEXCHECK@EXAMPLE.COM',
+            'password' => 'SecurePass123!',
+            'phone' => '+923001122446',
             'business_name' => 'Impostor Bistro',
             'business_type' => 'restaurant',
         ]);
@@ -715,9 +722,10 @@ class EmailVerificationTest extends TestCase
             $this->assertStringStartsWith('https://staging.orderpilot.pk/verify-email?', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
             $this->assertStringNotContainsString('127.0.0.1', $mail->verificationUrl);
-            $this->assertStringContainsString('id=' . $user->id, $mail->verificationUrl);
-            $this->assertStringContainsString('hash=' . sha1($user->email), $mail->verificationUrl);
+            $this->assertStringContainsString('id='.$user->id, $mail->verificationUrl);
+            $this->assertStringContainsString('hash='.sha1($user->email), $mail->verificationUrl);
             $this->assertStringContainsString('signature=', $mail->verificationUrl);
+
             return true;
         });
     }
@@ -744,6 +752,7 @@ class EmailVerificationTest extends TestCase
             $this->assertStringStartsWith('https://staging.orderpilot.pk/verify-email?', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost:3000', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
+
             return true;
         });
     }
@@ -768,6 +777,7 @@ class EmailVerificationTest extends TestCase
         $sentMail = null;
         Mail::assertSent(VerifyEmailMail::class, function ($mail) use (&$sentMail) {
             $sentMail = $mail;
+
             return true;
         });
 
@@ -782,7 +792,7 @@ class EmailVerificationTest extends TestCase
 
         // Frontend performs POST request to staging-api endpoint with query parameters
         $verifyResponse = $this->postJson(
-            "/api/v1/auth/email/verify/{$user->id}/" . sha1($user->email) . "?expires={$queryParams['expires']}&signature={$queryParams['signature']}",
+            "/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$queryParams['expires']}&signature={$queryParams['signature']}",
             [],
             ['HOST' => 'staging-api.orderpilot.pk']
         );
@@ -812,6 +822,7 @@ class EmailVerificationTest extends TestCase
         Mail::assertSent(VerifyEmailMail::class, function ($mail) {
             $this->assertStringStartsWith('https://app.orderpilot.pk/verify-email?', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
+
             return true;
         });
     }

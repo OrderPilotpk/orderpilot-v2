@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Rules\PhoneNumberLike;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\RestaurantRbacService;
@@ -40,9 +41,9 @@ class WorkspaceController extends Controller
         }
 
         $validated = $request->validate([
-            'name' => 'sometimes|string|max:255',
-            'phone' => 'nullable|string|max:30',
-            'whatsapp_phone' => 'nullable|string|max:30',
+            'name' => 'sometimes|required|string|max:255',
+            'phone' => ['nullable', 'string', 'max:30', new PhoneNumberLike],
+            'whatsapp_phone' => ['nullable', 'string', 'max:30', new PhoneNumberLike],
             'email' => 'nullable|email|max:255',
             'description' => 'nullable|string',
             'opening_time' => [
@@ -107,6 +108,7 @@ class WorkspaceController extends Controller
             'payment_methods' => 'sometimes|array',
             'payment_settings' => 'sometimes|array',
             'payment_settings.cod_enabled' => 'sometimes|boolean',
+            'payment_settings.web_online_payments_enabled' => 'sometimes|boolean',
             'payment_settings.jazzcash' => 'sometimes|array',
             'payment_settings.jazzcash.enabled' => 'sometimes|boolean',
             'payment_settings.jazzcash.account_title' => 'nullable|string|max:255',

@@ -12,41 +12,6 @@ describe('Commercial Billing and AI Operations Real Interaction & Contract Tests
     vi.resetAllMocks();
   });
 
-  describe('1. Statement View & Detail Query', () => {
-    it('Statement View triggers detail query with businessId and statementId', async () => {
-      vi.mocked(apiClient).mockResolvedValueOnce({
-        data: {
-          id: 'stmt-99',
-          statement_number: 'STMT-2026-03-0099',
-          business: { id: 'biz-44', name: 'Alpha Cafe' },
-          period: { start: '2026-03-01T00:00:00.000Z', end: '2026-04-01T00:00:00.000Z' },
-          billable_orders: 12,
-          eligible_order_value: { minor: 120000, formatted: 'PKR 1,200.00', currency: 'PKR' },
-          gross_fee: { minor: 12000, formatted: 'PKR 120.00', currency: 'PKR' },
-          adjustments: { minor: 0, formatted: 'PKR 0.00', currency: 'PKR' },
-          final_payable: { minor: 12000, formatted: 'PKR 120.00', currency: 'PKR' },
-          settled: { minor: 12000, formatted: 'PKR 120.00', currency: 'PKR' },
-          outstanding: { minor: 0, formatted: 'PKR 0.00', currency: 'PKR' },
-          statement_status: 'finalized',
-          collection_status: 'collected',
-          finalized_at: '2026-04-01T10:00:00.000Z',
-          currency: 'PKR',
-          included_orders: [],
-          collections: [],
-          adjustment_history: [],
-        },
-      });
-
-      const result = await commercialBillingAdminApi.statement('biz-44', 'stmt-99');
-
-      expect(vi.mocked(apiClient)).toHaveBeenCalledWith(
-        '/superadmin/commercial-billing/businesses/biz-44/statements/stmt-99'
-      );
-      expect(result.id).toBe('stmt-99');
-      expect(result.statement_number).toBe('STMT-2026-03-0099');
-    });
-  });
-
   describe('2. Custom Period Semantics', () => {
     const computePeriodRange = (period: string, customStart: string, customEnd: string) => {
       if (period === 'custom') {
@@ -160,16 +125,4 @@ describe('Commercial Billing and AI Operations Real Interaction & Contract Tests
     });
   });
 
-  describe('5. Commercial View All Opens Sheet', () => {
-    it('Commercial View All triggers state to open Statement View All sheet', () => {
-      let viewAllStatementsOpen = false;
-      const onOpenViewAll = () => {
-        viewAllStatementsOpen = true;
-      };
-
-      expect(viewAllStatementsOpen).toBe(false);
-      onOpenViewAll();
-      expect(viewAllStatementsOpen).toBe(true);
-    });
-  });
 });

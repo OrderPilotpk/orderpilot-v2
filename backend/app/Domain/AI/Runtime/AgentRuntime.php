@@ -156,7 +156,8 @@ class AgentRuntime
                         $result = $executedCalls[$callSignature];
                     } else {
                         Log::info("Native AI executing tool: {$toolName}", [
-                            'args' => $call->args,
+                            // Only the NAMES of the arguments: their values are what the customer typed (names, addresses, phone numbers).
+                            'arg_names' => is_array($call->args) ? array_keys($call->args) : [],
                             'context' => ['business_id' => $context['business_id'] ?? null],
                         ]);
 

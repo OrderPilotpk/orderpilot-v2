@@ -55,7 +55,8 @@ export interface PendingWalletTopUpNotification {
 export interface SuperAdminNotifications {
   /** Restaurants' problems that are still open (see Business Issues). */
   open_issues?: number;
-  pending_payments: { count: number; items: PendingPaymentNotification[] };
+  /** Weekly-statement payments (retired). An older or current API may still send it; nothing in the app reads it. */
+  pending_payments?: { count: number; items: PendingPaymentNotification[] };
   /** Prepaid wallet top-up claims; a separate workflow from the weekly statement payments above. Absent on an older API. */
   pending_wallet_topups?: { count: number; items: PendingWalletTopUpNotification[] };
 }

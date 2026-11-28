@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Services;
+use App\Support\LikeSearch;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\Customer;
@@ -33,11 +34,10 @@ class CustomerService
         if (! empty($filters['search'])) {
             $search = trim((string) $filters['search']);
             $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhere('delivery_area', 'like', "%{$search}%")
-                    ->orWhere('delivery_address', 'like', "%{$search}%");
+                LikeSearch::where($q, 'name', $search);
+                foreach (['phone', 'email', 'delivery_area', 'delivery_address'] as $column) {
+                    LikeSearch::where($q, $column, $search, 'or');
+                }
             });
         }
 

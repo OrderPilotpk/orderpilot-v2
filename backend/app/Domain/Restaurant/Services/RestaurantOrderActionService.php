@@ -185,7 +185,7 @@ class RestaurantOrderActionService
 
     /**
      * Complete an order (ready -> completed).
-     * For dine-in cash orders, payment must be marked paid first.
+     * Completed means served: a dine-in cash order may complete while its cash is still pending (paid later per order or at table settlement).
      */
     public function complete(RestaurantOrder $order, ?User $actor = null): RestaurantOrder
     {

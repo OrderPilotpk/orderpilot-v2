@@ -29,6 +29,12 @@ name: Deploy Backend to AWS ECS (Staging)
 #     COMMERCIAL_PREPAID_BILLING_ENABLED on every deploy, because the task definition is rebuilt from the shared template on
 #     each run and the template does not carry it. Unset means 'false'. Anything else fails the deploy before it starts.
 #
+# OPTIONAL REPOSITORY-LEVEL VARIABLE (WhatsApp message usage, staging API only):
+#   - STAGING_META_BILLING_CAPTURE_ENABLED : exactly 'true' or 'false'. Written to the staging API task definition as
+#     META_BILLING_CAPTURE_ENABLED. When true, the signed Meta status webhooks are recorded per message (category, billable or
+#     free) so the dashboard's "WhatsApp message usage" report has figures; when false nothing is recorded and that report says
+#     "Usage unavailable" (never a zero). Unset means 'false'. Anything else fails the deploy before it starts.
+#
 # OPTIONAL REPOSITORY-LEVEL VARIABLE (WhatsApp Meta Embedded Signup):
 #   - STAGING_META_EMBEDDED_SIGNUP_CONFIG_ID : the Embedded Signup configuration ID of the STAGING Meta app (the app whose
 #     ID is META_APP_ID in the staging secret). The dashboard asks the API for it, so it cannot disagree with the server.
@@ -61,6 +67,7 @@ jobs:
   validation:
     name: Required staging checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -86,6 +93,7 @@ jobs:
   deploy-staging:
     name: Build & Deploy Backend to AWS ECS (Staging)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: validation
 
     steps:
@@ -112,6 +120,7 @@ jobs:
           STAGING_AI_BEDROCK_PROMPT_CACHING: ${{ vars.STAGING_AI_BEDROCK_PROMPT_CACHING || 'false' }}
           STAGING_AI_BEDROCK_PRICING_ENABLED: ${{ vars.STAGING_AI_BEDROCK_PRICING_ENABLED || 'false' }}
           STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED: ${{ vars.STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED || 'false' }}
+          STAGING_META_BILLING_CAPTURE_ENABLED: ${{ vars.STAGING_META_BILLING_CAPTURE_ENABLED || 'false' }}
         run: |
           echo "== VALIDATING STAGING SECRETS & VARIABLES PRESENCE =="
           test -n "$AWS_STAGING_ROLE_ARN" || { echo "::error::AWS_STAGING_ROLE_ARN repository secret is missing"; exit 1; }
@@ -180,6 +189,8 @@ jobs:
           case "$STAGING_AI_BEDROCK_PRICING_ENABLED" in true|false) ;; *) echo "::error::STAGING_AI_BEDROCK_PRICING_ENABLED must be true or false."; exit 1 ;; esac
           # Prepaid PAYG rollout switch: a plain variable, literal true/false only, unset means false.
           case "$STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED" in true|false) ;; *) echo "::error::STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED must be exactly true or false (unset means false)."; exit 1 ;; esac
+          # WhatsApp message usage capture switch: a plain variable, literal true/false only, unset means false.
+          case "$STAGING_META_BILLING_CAPTURE_ENABLED" in true|false) ;; *) echo "::error::STAGING_META_BILLING_CAPTURE_ENABLED must be exactly true or false (unset means false)."; exit 1 ;; esac
           {
             echo "AGENT_PILOT_MODE=$AGENT_PILOT_MODE"
             echo "AGENT_PILOT_BUSINESS=$AGENT_PILOT_BUSINESS"
@@ -187,6 +198,7 @@ jobs:
             echo "AI_BEDROCK_PROMPT_CACHING=$STAGING_AI_BEDROCK_PROMPT_CACHING"
             echo "AI_BEDROCK_PRICING_ENABLED=$STAGING_AI_BEDROCK_PRICING_ENABLED"
             echo "COMMERCIAL_PREPAID_BILLING_ENABLED=$STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED"
+            echo "META_BILLING_CAPTURE_ENABLED=$STAGING_META_BILLING_CAPTURE_ENABLED"
           } >> "$GITHUB_ENV"
           echo "Agent rollout: $STAGING_AGENT_ROLLOUT_MODE, prompt caching: $STAGING_AI_BEDROCK_PROMPT_CACHING, pricing: $STAGING_AI_BEDROCK_PRICING_ENABLED"
           echo "Agent Kernel staging pilot: $AGENT_PILOT_MODE"
@@ -227,6 +239,7 @@ jobs:
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
             --arg metaConfigId "${{ vars.STAGING_META_EMBEDDED_SIGNUP_CONFIG_ID || '' }}" \
             --arg prepaidBilling "$COMMERCIAL_PREPAID_BILLING_ENABLED" \
+            --arg metaCapture "$META_BILLING_CAPTURE_ENABLED" \
             --arg pilotMode "$AGENT_PILOT_MODE" \
             --arg pilotBusiness "$AGENT_PILOT_BUSINESS" \
             --arg rollout "$AGENT_ROLLOUT_MODE" \
@@ -269,6 +282,7 @@ jobs:
               set_env("AI_BEDROCK_PROMPT_CACHING"; $caching) |
               set_env("AI_BEDROCK_PRICING_ENABLED"; $pricing) |
               set_env("COMMERCIAL_PREPAID_BILLING_ENABLED"; $prepaidBilling) |
+              set_env("META_BILLING_CAPTURE_ENABLED"; $metaCapture) |
               set_env("AGENT_PILOT_ENVIRONMENTS"; "staging") |
               set_env("AGENT_KERNEL_MODEL"; "global.anthropic.claude-haiku-5-5") |
               set_env("BEDROCK_REGION"; "ap-south-1") |
@@ -307,7 +321,7 @@ jobs:
 
           echo "Transforming temporary worker task definition using jq..."
           jq \
-            --arg family "orderpilot-backend-worker" \
+            --arg family "orderpilot-backend-worker-staging" \
             --arg execRole "$EXECUTION_ROLE_ARN" \
             --arg taskRole "$TASK_ROLE_ARN" \
             --arg logGroup "$LOG_GROUP" \
@@ -547,6 +561,19 @@ jobs:
           fi
           echo "Prepaid billing switch in the staging API task definition: $PREPAID_ACTUAL"
 
+          # 12c. WhatsApp message usage capture switch, staging API container only: exactly once, exactly the validated value.
+          CAPTURE_COUNT=$(jq -r '[.containerDefinitions[0].environment[]? | select(.name == "META_BILLING_CAPTURE_ENABLED")] | length' "$TEMP_TASK_DEF")
+          CAPTURE_ACTUAL=$(jq -r '.containerDefinitions[0].environment[]? | select(.name == "META_BILLING_CAPTURE_ENABLED") | .value' "$TEMP_TASK_DEF")
+          if [ "$CAPTURE_COUNT" != "1" ] || [ "$CAPTURE_ACTUAL" != "$META_BILLING_CAPTURE_ENABLED" ]; then
+            echo "::error::ASSERTION FAILED: the staging API task definition must set META_BILLING_CAPTURE_ENABLED exactly once to '$META_BILLING_CAPTURE_ENABLED' (found $CAPTURE_COUNT)."
+            exit 1
+          fi
+          if [ "$(jq -r '[.containerDefinitions[0].secrets[]? | select(.name == "META_BILLING_CAPTURE_ENABLED")] | length' "$TEMP_TASK_DEF")" != "0" ]; then
+            echo "::error::ASSERTION FAILED: META_BILLING_CAPTURE_ENABLED must be a plain environment value, never a secret."
+            exit 1
+          fi
+          echo "WhatsApp usage capture switch in the staging API task definition: $CAPTURE_ACTUAL"
+
           # 13. Agent Kernel staging pilot, API and Worker alike, derived from the validated mode:
           #     flags consistent, business set only when enabled, the tester allowlist only as one
           #     reference to the staging secret, each variable exactly once, and no environment/secret
@@ -626,8 +653,8 @@ jobs:
             fi
           done
 
-          # The Worker is the staging worker family with the staging roles, like the API checked above.
-          [ "$(jq -r '.family' "$WORKER_TASK_DEF")" = "orderpilot-backend-worker" ] || { echo "::error::ASSERTION FAILED: unexpected worker task family."; exit 1; }
+          # The Worker is the staging worker family (orderpilot-backend-worker-staging, never the production family) with the staging roles, like the API checked above.
+          [ "$(jq -r '.family' "$WORKER_TASK_DEF")" = "orderpilot-backend-worker-staging" ] || { echo "::error::ASSERTION FAILED: unexpected worker task family (staging must never share the production family orderpilot-backend-worker)."; exit 1; }
           [ "$(jq -r '.executionRoleArn' "$WORKER_TASK_DEF")" = "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole" ] || { echo "::error::ASSERTION FAILED: unexpected worker executionRoleArn."; exit 1; }
           [ "$(jq -r '.taskRoleArn' "$WORKER_TASK_DEF")" = "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole" ] || { echo "::error::ASSERTION FAILED: unexpected worker taskRoleArn."; exit 1; }
 

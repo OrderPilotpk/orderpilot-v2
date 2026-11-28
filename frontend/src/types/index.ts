@@ -52,6 +52,8 @@ export interface PaymentSettings {
   bank_transfer: BankTransferSettings;
   instructions?: string | null;
   default_payment_method?: 'cod' | 'jazzcash' | 'easypaisa' | 'bank_transfer' | null;
+  /** Offer JazzCash / EasyPaisa / bank transfer on the web menu. Absent means true. */
+  web_online_payments_enabled?: boolean;
 }
 
 export interface BusinessHour {
@@ -111,6 +113,35 @@ export interface Workspace {
   /** Reply sent when a customer sends a voice note (the bot cannot listen to them yet). Empty = built-in text. */
   voiceNoteMessage?: string | null;
   features?: Record<string, boolean>;
+  /** Phase 6: the canonical entitlement of each feature, exactly as Laravel enforces it (display only). */
+  entitlements?: Record<string, FeatureEntitlement>;
+  /** Phase 6: 'payg' (prepaid) or 'legacy_weekly'. */
+  billingModel?: 'payg' | 'legacy_weekly' | null;
+  /** Phase 7/8: the commercial access dimension (healthy / grace / paused) as Laravel enforces it; display only. Null when not reported. */
+  commercialAccess?: WorkspaceCommercialAccess | null;
+}
+
+/** Phase 7 `commercial_access` of /workspace (owner view: no amounts). `enforced` false = nothing is restricted. */
+export interface WorkspaceCommercialAccess {
+  state: string;
+  reason_code: string;
+  enforced: boolean;
+  grace_started_at: string | null;
+  grace_ends_at: string | null;
+  public_ordering: { table_qr?: boolean; web?: boolean };
+}
+
+/** contract §2: one feature's entitlement state for the open restaurant. */
+export type EntitlementState = 'core' | 'trial' | 'paid_addon' | 'not_purchased' | 'administratively_denied' | 'unavailable';
+
+export interface FeatureEntitlement {
+  feature: string;
+  state: EntitlementState;
+  allowed: boolean;
+  source: string;
+  reason_code: string | null;
+  addon_sku: string | null;
+  ends_at: string | null;
 }
 
 export interface DeliveryQuoteResponse {
@@ -166,7 +197,9 @@ export interface Order {
   total: number;
   paymentMethod: 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa' | string;
   paymentStatus: PaymentStatus;
-  paymentReceiptPath?: string | null;
+  /** Whether a payment receipt is on file. The internal storage path is never sent; the file is fetched through the authenticated receipt URL. */
+  hasPaymentReceipt?: boolean;
+  paymentReceiptKind?: 'pdf' | 'image' | null;
   paymentReference?: string | null;
   paymentVerifiedAt?: string | null;
   paymentVerifiedBy?: string | null;

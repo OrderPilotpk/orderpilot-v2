@@ -14,6 +14,10 @@ interface AdminHeaderProps {
   primaryAction?: React.ReactNode;
 }
 
+const selectClass =
+  'min-h-11 sm:min-h-10 rounded-lg border border-line-strong bg-paper pl-9 pr-8 text-sm font-medium text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30';
+
+/** A SuperAdmin page title: one heading, one plain sentence of purpose, and the page's own controls on the right. */
 export function AdminHeader({
   title,
   subtitle,
@@ -25,50 +29,44 @@ export function AdminHeader({
   primaryAction,
 }: AdminHeaderProps) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-brand-border/60 mb-6">
+    <div className="mb-6 flex flex-col justify-between gap-4 border-b border-line pb-4 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
         {onMobileMenuToggle && (
           <button
+            type="button"
             onClick={onMobileMenuToggle}
-            className="lg:hidden p-2 rounded-lg text-brand-slate hover:bg-brand-bg border border-brand-border"
+            aria-label="Open menu"
+            className="flex h-11 w-11 items-center justify-center rounded-lg border border-line text-ink hover:bg-counter lg:hidden"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="h-5 w-5" />
           </button>
         )}
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-brand-navy">{title}</h1>
-          {subtitle && <p className="text-xs sm:text-sm text-brand-muted mt-0.5 font-normal">{subtitle}</p>}
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
+          {subtitle && <p className="mt-0.5 text-sm text-ink-muted">{subtitle}</p>}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-        {/* Date Range Selector */}
+      <div className="flex flex-wrap items-center gap-2.5">
         {onDateRangeChange && (
-          <div className="flex items-center gap-1.5 bg-white border border-brand-border rounded-lg px-2.5 py-1.5 text-xs text-brand-navy shadow-xs">
-            <Calendar className="w-3.5 h-3.5 text-brand-muted" />
-            <select
-              value={dateRange || 'last_30'}
-              onChange={(e) => onDateRangeChange(e.target.value)}
-              className="bg-transparent font-medium focus:outline-none cursor-pointer text-xs"
-            >
+          <label className="relative">
+            <span className="sr-only">Period</span>
+            <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
+            <select value={dateRange || 'last_30'} onChange={(e) => onDateRangeChange(e.target.value)} className={selectClass}>
               <option value="today">Today</option>
-              <option value="last_7">Last 7 Days</option>
-              <option value="last_30">Last 30 Days</option>
-              <option value="custom">Custom Range</option>
+              <option value="last_7">Last 7 days</option>
+              <option value="last_30">Last 30 days</option>
+              <option value="custom">Custom range</option>
             </select>
-          </div>
+          </label>
         )}
 
-        {/* Business Type Filter */}
         {onTypeChange && (
-          <div className="flex items-center gap-1.5 bg-white border border-brand-border rounded-lg px-2.5 py-1.5 text-xs text-brand-navy shadow-xs">
-            <Filter className="w-3.5 h-3.5 text-brand-muted" />
-            <select
-              value={selectedType || 'all'}
-              onChange={(e) => onTypeChange(e.target.value as BusinessType | 'all')}
-              className="bg-transparent font-medium focus:outline-none cursor-pointer text-xs capitalize"
-            >
-              <option value="all">All Business Types</option>
+          <label className="relative">
+            <span className="sr-only">Business type</span>
+            <Filter className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
+            <select value={selectedType || 'all'} onChange={(e) => onTypeChange(e.target.value as BusinessType | 'all')} className={selectClass}>
+              <option value="all">All business types</option>
               <option value="restaurant">Restaurant</option>
               <option value="salon">Salon</option>
               <option value="clinic">Clinic</option>
@@ -76,10 +74,9 @@ export function AdminHeader({
               <option value="agency">Agency</option>
               <option value="other">Other</option>
             </select>
-          </div>
+          </label>
         )}
 
-        {/* Primary Page Action Button */}
         {primaryAction}
       </div>
     </div>

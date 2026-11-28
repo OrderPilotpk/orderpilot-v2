@@ -2,11 +2,11 @@ import { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkles, Mail } from 'lucide-react';
+import { Loader2, Eye, EyeOff, Check, X } from 'lucide-react';
 import { signupSchema, SignupFormData, normalizePakistaniPhone } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Card } from '../../components/ui/card';
+import { AuthField, AuthNotice, AuthShell, authLinkClass } from './AuthShell';
 import { authApi } from '../../api/auth.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
 
@@ -23,12 +23,12 @@ const PASSWORD_CRITERIA = [
 type StrengthLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 const STRENGTH_META: Record<StrengthLevel, { label: string; color: string; barColor: string }> = {
-  0: { label: '',          color: 'text-brand-muted',   barColor: 'bg-brand-border' },
-  1: { label: 'Weak',      color: 'text-red-500',       barColor: 'bg-red-500'      },
-  2: { label: 'Weak',      color: 'text-red-500',       barColor: 'bg-red-500'      },
-  3: { label: 'Fair',      color: 'text-amber-500',     barColor: 'bg-amber-400'    },
-  4: { label: 'Good',      color: 'text-emerald-500',   barColor: 'bg-emerald-400'  },
-  5: { label: 'Strong 🔒', color: 'text-emerald-600',   barColor: 'bg-emerald-500'  },
+  0: { label: '',       color: 'text-ink-muted', barColor: 'bg-line' },
+  1: { label: 'Weak',   color: 'text-danger',    barColor: 'bg-danger' },
+  2: { label: 'Weak',   color: 'text-danger',    barColor: 'bg-danger' },
+  3: { label: 'Fair',   color: 'text-warning',   barColor: 'bg-warning' },
+  4: { label: 'Good',   color: 'text-success',   barColor: 'bg-success' },
+  5: { label: 'Strong', color: 'text-success',   barColor: 'bg-success' },
 };
 
 function usePasswordStrength(password: string) {
@@ -125,10 +125,10 @@ export function SignupPage() {
   const validateBusinessName = (val: string): string | null => {
     const trimmed = val.trim();
     if (!trimmed) {
-      return 'Business Name is required.';
+      return 'Add your business name.';
     }
     if (trimmed.length > 255) {
-      return 'Business Name cannot exceed 255 characters.';
+      return 'Keep the business name under 255 characters.';
     }
     return null;
   };
@@ -143,10 +143,10 @@ export function SignupPage() {
   const validateAddress = (val: string): string | null => {
     const trimmed = val.trim();
     if (!trimmed) {
-      return 'Business Address is required.';
+      return 'Add your business address.';
     }
     if (trimmed.length > 500) {
-      return 'Business Address cannot exceed 500 characters.';
+      return 'Keep the address under 500 characters.';
     }
     return null;
   };
@@ -212,357 +212,253 @@ export function SignupPage() {
     }
   };
 
+  // One press of the button shows every problem at once (the business fields are checked outside the schema).
+  const onInvalid = () => {
+    setBusinessNameError(validateBusinessName(businessNameInput));
+    setAddressError(validateAddress(address));
+  };
+
   if (isPendingSubmitted) {
     return (
-      <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
-        <main className="w-full max-w-[480px] flex flex-col items-center">
-          <Card className="w-full p-7 sm:p-9 relative overflow-hidden border-brand-border shadow-modal rounded-2xl text-center space-y-5">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-brand-primary to-teal-500" />
-
-            <div className="w-16 h-16 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
-              <Clock className="w-8 h-8 animate-pulse" />
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-xl font-bold text-brand-navy">Registration Received!</h2>
-              <p className="text-xs text-brand-muted leading-relaxed">
-                Your account registration request for <strong className="text-brand-navy font-semibold">{submittedBizName}</strong> has been submitted successfully and is currently <span className="font-semibold text-amber-600">pending SuperAdmin approval</span>.
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200/80 text-left text-xs space-y-2 text-blue-900">
-              <div className="flex items-center gap-2 font-bold text-blue-900">
-                <Mail className="w-4 h-4 text-blue-600 shrink-0" />
-                <span>Verify Your Email Address</span>
-              </div>
-              <p className="text-[11px] text-blue-800 leading-relaxed">
-                A verification link has been sent to <strong className="font-semibold">{submittedEmail}</strong>. You must verify your email to access the dashboard once your restaurant is approved.
-              </p>
-              <div className="pt-1 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={resendStatus === 'sending'}
-                  onClick={async () => {
-                    try {
-                      setResendStatus('sending');
-                      await authApi.resendVerificationEmail(submittedEmail);
-                      setResendStatus('sent');
-                      setResendMsg('Verification email resent! Please check your inbox.');
-                    } catch (err: any) {
-                      setResendStatus('error');
-                      setResendMsg(err.message || 'Failed to resend verification email.');
-                    }
-                  }}
-                  className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 underline disabled:opacity-50 text-left"
-                >
-                  {resendStatus === 'sending' ? 'Sending...' : 'Resend verification email'}
-                </button>
-                {resendMsg && (
-                  <span className={`text-[11px] font-medium ${resendStatus === 'sent' ? 'text-emerald-700' : 'text-red-600'}`}>
-                    {resendMsg}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-left text-xs space-y-2 text-slate-600">
-              <div className="flex items-center gap-2 font-bold text-brand-navy">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Next Steps for Activation:</span>
-              </div>
-              <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600">
-                <li>Verify your email address using the link sent to your inbox.</li>
-                <li>SuperAdmin will review your restaurant account request.</li>
-                <li>Your <strong>free trial</strong> starts automatically as soon as your account is approved.</li>
-                <li>No online payment is required for setup.</li>
-              </ul>
-            </div>
-
-            <div className="pt-2">
-              <Button
-                onClick={() => navigate('/login')}
-                variant="navy"
-                className="w-full h-11 text-sm font-semibold"
+      <AuthShell
+        title="Registration received"
+        description={<>We have your request for <strong className="font-semibold text-ink">{submittedBizName}</strong>. It is waiting for approval by the OrderPilot team.</>}
+        width="wide"
+      >
+        <div className="space-y-5">
+          <section className="rounded-lg border border-line p-4" aria-labelledby="verify-heading">
+            <h2 id="verify-heading" className="text-base font-semibold text-ink">Verify your email</h2>
+            <p className="mt-1 text-base text-ink-muted">
+              We sent a verification link to <strong className="font-semibold text-ink">{submittedEmail}</strong>. You need it to log in once your restaurant is approved.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <button
+                type="button"
+                disabled={resendStatus === 'sending'}
+                onClick={async () => {
+                  try {
+                    setResendStatus('sending');
+                    await authApi.resendVerificationEmail(submittedEmail);
+                    setResendStatus('sent');
+                    setResendMsg('Sent again. Check your inbox.');
+                  } catch (err: any) {
+                    setResendStatus('error');
+                    setResendMsg(err.message || 'We could not resend the email. Try again in a minute.');
+                  }
+                }}
+                className={authLinkClass + ' disabled:opacity-50'}
               >
-                Return to Login Page
-              </Button>
+                {resendStatus === 'sending' ? 'Sending…' : 'Resend verification email'}
+              </button>
+              {resendMsg && <span className={resendStatus === 'sent' ? 'text-success' : 'text-danger'}>{resendMsg}</span>}
             </div>
-          </Card>
-        </main>
-      </div>
+          </section>
+
+          <section aria-labelledby="next-heading">
+            <h2 id="next-heading" className="text-base font-semibold text-ink">What happens next</h2>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-base text-ink-muted">
+              <li>Open the link in the email to verify your address.</li>
+              <li>The OrderPilot team reviews your restaurant.</li>
+              <li>Your free trial starts as soon as your account is approved. No payment is needed to set up.</li>
+            </ol>
+          </section>
+
+          <Button onClick={() => navigate('/login')} className="h-11 w-full">
+            Go to log in
+          </Button>
+        </div>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
-      <main className="w-full max-w-[540px] flex flex-col items-center">
-        <Card className="w-full p-7 sm:p-9 relative overflow-hidden border-brand-border shadow-modal rounded-2xl">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-brand-primary to-teal-500" />
+    <AuthShell
+      title="Start your free trial"
+      description="Tell us about your restaurant. We use it to set up your WhatsApp assistant."
+      width="wide"
+      footer={<p>Already have an account? <Link to="/login" className={authLinkClass}>Log in</Link></p>}
+    >
+      {apiError && <AuthNotice tone="danger" testId="signup-notice">{apiError}</AuthNotice>}
 
-          <header className="flex flex-col items-center text-center mb-6">
-            <Link to="/" className="inline-block mb-3 hover:opacity-90 transition-opacity">
-              <img
-                src="/brand/logo.png"
-                alt="OrderPilot"
-                className="h-12 w-auto object-contain"
+      <form onSubmit={handleSubmit(onSubmit, onInvalid)} className="space-y-6" noValidate>
+        <fieldset className="space-y-5">
+          <legend className="text-base font-semibold text-ink">Your restaurant</legend>
+
+          <AuthField id="businessName" label="Business name" required error={businessNameError}>
+            {(describedBy, invalid) => (
+              <Input
+                id="businessName"
+                type="text"
+                autoComplete="organization"
+                placeholder="Urban Bites Hyderabad"
+                value={businessNameInput}
+                onChange={(e) => handleBusinessNameChange(e.target.value)}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                required
               />
-            </Link>
+            )}
+          </AuthField>
 
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-brand-navy mb-1 text-left w-full">
-              Start your free trial
-            </h1>
-            <p className="text-xs text-brand-muted text-left w-full">
-              Tell us about your restaurant. We will set up your WhatsApp AI assistant with this information.
-            </p>
-          </header>
+          <AuthField
+            id="phone"
+            label="WhatsApp number for orders"
+            required
+            help="Customers message this number to order. Your assistant answers on it."
+            error={errors.phone?.message}
+          >
+            {(describedBy, invalid) => (
+              <div className="relative flex items-center">
+                <span className="pointer-events-none absolute left-3.5 select-none text-base text-ink-muted" aria-hidden="true">+92</span>
+                <Input
+                  id="phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel-national"
+                  className="pl-14"
+                  placeholder="312 3456789"
+                  aria-describedby={describedBy}
+                  aria-invalid={invalid || undefined}
+                  {...register('phone')}
+                />
+              </div>
+            )}
+          </AuthField>
 
-          {apiError && (
-            <div className="p-3 mb-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-              <span>{apiError}</span>
+          <AuthField id="address" label="Business address" required error={addressError}>
+            {(describedBy, invalid) => (
+              <Input
+                id="address"
+                type="text"
+                autoComplete="street-address"
+                placeholder="House 12, Latifabad Unit 7, Hyderabad"
+                value={address}
+                onChange={(e) => handleAddressChange(e.target.value)}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                required
+              />
+            )}
+          </AuthField>
+
+          <AuthField id="city" label="City">
+            {(describedBy) => (
+              <Input id="city" type="text" autoComplete="address-level2" placeholder="Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} aria-describedby={describedBy} />
+            )}
+          </AuthField>
+        </fieldset>
+
+        <fieldset className="space-y-5 border-t border-line pt-6">
+          <legend className="sr-only">Your login</legend>
+          <h2 className="text-base font-semibold text-ink" aria-hidden="true">Your login</h2>
+
+          <AuthField id="name" label="Your full name" required error={errors.name?.message}>
+            {(describedBy, invalid) => (
+              <Input id="name" type="text" autoComplete="name" placeholder="Ali Raza" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('name')} />
+            )}
+          </AuthField>
+
+          <AuthField id="email" label="Email" help="You log in with this email." error={errors.email?.message}>
+            {(describedBy, invalid) => (
+              <Input id="email" type="email" autoComplete="email" placeholder="hello@urbanbites.pk" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('email')} />
+            )}
+          </AuthField>
+
+          <AuthField
+            id="password"
+            label="Password"
+            required
+            error={errors.password?.message}
+            aside={(
+              <button
+                type="button"
+                onClick={() => {
+                  const newPass = generateCryptoPassword(16);
+                  setValue('password', newPass, { shouldValidate: true, shouldDirty: true });
+                  setShowPassword(true);
+                }}
+                className={authLinkClass + ' text-sm'}
+              >
+                Suggest a password
+              </button>
+            )}
+          >
+            {(describedBy, invalid) => (
+              <div className="relative">
+                <Input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  placeholder="At least 8 characters"
+                  className="pr-11"
+                  aria-describedby={[describedBy, passwordValue.length > 0 ? 'password-strength' : null].filter(Boolean).join(' ') || undefined}
+                  aria-invalid={invalid || undefined}
+                  {...register('password')}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:text-accent"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              </div>
+            )}
+          </AuthField>
+
+          {passwordValue.length > 0 && (
+            <div id="password-strength" className="space-y-2" aria-live="polite">
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 3, 4].map((seg) => (
+                  <div key={seg} className={`h-1.5 flex-1 rounded-full ${score >= seg ? strengthMeta.barColor : 'bg-line'}`} aria-hidden="true" />
+                ))}
+                <span className={`ml-1 min-w-[52px] text-right text-sm font-medium ${strengthMeta.color}`}>{strengthMeta.label}</span>
+              </div>
+              <ul className="grid grid-cols-1 gap-y-1 sm:grid-cols-2 sm:gap-x-3">
+                {PASSWORD_CRITERIA.map((c) => {
+                  const ok = passed.includes(c.id);
+                  return (
+                    <li key={c.id} className={`flex items-center gap-1.5 text-sm ${ok ? 'text-success' : 'text-ink-muted'}`}>
+                      {ok ? <Check className="h-4 w-4 shrink-0" aria-hidden="true" /> : <X className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />}
+                      <span>{c.label}<span className="sr-only">{ok ? ' (done)' : ' (not yet)'}</span></span>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
+        </fieldset>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            <>
-                <div className="space-y-1 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="businessName">
-                    BUSINESS NAME *
-                  </label>
-                  <Input
-                    id="businessName"
-                    type="text"
-                    placeholder="Urban Bites Hyderabad"
-                    value={businessNameInput}
-                    onChange={(e) => handleBusinessNameChange(e.target.value)}
-                    required
-                  />
-                  {businessNameError && (
-                    <p className="text-xs text-status-danger">{businessNameError}</p>
-                  )}
-                </div>
-
-                <div className="space-y-1 text-left">
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="phone">
-                      BUSINESS WHATSAPP NUMBER *
-                    </label>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      WhatsApp First
-                    </span>
-                  </div>
-                  <div className="relative flex items-center">
-                    <span className="absolute left-3.5 text-xs font-bold text-brand-slate pointer-events-none select-none flex items-center gap-1">
-                      <span>🇵🇰 +92</span>
-                    </span>
-                    <Input
-                      id="phone"
-                      type="tel"
-                      className="pl-20"
-                      placeholder="312 3456789"
-                      {...register('phone')}
-                    />
-                  </div>
-                  <p className="text-[11px] text-brand-muted">This number will be connected to your AI assistant for customer orders and inquiries.</p>
-                  {errors.phone && (
-                    <p className="text-xs text-status-danger">{errors.phone.message}</p>
-                  )}
-                </div>
-
-                <div className="space-y-1 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="email">
-                    BUSINESS EMAIL
-                  </label>
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="hello@urbanbites.pk"
-                    {...register('email')}
-                  />
-                  {errors.email && (
-                    <p className="text-xs text-status-danger">{errors.email.message}</p>
-                  )}
-                </div>
-
-                <div className="space-y-1 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="address">
-                    BUSINESS ADDRESS *
-                  </label>
-                  <Input
-                    id="address"
-                    type="text"
-                    placeholder="House # 12, Latifabad Unit 7, Hyderabad, Sindh, Pakistan"
-                    value={address}
-                    onChange={(e) => handleAddressChange(e.target.value)}
-                    required
-                  />
-                  {addressError && (
-                    <p className="text-xs text-status-danger">{addressError}</p>
-                  )}
-                </div>
-
-                <div className="space-y-1 text-left">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="city">
-                    CITY
-                  </label>
-                  <Input id="city" type="text" placeholder="Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} />
-                </div>
-
-                {/* Account Admin Credentials */}
-                <div className="pt-2 space-y-3 border-t border-brand-border/60">
-                  <div className="space-y-1 text-left">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="name">
-                      YOUR FULL NAME *
-                    </label>
-                    <Input
-                      id="name"
-                      type="text"
-                      placeholder="Ali Raza"
-                      {...register('name')}
-                    />
-                    {errors.name && (
-                      <p className="text-xs text-status-danger">{errors.name.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1 text-left">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="password">
-                      CREATE PASSWORD *
-                    </label>
-                    <div className="relative flex items-center">
-                      <Input
-                        id="password"
-                        type={showPassword ? 'text' : 'password'}
-                        placeholder="At least 8 characters"
-                        className="pr-28"
-                        {...register('password')}
-                      />
-                      <div className="absolute right-2 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newPass = generateCryptoPassword(16);
-                            setValue('password', newPass, { shouldValidate: true, shouldDirty: true });
-                            setShowPassword(true);
-                          }}
-                          className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 px-2 py-0.5 rounded-md transition-all flex items-center gap-1 shrink-0"
-                          title="Generate cryptographically strong password"
-                        >
-                          <Sparkles className="w-3 h-3 text-emerald-600" />
-                          <span>Generate</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="p-1 text-brand-muted hover:text-brand-navy transition-colors"
-                          aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Password Strength Meter */}
-                    {passwordValue.length > 0 && (
-                      <div className="mt-2 space-y-2">
-                        <div className="flex items-center gap-1.5">
-                          {[1, 2, 3, 4].map((seg) => (
-                            <div
-                              key={seg}
-                              className={[
-                                'h-1.5 flex-1 rounded-full transition-all duration-300',
-                                score >= seg ? strengthMeta.barColor : 'bg-brand-border',
-                              ].join(' ')}
-                            />
-                          ))}
-                          <span className={`text-xs font-semibold ml-1 min-w-[48px] text-right transition-colors duration-200 ${strengthMeta.color}`}>
-                            {strengthMeta.label}
-                          </span>
-                        </div>
-
-                        <ul className="grid grid-cols-2 gap-x-3 gap-y-1">
-                          {PASSWORD_CRITERIA.map((c) => {
-                            const ok = passed.includes(c.id);
-                            return (
-                              <li key={c.id} className={`flex items-center gap-1.5 text-[11px] font-medium transition-colors duration-200 ${ok ? 'text-emerald-600' : 'text-brand-muted'}`}>
-                                {ok
-                                  ? <Check className="w-3 h-3 shrink-0 text-emerald-500" />
-                                  : <X    className="w-3 h-3 shrink-0 text-brand-border" />}
-                                {c.label}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    )}
-
-                    {errors.password && (
-                      <p className="text-xs text-status-danger">{errors.password.message}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-start pt-1">
-                  <input
-                    id="terms"
-                    type="checkbox"
-                    {...register('agreeTerms')}
-                    className="mt-0.5 h-4 w-4 rounded border-brand-border text-brand-primary focus:ring-brand-primary/20 mr-2"
-                  />
-                  <label htmlFor="terms" className="text-xs text-brand-muted leading-tight cursor-pointer select-none">
-                    I agree to the OrderPilot{' '}
-                    <a
-                      href="https://www.orderpilot.pk/terms"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-semibold text-brand-primary hover:underline"
-                    >
-                      Terms of Service
-                    </a>{' '}
-                    and{' '}
-                    <a
-                      href="https://www.orderpilot.pk/privacy"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-semibold text-brand-primary hover:underline"
-                    >
-                      Privacy Policy
-                    </a>
-                    .
-                  </label>
-                </div>
-                {errors.agreeTerms && (
-                  <p className="text-xs text-status-danger">{errors.agreeTerms.message}</p>
-                )}
-
-                <div className="pt-2">
-                  <Button
-                    type="submit"
-                    variant="navy"
-                    disabled={isSubmitting}
-                    className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2"
-                  >
-                    {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>{isSubmitting ? 'Submitting registration...' : 'Start Free Trial'}</span>
-                  </Button>
-                  <p className="mt-2 text-center text-[11px] text-brand-muted">
-                    No payment needed. Your free trial starts when your account is approved.
-                  </p>
-                </div>
-            </>
-          </form>
-
-          <div className="mt-5 pt-4 border-t border-brand-border text-center">
-            <p className="text-xs text-brand-muted">
-              Already have an account?{' '}
-              <Link to="/login" className="font-semibold text-brand-primary hover:underline ml-1">
-                Log in
-              </Link>
-            </p>
+        <div className="space-y-1.5">
+          <div className="flex items-start gap-3">
+            <input
+              id="terms"
+              type="checkbox"
+              aria-describedby={errors.agreeTerms ? 'terms-error' : undefined}
+              aria-invalid={errors.agreeTerms ? true : undefined}
+              {...register('agreeTerms')}
+              className="mt-0.5 h-5 w-5 shrink-0 rounded border-line-strong text-accent accent-accent focus-visible:ring-2 focus-visible:ring-accent"
+            />
+            <label htmlFor="terms" className="cursor-pointer select-none text-base text-ink">
+              I agree to the OrderPilot{' '}
+              <a href="https://www.orderpilot.pk/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline-offset-2 hover:underline">Terms of Service</a>
+              {' '}and{' '}
+              <a href="https://www.orderpilot.pk/privacy" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline-offset-2 hover:underline">Privacy Policy</a>.
+            </label>
           </div>
-        </Card>
-      </main>
-    </div>
+          {errors.agreeTerms && <p id="terms-error" className="text-sm text-danger">{errors.agreeTerms.message}</p>}
+        </div>
+
+        <div className="space-y-2">
+          <Button type="submit" disabled={isSubmitting} className="h-11 w-full gap-2">
+            {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>{isSubmitting ? 'Sending your request…' : 'Start free trial'}</span>
+          </Button>
+          <p className="text-center text-sm text-ink-muted">No payment needed. The trial starts when your account is approved.</p>
+        </div>
+      </form>
+    </AuthShell>
   );
 }

@@ -21,7 +21,7 @@ class PurgeAllBusinessesCommand extends Command
      *
      * @var string
      */
-    protected $signature = 'business:purge-all {--force : Force the operation to run without confirmation}';
+    protected $signature = 'business:purge-all {confirmation? : In production, the exact text PURGE-ALL-BUSINESSES} {--force : Force the operation to run without confirmation}';
 
     /**
      * The console command description.
@@ -33,8 +33,25 @@ class PurgeAllBusinessesCommand extends Command
     /**
      * Execute the console command.
      */
+    public const PRODUCTION_CONFIRMATION = 'PURGE-ALL-BUSINESSES';
+
     public function handle(): int
     {
+        // DB-005: this deletes every tenant. In production it needs an explicit switch AND a typed confirmation;
+        // --force only skips the interactive prompt, never these.
+        if (app()->environment('production')) {
+            if (! config('app.allow_purge_all')) {
+                $this->error('Refused: business:purge-all is disabled in production (set ALLOW_PURGE_ALL=true to allow it).');
+
+                return 1;
+            }
+            if ($this->argument('confirmation') !== self::PRODUCTION_CONFIRMATION) {
+                $this->error('Refused: pass the confirmation argument '.self::PRODUCTION_CONFIRMATION.' to purge all businesses in production.');
+
+                return 1;
+            }
+        }
+
         if (! $this->option('force')) {
             if (! $this->confirm('WARNING: This will permanently delete ALL businesses, orders, messages, connections, and non-superadmin users. Do you wish to continue?')) {
                 $this->info('Operation cancelled.');
@@ -156,8 +173,24 @@ class PurgeAllBusinessesCommand extends Command
                 'business_members',
             ];
 
+            // Child tables without their own business_id column are cleared through their parent first.
+            $children = [
+                ['restaurant_order_items', 'restaurant_order_id', 'restaurant_orders', 'id'],
+                ['cart_items', 'cart_id', 'carts', 'id'],
+                ['menu_deal_items', 'menu_deal_id', 'menu_deals', 'id'],
+                ['menu_item_variants', 'item_id', 'menu_items', 'id'],
+                ['menu_item_add_ons', 'item_id', 'menu_items', 'id'],
+                ['ai_tool_calls', 'ai_run_id', 'ai_runs', 'id'],
+                ['business_ai_statement_collections', 'billing_statement_id', 'business_ai_billing_statements', 'id'],
+            ];
+            foreach ($children as [$child, $fk, $parent, $pk]) {
+                if (Schema::hasTable($child) && Schema::hasTable($parent) && ! Schema::hasColumn($child, 'business_id')) {
+                    DB::table($child)->whereIn($fk, fn ($q) => $q->select($pk)->from($parent)->where('business_id', $business->id))->delete();
+                }
+            }
+
             foreach ($tablesToClean as $table) {
-                if (Schema::hasTable($table)) {
+                if (Schema::hasTable($table) && Schema::hasColumn($table, 'business_id')) {
                     DB::table($table)->where('business_id', $business->id)->delete();
                 }
             }

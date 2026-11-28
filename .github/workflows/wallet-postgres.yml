@@ -17,6 +17,7 @@ jobs:
   wallet-postgres:
     name: Wallet on PostgreSQL 16 (schema + parallel processes)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     services:
       postgres:
         image: pgvector/pgvector:pg16

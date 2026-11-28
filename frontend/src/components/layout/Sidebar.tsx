@@ -10,6 +10,7 @@ import {
   BarChart3,
   Brain,
   Settings,
+  Wallet,
   Store,
   X,
   CalendarDays,
@@ -30,6 +31,7 @@ import { getVerticalConfig } from '../../verticals/registry';
 import { cn } from '../../lib/utils';
 import { authApi } from '../../api/auth.api';
 import { PREMIUM_FEATURE_BY_PATH, premiumLockFor } from '../../lib/premiumAccess';
+import { roleLabel } from '../../lib/roleAccess';
 
 const iconMap: Record<string, any> = {
   LayoutDashboard,
@@ -42,6 +44,7 @@ const iconMap: Record<string, any> = {
   BarChart3,
   Brain,
   Settings,
+  Wallet,
   CalendarDays,
   Scissors,
   Package,
@@ -51,7 +54,9 @@ const iconMap: Record<string, any> = {
 export function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { currentWorkspace, currentUser, clearAuth } = useWorkspaceStore();
+  const { currentWorkspace, currentUser, clearAuth, businesses } = useWorkspaceStore();
+  // The role comes from the membership of the business that is open, so an operator never sees "Owner".
+  const openBusinessRole = businesses.find((b) => b.id === currentWorkspace.id)?.role;
   const { sidebarOpen, setSidebarOpen } = useUIStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
 
@@ -72,14 +77,14 @@ export function Sidebar() {
       {/* Mobile Backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-ink/40 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       <aside
         className={cn(
-          'fixed top-0 bottom-0 left-0 z-50 w-64 bg-white border-r border-slate-200/80 flex flex-col justify-between transition-transform duration-200 ease-in-out select-none',
+          'fixed top-0 bottom-0 left-0 z-50 w-64 bg-paper border-r border-line flex flex-col justify-between transition-transform duration-200 ease-in-out select-none',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         )}
       >
@@ -87,7 +92,7 @@ export function Sidebar() {
           {/* Brand & Workspace Top Header */}
           {isSuperAdminRoute ? (
             <>
-              <div className="h-16 px-4 flex items-center justify-between border-b border-slate-100 shrink-0">
+              <div className="h-16 px-4 flex items-center justify-between border-b border-line shrink-0">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/brand/logo.png"
@@ -95,16 +100,16 @@ export function Sidebar() {
                     className="h-8 w-auto object-contain"
                   />
                   <div>
-                    <span className="font-bold text-base tracking-tight text-slate-900 block leading-none">
+                    <span className="font-bold text-base tracking-tight text-ink block leading-none">
                       OrderPilot
                     </span>
-                    <span className="text-[11px] font-medium text-slate-400 mt-0.5 block">
+                    <span className="text-[11px] font-medium text-ink-subtle mt-0.5 block">
                       Super Admin Mode
                     </span>
                   </div>
                 </div>
                 <button
-                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 lg:hidden"
+                  className="flex h-11 w-11 items-center justify-center rounded-lg text-ink-subtle hover:bg-counter lg:hidden"
                   onClick={() => setSidebarOpen(false)}
                 >
                   <X className="w-5 h-5" />
@@ -113,16 +118,16 @@ export function Sidebar() {
 
               {/* Super Admin Mode Header Badge */}
               <div className="p-3 shrink-0">
-                <div className="w-full flex items-center justify-between p-2.5 rounded-xl bg-purple-50 border border-purple-200">
+                <div className="flex w-full items-center justify-between rounded-lg border border-line bg-counter p-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-purple-600 flex items-center justify-center text-white shrink-0 shadow-xs">
-                      <ShieldAlert className="w-4.5 h-4.5" />
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ink text-white">
+                      <ShieldAlert className="h-5 w-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-900 truncate leading-tight">
+                      <p className="text-xs font-bold text-ink truncate leading-tight">
                         Control Tower
                       </p>
-                      <p className="text-[11px] font-semibold text-purple-700 truncate leading-tight mt-0.5">
+                      <p className="mt-0.5 truncate text-xs font-medium text-ink-muted leading-tight">
                         Platform Superadmin
                       </p>
                     </div>
@@ -131,32 +136,32 @@ export function Sidebar() {
               </div>
             </>
           ) : (
-            <div className="h-20 px-4 flex items-center justify-between border-b border-slate-100 shrink-0">
+            <div className="h-20 px-4 flex items-center justify-between border-b border-line shrink-0">
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <BusinessLogoImage
                   src={currentWorkspace.logoUrl}
                   alt={currentWorkspace.name}
-                  className="w-10 h-10 rounded-xl object-cover shrink-0 border border-emerald-100 shadow-xs"
+                  className="h-10 w-10 shrink-0 rounded-lg border border-line object-cover"
                   fallback={
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0 shadow-xs">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
                       <Store className="w-5 h-5 stroke-[2]" />
                     </div>
                   }
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="font-bold text-sm text-slate-900 truncate leading-snug tracking-tight">
+                  <p className="font-bold text-sm text-ink truncate leading-snug tracking-tight">
                     {currentWorkspace.name}
                   </p>
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] shrink-0" />
-                    <span className="text-[11px] font-semibold text-[#16A34A] truncate leading-none">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+                    <span className="truncate text-xs font-medium text-accent-strong leading-none">
                       {config.badge}
                     </span>
                   </div>
                 </div>
               </div>
               <button
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden shrink-0 ml-1 transition-colors"
+                className="ml-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-counter hover:text-ink lg:hidden"
                 onClick={() => setSidebarOpen(false)}
                 title="Close Sidebar"
               >
@@ -171,7 +176,7 @@ export function Sidebar() {
               /* Dedicated Super Admin Mode Navigation */
               <div className="space-y-4">
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-bold text-purple-700 uppercase tracking-wider mb-2">
+                  <p className="px-3 text-xs font-semibold text-ink-muted mb-2">
                     Super Admin Controls
                   </p>
                   <div className="space-y-1">
@@ -190,10 +195,10 @@ export function Sidebar() {
                           onClick={() => setSidebarOpen(false)}
                           className={({ isActive }) =>
                             cn(
-                              'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
+                              'group flex items-center justify-between min-h-11 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                               isActive
-                                ? 'bg-purple-600 text-white font-semibold shadow-xs'
-                                : 'text-slate-600 hover:bg-purple-50 hover:text-purple-700'
+                                ? 'bg-accent-soft font-semibold text-ink shadow-[inset_3px_0_0_var(--accent)]'
+                                : 'text-ink-muted hover:bg-counter hover:text-ink'
                             )
                           }
                         >
@@ -201,8 +206,8 @@ export function Sidebar() {
                             <div className="flex items-center gap-3">
                               <Icon
                                 className={cn(
-                                  'w-4.5 h-4.5 shrink-0 transition-colors',
-                                  isActive ? 'text-white' : 'text-purple-600'
+                                  'h-5 w-5 shrink-0 transition-colors',
+                                  isActive ? 'text-accent' : 'text-ink-subtle'
                                 )}
                               />
                               <span>{item.label}</span>
@@ -214,16 +219,16 @@ export function Sidebar() {
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 space-y-1">
-                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                <div className="pt-3 border-t border-line space-y-1">
+                  <p className="px-3 text-xs font-semibold text-ink-muted mb-2">
                     Store View
                   </p>
                   <NavLink
                     to="/dashboard"
                     onClick={() => setSidebarOpen(false)}
-                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                    className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-counter"
                   >
-                    <Store className="w-4.5 h-4.5 text-[#16A34A]" />
+                    <Store className="h-5 w-5 text-accent" />
                     <span>Switch to Store Workspace</span>
                   </NavLink>
                 </div>
@@ -234,7 +239,7 @@ export function Sidebar() {
               <>
                 {/* Group 1: Operations */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                  <p className="px-3 text-xs font-semibold text-ink-muted mb-1.5">
                     Operations
                   </p>
                   <div className="space-y-0.5">
@@ -250,10 +255,10 @@ export function Sidebar() {
                             onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
+                                'group flex items-center justify-between min-h-11 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                                 isActive
-                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
-                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                  ? 'bg-accent-soft font-semibold text-ink shadow-[inset_3px_0_0_var(--accent)]'
+                                  : 'text-ink-muted hover:bg-counter hover:text-ink'
                               )
                             }
                           >
@@ -262,14 +267,14 @@ export function Sidebar() {
                                 <div className="flex items-center gap-3">
                                   <Icon
                                     className={cn(
-                                      'w-4.5 h-4.5 shrink-0 transition-colors',
-                                      isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
+                                      'h-5 w-5 shrink-0 transition-colors',
+                                      isActive ? 'text-accent stroke-[2]' : 'text-ink-subtle group-hover:text-ink-muted stroke-[1.75]'
                                     )}
                                   />
                                   <span>{item.label}</span>
                                 </div>
                                 {item.badge === 'Live' && !isActive && (
-                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 border border-amber-200/60 leading-tight">
+                                  <span className="rounded-full bg-counter px-2 py-0.5 text-xs font-semibold text-ink-muted">
                                     Live
                                   </span>
                                 )}
@@ -283,7 +288,7 @@ export function Sidebar() {
 
                 {/* Group 2: Customers & Comms */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                  <p className="px-3 text-xs font-semibold text-ink-muted mb-1.5">
                     Customers & Comms
                   </p>
                   <div className="space-y-0.5">
@@ -298,10 +303,10 @@ export function Sidebar() {
                             onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
+                                'group flex items-center justify-between min-h-11 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                                 isActive
-                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
-                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                  ? 'bg-accent-soft font-semibold text-ink shadow-[inset_3px_0_0_var(--accent)]'
+                                  : 'text-ink-muted hover:bg-counter hover:text-ink'
                               )
                             }
                           >
@@ -310,32 +315,14 @@ export function Sidebar() {
                                 <div className="flex items-center gap-3">
                                   <Icon
                                     className={cn(
-                                      'w-4.5 h-4.5 shrink-0 transition-colors',
-                                      isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
+                                      'h-5 w-5 shrink-0 transition-colors',
+                                      isActive ? 'text-accent stroke-[2]' : 'text-ink-subtle group-hover:text-ink-muted stroke-[1.75]'
                                     )}
                                   />
                                   <span>{item.label}</span>
                                 </div>
-                                {item.label === 'WhatsApp' && (
-                                  <div className="flex items-center gap-1.5">
-                                    <span
-                                      className={cn(
-                                        'w-1.5 h-1.5 rounded-full',
-                                        isActive ? 'bg-white' : 'bg-emerald-500'
-                                      )}
-                                    />
-                                    <span
-                                      className={cn(
-                                        'text-[10px] font-semibold px-2 py-0.5 rounded-full',
-                                        isActive
-                                          ? 'bg-white/20 text-white'
-                                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
-                                      )}
-                                    >
-                                      12
-                                    </span>
-                                  </div>
-                                )}
+                                {/* No unread badge here: the old one was a hard-coded "12" and a dot that never changed. The inbox
+                                    itself shows the real unread counts per chat. */}
                               </>
                             )}
                           </NavLink>
@@ -346,7 +333,7 @@ export function Sidebar() {
 
                 {/* Group 3: Growth & Intelligence */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                  <p className="px-3 text-xs font-semibold text-ink-muted mb-1.5">
                     Growth & Intelligence
                   </p>
                   <div className="space-y-0.5">
@@ -357,7 +344,7 @@ export function Sidebar() {
                         // Premium entries stay visible; a small lock marks the ones that are not available right now.
                         const premiumFeature = PREMIUM_FEATURE_BY_PATH[item.href];
                         const locked = premiumFeature
-                          ? premiumLockFor(premiumFeature, currentWorkspace.features, Boolean(currentUser?.is_superadmin)) !== null
+                          ? premiumLockFor(premiumFeature, currentWorkspace.features, Boolean(currentUser?.is_superadmin), currentWorkspace.entitlements) !== null
                           : false;
                         return (
                           <NavLink
@@ -366,10 +353,10 @@ export function Sidebar() {
                             onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
+                                'group flex items-center justify-between min-h-11 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                                 isActive
-                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
-                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                  ? 'bg-accent-soft font-semibold text-ink shadow-[inset_3px_0_0_var(--accent)]'
+                                  : 'text-ink-muted hover:bg-counter hover:text-ink'
                               )
                             }
                           >
@@ -377,12 +364,12 @@ export function Sidebar() {
                               <div className="flex items-center gap-3">
                                 <Icon
                                   className={cn(
-                                    'w-4.5 h-4.5 shrink-0 transition-colors',
-                                    isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
+                                    'h-5 w-5 shrink-0 transition-colors',
+                                    isActive ? 'text-accent stroke-[2]' : 'text-ink-subtle group-hover:text-ink-muted stroke-[1.75]'
                                   )}
                                 />
                                 <span>{item.label}</span>
-                                {locked && <Lock aria-label="Locked" data-testid={`lock-${item.href.slice(1)}`} className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-white/80' : 'text-slate-400')} />}
+                                {locked && <Lock aria-label="Locked" data-testid={`lock-${item.href.slice(1)}`} className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-white/80' : 'text-ink-subtle')} />}
                               </div>
                             )}
                           </NavLink>
@@ -393,12 +380,12 @@ export function Sidebar() {
 
                 {/* Group 4: System */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                  <p className="px-3 text-xs font-semibold text-ink-muted mb-1.5">
                     System
                   </p>
                   <div className="space-y-0.5">
                     {config.navItems
-                      .filter((item) => item.section === 'system')
+                      .filter((item) => item.section === 'system' && (!item.roles || item.roles.includes(String(currentUser?.role || '').toLowerCase())))
                       .map((item) => {
                         const Icon = iconMap[item.icon] || Settings;
                         return (
@@ -408,10 +395,10 @@ export function Sidebar() {
                             onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
+                                'group flex items-center justify-between min-h-11 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                                 isActive
-                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
-                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                  ? 'bg-accent-soft font-semibold text-ink shadow-[inset_3px_0_0_var(--accent)]'
+                                  : 'text-ink-muted hover:bg-counter hover:text-ink'
                               )
                             }
                           >
@@ -419,8 +406,8 @@ export function Sidebar() {
                               <div className="flex items-center gap-3">
                                 <Icon
                                   className={cn(
-                                    'w-4.5 h-4.5 shrink-0 transition-colors',
-                                    isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
+                                    'h-5 w-5 shrink-0 transition-colors',
+                                    isActive ? 'text-accent stroke-[2]' : 'text-ink-subtle group-hover:text-ink-muted stroke-[1.75]'
                                   )}
                                 />
                                 <span>{item.label}</span>
@@ -438,38 +425,38 @@ export function Sidebar() {
 
         {/* Super Admin Switcher at Bottom of Store Sidebar */}
         {!isSuperAdminRoute && currentUser?.is_superadmin && (
-          <div className="px-3.5 pt-2 shrink-0 bg-white border-t border-slate-100">
+          <div className="px-3.5 pt-2 shrink-0 bg-paper border-t border-line">
             <NavLink
               to="/admin"
               onClick={() => setSidebarOpen(false)}
-              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 transition-colors border border-purple-200 shadow-xs"
+              className="flex min-h-11 items-center gap-2.5 rounded-lg border border-line-strong px-3 py-2 text-sm font-semibold text-ink transition-colors hover:bg-counter"
             >
-              <ShieldAlert className="w-4 h-4 text-purple-600" />
+              <ShieldAlert className="h-4 w-4 text-ink-muted" />
               <span>Switch to Super Admin</span>
             </NavLink>
           </div>
         )}
 
         {/* User Profile Card */}
-        <div className="p-3.5 border-t border-slate-100 shrink-0 bg-white">
+        <div className="p-3.5 border-t border-line shrink-0 bg-paper">
           <div className="flex items-center justify-between p-1 rounded-xl">
             <div className="flex items-center gap-3 min-w-0">
               <div className="relative shrink-0">
-                <div className="w-9 h-9 rounded-full bg-slate-900 flex items-center justify-center text-white text-xs font-bold shadow-xs">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ink text-xs font-semibold text-white">
                   {currentUser.name
                     .split(' ')
                     .map((n) => n[0])
                     .slice(0, 2)
                     .join('')}
                 </div>
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#16A34A] ring-2 ring-white" />
+                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-accent ring-2 ring-paper" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate leading-snug">
+                <p className="truncate text-sm font-semibold text-ink leading-snug">
                   {currentUser.name}
                 </p>
-                <p className="text-[11px] font-medium text-slate-400 truncate leading-snug mt-0.5">
-                  {currentUser?.is_superadmin ? 'Superadmin • Online' : 'Owner • Online'}
+                <p className="mt-0.5 truncate text-xs font-medium text-ink-muted leading-snug">
+                  {roleLabel(openBusinessRole ?? currentUser?.role, Boolean(currentUser?.is_superadmin))} • Online
                 </p>
               </div>
             </div>
@@ -478,9 +465,9 @@ export function Sidebar() {
               type="button"
               onClick={handleLogout}
               title="Log out"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-counter hover:text-ink"
             >
-              <LogOut className="w-4.5 h-4.5 stroke-[1.75]" />
+              <LogOut className="h-5 w-5 stroke-[1.75]" />
             </button>
           </div>
         </div>

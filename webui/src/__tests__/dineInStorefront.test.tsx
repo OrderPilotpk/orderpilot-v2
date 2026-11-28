@@ -232,7 +232,7 @@ describe("Dine-In Storefront Specification", () => {
             phone: "03001234567",
             deliveryAddress: "Table 07",
           },
-          paymentMethod: "cash_on_delivery",
+          paymentMethod: "cod",
         })
       )
     })
@@ -293,7 +293,9 @@ describe("Dine-In Storefront Specification", () => {
       expect(screen.getByText("Order OP-1001")).toBeTruthy()
       expect(screen.getByText("Order OP-1002")).toBeTruthy()
       expect(screen.getByText("Order received")).toBeTruthy()
-      expect(screen.getAllByText(/Pay at Table/)).toHaveLength(2)
+      // Payment is shown once for the whole table (the bill card), never as "unpaid" on an order card.
+      expect(screen.queryByText(/Payment Pending|Unpaid/i)).toBeNull()
+      expect(screen.getAllByRole("list", { name: "Order progress" })).toHaveLength(2)
     })
 
     it("lets a table guest request a waiter reason and confirms a bill request", async () => {
@@ -331,7 +333,7 @@ describe("Dine-In Storefront Specification", () => {
       render(<App />)
       await waitFor(() => expect(screen.getByText("Order received")).toBeTruthy())
       expect(poll).toBeTruthy()
-      expect(window.setInterval).toHaveBeenCalledWith(expect.any(Function), 5000)
+      expect(window.setInterval).toHaveBeenCalledWith(expect.any(Function), 10000)
 
       await act(async () => { poll?.() })
       await waitFor(() => expect(screen.getByText("Preparing")).toBeTruthy())
@@ -344,6 +346,38 @@ describe("Dine-In Storefront Specification", () => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
       await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
       await waitFor(() => expect(hubCalls).toBe(visibleCalls + 1))
+    })
+
+    it("backs off silently on HTTP 429 instead of freezing or ending the visit", async () => {
+      tableSessionStorage.state.credential = { sessionId: "session-1", token: "session-secret" }
+      let hubCalls = 0
+      let poll: (() => void) | undefined
+      vi.spyOn(window, "setInterval").mockImplementation(((handler: () => void, ms?: number) => { if (ms === 10000) poll = handler; return 1 }) as typeof window.setInterval)
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input)
+        if (url.endsWith("/resolve")) return new Response(JSON.stringify({ data: { slug: "burger-joint" } }), { status: 200, headers: { "Content-Type": "application/json" } })
+        if (url.includes("/table/session?")) {
+          hubCalls += 1
+          if (hubCalls === 2) return new Response(JSON.stringify({ message: "Too Many Attempts." }), { status: 429, headers: { "Content-Type": "application/json" } })
+          return new Response(JSON.stringify({ data: { ...initialHub, orders: [{ ...initialHub.orders[0], status: "new" }] } }), { status: 200, headers: { "Content-Type": "application/json" } })
+        }
+        return new Response(JSON.stringify({ data: mockMenuData }), { status: 200, headers: { "Content-Type": "application/json" } })
+      })
+      window.history.pushState({}, "", "/?table=07&visit=1")
+      render(<App />)
+      await waitFor(() => expect(screen.getByText("Order received")).toBeTruthy())
+      expect(hubCalls).toBe(1)
+
+      await act(async () => { poll?.() }) // the 429
+      await waitFor(() => expect(hubCalls).toBe(2))
+      expect(screen.getByText("Order received")).toBeTruthy()
+      expect(tableSessionStorage.clear).not.toHaveBeenCalled()
+
+      await act(async () => { poll?.() }) // skipped: backing off
+      expect(hubCalls).toBe(2)
+      await act(async () => { poll?.() }) // polling resumes
+      await waitFor(() => expect(hubCalls).toBe(3))
+      expect(screen.getByText("Order received")).toBeTruthy()
     })
 
     it("clears an inactive session credential and leaves stale Hub state", async () => {
@@ -392,7 +426,7 @@ describe("Dine-In Storefront Specification", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Add More Items" })).toBeTruthy())
       fireEvent.click(screen.getByRole("button", { name: "Add More Items" }))
       await waitFor(() => expect(screen.getByText("Classic Burger")).toBeTruthy())
-      expect(screen.getAllByText(/DINE-IN.*TABLE 07/i).length).toBeGreaterThan(0)
+      expect(screen.getAllByText(/Dine-in.*Table 07/i).length).toBeGreaterThan(0)
       expect(window.location.search).toBe("?table=07&visit=1")
       fireEvent.click(screen.getByRole("button", { name: "Add Classic Burger to cart" }))
       fireEvent.click(screen.getByRole("button", { name: "Proceed to Checkout" }))
@@ -632,7 +666,7 @@ describe("Dine-In Storefront Specification", () => {
 
       // Wait for table banner to appear
       await waitFor(() => {
-        expect(screen.getAllByText(/DINE-IN • TABLE 07/i).length).toBeGreaterThan(0)
+        expect(screen.getAllByText(/Dine-in.*Table 07/i).length).toBeGreaterThan(0)
       })
 
       // Menu is rendered
@@ -672,7 +706,7 @@ describe("Dine-In Storefront Specification", () => {
       render(<App />)
 
       await waitFor(() => {
-        expect(screen.getAllByText(/DINE-IN • TABLE 09/i).length).toBeGreaterThan(0)
+        expect(screen.getAllByText(/Dine-in.*Table 09/i).length).toBeGreaterThan(0)
       })
 
       expect(resolveHeader !== undefined).toBe(true)

@@ -61,7 +61,7 @@ export function TwoFactorSetupPage() {
               Two-factor sign-in is on. Save these recovery codes somewhere safe (a password manager). Each works once if you lose your phone.
               They are shown only now.
             </p>
-            <ul className="grid grid-cols-2 gap-2 font-mono text-sm bg-slate-50 rounded-lg p-3" aria-label="Recovery codes">
+            <ul className="grid grid-cols-2 gap-2 font-mono text-sm bg-counter rounded-lg p-3" aria-label="Recovery codes">
               {recoveryCodes.map((c) => (
                 <li key={c}>{c}</li>
               ))}

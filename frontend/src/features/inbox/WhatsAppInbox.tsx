@@ -77,44 +77,73 @@ import {
 } from './SecureMedia';
 
 function MessageStatusIcon({ status }: { status?: MessageStatus | string }) {
+  const icon = 'h-4 w-4 shrink-0';
   switch (status) {
     case 'queued':
       return (
-        <span title="Queued / Sending" className="inline-flex">
-          <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+        <span title="Sending" className="inline-flex">
+          <Clock className={cn(icon, 'text-ink-subtle')} aria-hidden="true" />
+          <span className="sr-only">Sending</span>
         </span>
       );
     case 'sent':
       return (
-        <span title="Sent to WhatsApp server" className="inline-flex">
-          <Check className="w-3 h-3 text-slate-400 shrink-0" />
+        <span title="Sent" className="inline-flex">
+          <Check className={cn(icon, 'text-ink-subtle')} aria-hidden="true" />
+          <span className="sr-only">Sent</span>
         </span>
       );
     case 'delivered':
       return (
-        <span title="Delivered to recipient" className="inline-flex">
-          <CheckCheck className="w-3 h-3 text-slate-400 shrink-0" />
+        <span title="Delivered" className="inline-flex">
+          <CheckCheck className={cn(icon, 'text-ink-subtle')} aria-hidden="true" />
+          <span className="sr-only">Delivered</span>
         </span>
       );
     case 'read':
       return (
-        <span title="Read by recipient" className="inline-flex">
-          <CheckCheck className="w-3 h-3 text-[#53bdeb] shrink-0" />
+        <span title="Read" className="inline-flex">
+          <CheckCheck className={cn(icon, 'text-accent')} aria-hidden="true" />
+          <span className="sr-only">Read</span>
         </span>
       );
     case 'failed':
       return (
-        <span title="Message failed to send" className="inline-flex">
-          <AlertCircle className="w-3 h-3 text-red-500 shrink-0" />
+        <span title="Not sent" className="inline-flex">
+          <AlertCircle className={cn(icon, 'text-danger')} aria-hidden="true" />
+          <span className="sr-only">Not sent</span>
         </span>
       );
     default:
       return (
         <span title="Sent" className="inline-flex">
-          <Check className="w-3 h-3 text-slate-400 shrink-0" />
+          <Check className={cn(icon, 'text-ink-subtle')} aria-hidden="true" />
+          <span className="sr-only">Sent</span>
         </span>
       );
   }
+}
+
+/** Who wrote a message, in plain words: shown above outbound bubbles and read out before every bubble by screen readers. */
+export function messageAuthor(msg: Pick<ChatMessage, 'sender' | 'senderName'>): { visible: string; spoken: string } {
+  if (msg.sender === 'customer') return { visible: '', spoken: 'Customer' };
+  if (msg.sender === 'operator') {
+    const name = msg.senderName && !/orderpilot ai/i.test(msg.senderName) ? msg.senderName : 'Staff';
+    return { visible: name, spoken: `${name} (staff)` };
+  }
+  return { visible: 'Assistant', spoken: 'Assistant' };
+}
+
+/** A day heading for the thread ("Today", "Yesterday", or the date), from the message's ISO time when the server sent one. */
+export function messageDayLabel(iso?: string, now: Date = new Date()): string | null {
+  if (!iso) return null;
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return null;
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOf(now) - startOf(when)) / 86400000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return when.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
 export function normalizePhone(phone?: string | null): string {
@@ -1275,143 +1304,163 @@ export function WhatsAppInbox() {
     }
     const { presence, last_seen_at } = presenceQuery.data;
     if (presence === 'available') {
-      return <span className="text-emerald-600 font-semibold flex items-center gap-1">● Online</span>;
+      return <span className="font-medium text-success">Online now</span>;
     }
     if (presence === 'composing') {
-      return <span className="text-emerald-600 font-semibold italic animate-pulse">Typing...</span>;
+      return <span className="font-medium text-ink">Typing</span>;
     }
     if (presence === 'recording') {
-      return <span className="text-emerald-600 font-semibold italic animate-pulse">Recording audio...</span>;
+      return <span className="font-medium text-ink">Recording a voice note</span>;
     }
     if (presence === 'unavailable' && last_seen_at) {
-      return <span className="text-slate-400">Last seen {new Date(last_seen_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>;
+      return <span className="text-ink-muted">Last seen {new Date(last_seen_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>;
     }
-    return activeConv?.customerPhone ? `${activeConv.customerPhone} ${activeConv.area ? `• ${activeConv.area}` : ''}` : 'WhatsApp';
+    return activeConv?.customerPhone ? `${activeConv.customerPhone}${activeConv.area ? ` · ${activeConv.area}` : ''}` : 'WhatsApp';
   };
 
+  // One plain line about who is answering this customer, with the one action that changes it. The other hand-off moves (pause,
+  // take over while paused) stay available in the conversation options menu, so no behaviour is lost.
+  const handlingLine: { text: string; tone: 'neutral' | 'warning' | 'danger'; action?: { label: string; onClick: () => void } } | null =
+    !activeConv
+      ? null
+      : activeConv.isBlocked
+      ? {
+          text: 'This contact is blocked. The assistant and staff cannot send messages.',
+          tone: 'danger',
+          action: canManageInbox ? { label: 'Unblock contact', onClick: () => setBlockModalData({ conv: activeConv, isBlock: false }) } : undefined,
+        }
+      : {
+          text: [
+            activeConv.isTest ? 'Test chat: the assistant and the order engine run here without WhatsApp.' : '',
+            activeConv.aiStatus === 'needs_attention' ? 'Something went wrong in this chat and it needs a person.' : '',
+            isHumanMode
+              ? 'You are replying. The assistant will not answer until you hand the chat back.'
+              : isAiPausedMode
+              ? 'The assistant is paused. No automatic replies are sent.'
+              : 'The assistant is answering this customer.',
+          ]
+            .filter(Boolean)
+            .join(' '),
+          tone: activeConv.aiStatus === 'needs_attention' ? 'warning' : 'neutral',
+          action: isHumanMode
+            ? { label: 'Hand back to assistant', onClick: handleReturnToAi }
+            : isAiPausedMode
+            ? { label: 'Resume assistant', onClick: handleResumeAi }
+            : { label: 'Take over', onClick: handleTakeover },
+        };
+
+  const initialsOf = (name?: string | null) =>
+    (name || '?')
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((n) => n[0])
+      .join('')
+      .toUpperCase();
+
+  const customerPhone = activeConv?.customerPhone || activeCustomer?.phone || '';
+
+  const menuItemClass = 'flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-ink hover:bg-counter sm:min-h-9';
+
   return (
-    <div className="h-[calc(100vh-108px)] flex rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden relative">
-      {/* LEFT PANEL (320px): Conversation List */}
-      <div
+    <div className="relative flex h-[calc(100vh-108px)] overflow-hidden rounded-xl border border-line bg-paper" data-testid="inbox">
+      {/* Chat list */}
+      <section
+        aria-label="Chats"
         className={cn(
-          'w-full sm:w-80 md:w-[320px] border-r border-slate-200/80 flex flex-col shrink-0 bg-slate-50/50',
+          'w-full shrink-0 flex-col border-r border-line bg-paper sm:w-80 md:w-[340px]',
           showMobileChat ? 'hidden sm:flex' : 'flex'
         )}
+        data-testid="inbox-list"
       >
-        <div className="p-3.5 border-b border-slate-200/80 bg-white space-y-2.5">
+        <div className="space-y-3 border-b border-line p-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-bold text-sm text-slate-900 flex items-center gap-1.5 shrink-0">
-              <MessageSquare className="w-4 h-4 text-[#16A34A]" />
+            <h2 className="flex items-baseline gap-2 text-lg font-semibold text-ink">
               Chats
-            </h2>
-            <div className="flex items-center gap-1.5">
-              {canManageInbox && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleCreateTest}
-                  disabled={isCreatingTest}
-                  className="h-7 px-2 text-[11px] font-semibold border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-1 rounded-lg"
-                  title="Create a local test conversation to test AI, orders and receipts"
-                >
-                  <Plus className="w-3 h-3 text-[#16A34A]" />
-                  <span>New Test Conv</span>
-                </Button>
-              )}
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 shrink-0">
+              <span className="text-sm font-normal tabular-nums text-ink-muted">
                 {pagination?.total !== undefined ? pagination.total : conversations.length}
               </span>
-            </div>
+            </h2>
+            {canManageInbox && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleCreateTest}
+                disabled={isCreatingTest}
+                title="Create a local test chat to try the assistant, orders and receipts"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>New test chat</span>
+              </Button>
+            )}
           </div>
 
           <SearchInput
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search conversations..."
-            className="h-9 text-xs"
+            placeholder="Search chats"
+            aria-label="Search chats"
           />
 
-          {/* Filter Tabs Bar */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none text-[11px]">
-            {(['all', 'unread', 'pinned', 'archived', 'blocked'] as ConversationFilter[]).map(
-              (f) => {
-                const isActive = currentFilter === f;
-                return (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setCurrentFilter(f)}
-                    className={cn(
-                      'px-2.5 py-1 rounded-lg font-semibold capitalize transition-colors whitespace-nowrap',
-                      isActive
-                        ? 'bg-[#16A34A] text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-                    )}
-                  >
-                    {f}
-                  </button>
-                );
-              }
-            )}
+          {/* All five filters stay visible: they wrap onto a second line instead of scrolling out of sight. */}
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chat filters" data-testid="inbox-filters">
+            {(['all', 'unread', 'pinned', 'archived', 'blocked'] as ConversationFilter[]).map((f) => {
+              const isActive = currentFilter === f;
+              return (
+                <button
+                  key={f}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setCurrentFilter(f)}
+                  className={cn(
+                    'min-h-11 shrink-0 whitespace-nowrap rounded-lg border px-3 text-sm font-medium capitalize transition-colors sm:min-h-9',
+                    isActive ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter'
+                  )}
+                >
+                  {f}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Conversation items */}
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-          {/* Background Polling / Sync Error Banner when conversations are already cached */}
+        <div className="flex-1 divide-y divide-line overflow-y-auto">
           {isInboxError && conversations.length > 0 && (
-            <div className="px-3 py-2 bg-amber-50 border-b border-amber-200/60 flex items-center justify-between gap-2 text-xs text-amber-800">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                <span className="truncate text-[11px]">Sync issue: Unable to refresh conversations.</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => refetchConversations()}
-                className="text-[11px] font-semibold text-amber-900 underline hover:no-underline shrink-0"
-              >
+            <div className="flex items-center justify-between gap-2 bg-warning-soft px-4 py-2 text-sm text-ink" role="status">
+              <span className="min-w-0">Sync issue: Unable to refresh conversations.</span>
+              <Button type="button" size="sm" variant="ghost" onClick={() => refetchConversations()}>
                 Retry
-              </button>
+              </Button>
             </div>
           )}
 
-          {/* Initial Loading State */}
           {isInboxLoading && conversations.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400 space-y-2 flex flex-col items-center justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-[#16A34A]" />
-              <p className="font-semibold text-slate-600">Loading conversations...</p>
+            <div className="flex flex-col items-center justify-center gap-2 p-8 text-center text-sm text-ink-muted" aria-busy="true">
+              <Loader2 className="h-5 w-5 animate-spin text-ink-subtle" aria-hidden="true" />
+              <p>Loading conversations...</p>
             </div>
           ) : isInboxError && conversations.length === 0 ? (
-            /* API Failure without Cached Data */
-            <div className="p-8 text-center text-xs text-slate-400 space-y-3 flex flex-col items-center justify-center">
-              <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+            <div className="flex flex-col items-center justify-center gap-3 p-8 text-center" role="alert">
               <div className="space-y-1">
-                <p className="font-semibold text-slate-700 text-sm">Unable to load conversations.</p>
-                <p className="text-[11px] text-slate-500">Please check your connection and try again.</p>
+                <p className="text-sm font-semibold text-ink">Unable to load conversations.</p>
+                <p className="text-sm text-ink-muted">Check the connection, then try again.</p>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => refetchConversations()}
-                className="h-8 px-3 text-xs font-semibold gap-1.5 rounded-lg border-slate-200 hover:bg-slate-50 text-slate-700"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
+              <Button size="sm" variant="outline" onClick={() => refetchConversations()}>
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 <span>Retry</span>
               </Button>
             </div>
           ) : conversations.length === 0 ? (
-            /* Successful Empty Response */
-            <div className="p-8 text-center text-xs text-slate-400 space-y-1">
-              <MessageSquare className="w-6 h-6 mx-auto text-slate-300 mb-1" />
-              <p className="font-semibold text-slate-600">
-                {debouncedSearch ? 'No matching conversations' : `No ${currentFilter} conversations`}
+            <div className="space-y-1 p-8 text-center">
+              <p className="text-sm font-semibold text-ink">
+                {debouncedSearch ? 'No matching chats' : currentFilter === 'all' ? 'No chats yet' : `No ${currentFilter} chats`}
               </p>
-              <p className="text-[11px]">
+              <p className="text-sm text-ink-muted">
                 {debouncedSearch
-                  ? `No conversations match "${debouncedSearch}".`
+                  ? `No chats match "${debouncedSearch}".`
                   : currentFilter === 'all'
                   ? 'No conversations found.'
-                  : `Switch filters to view all conversations.`}
+                  : 'Choose All to see every chat.'}
               </p>
             </div>
           ) : (
@@ -1421,19 +1470,27 @@ export function WhatsAppInbox() {
               const convIsPaused = conv.handlingMode === 'ai_paused' || conv.isAiPaused;
               const hasUnread = conv.unreadCount > 0 || conv.isManuallyUnread;
               const isMenuOpen = openMenuConvId === conv.id;
+              // A state is written only when it changes what staff should do.
+              const rowState = conv.isBlocked
+                ? { text: 'Blocked', tone: 'text-danger' }
+                : conv.aiStatus === 'needs_attention'
+                ? { text: 'Needs a person', tone: 'text-warning' }
+                : convIsHuman
+                ? { text: 'You are replying', tone: 'text-ink-muted' }
+                : convIsPaused
+                ? { text: 'Assistant paused', tone: 'text-ink-muted' }
+                : null;
 
               return (
                 <div
                   key={conv.id}
-                  className={cn(
-                    'group relative w-full text-left transition-colors flex items-start gap-3 p-3.5',
-                    isSelected
-                      ? 'bg-white shadow-xs border-l-4 border-l-[#16A34A]'
-                      : 'hover:bg-slate-100/70'
-                  )}
+                  className={cn('group relative flex w-full items-start gap-1 pr-2 transition-colors', isSelected ? 'bg-counter' : 'hover:bg-counter')}
+                  data-testid="inbox-row"
                 >
+                  {isSelected && <span className="absolute inset-y-0 left-0 w-1 bg-accent" aria-hidden="true" />}
                   <button
                     type="button"
+                    aria-current={isSelected ? 'true' : undefined}
                     onClick={() => {
                       const isNewlyOpened = activeConvId !== conv.id;
                       activeConvIdRef.current = conv.id;
@@ -1451,232 +1508,113 @@ export function WhatsAppInbox() {
                         });
                       }
                     }}
-                    className="flex-1 flex items-start gap-3 min-w-0 text-left"
+                    className="min-w-0 flex-1 px-4 py-3 text-left"
                   >
-                    {/* Avatar */}
-                    <div className="relative shrink-0">
-                      <div
-                        className={cn(
-                          'w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-xs',
-                          conv.isTest ? 'bg-amber-600' : 'bg-slate-900'
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className={cn('flex min-w-0 items-center gap-1.5 text-sm text-ink', hasUnread ? 'font-semibold' : 'font-medium')}>
+                        {conv.isPinned && (
+                          <>
+                            <Pin className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                            <span className="sr-only">Pinned. </span>
+                          </>
                         )}
-                      >
-                        {conv.isTest ? (
-                          <FlaskConical className="w-5 h-5 text-white" />
-                        ) : (
-                          conv.customerName
-                            .split(' ')
-                            .map((n) => n[0])
-                            .join('')
-                        )}
-                      </div>
-                      <span
-                        className={cn(
-                          'absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white',
-                          conv.isBlocked
-                            ? 'bg-rose-500'
-                            : convIsHuman
-                            ? 'bg-amber-500'
-                            : convIsPaused
-                            ? 'bg-slate-400'
-                            : 'bg-[#16A34A]'
-                        )}
-                      />
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-0.5">
-                        <h4 className="font-semibold text-xs text-slate-900 truncate flex items-center gap-1.5">
-                          {conv.isPinned && (
-                            <Pin className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
-                          )}
-                          <span className="truncate">{conv.customerName}</span>
-                          {conv.isTest && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300">
-                              TEST
-                            </span>
-                          )}
-                          {conv.isBlocked && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 border border-rose-300">
-                              BLOCKED
-                            </span>
-                          )}
-                        </h4>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {conv.lastMessageTime}
+                        <span className="truncate">{conv.customerName}</span>
+                        {conv.isTest && <span className="shrink-0 text-xs font-normal text-ink-muted">Test chat</span>}
+                      </span>
+                      <span className="shrink-0 text-xs tabular-nums text-ink-muted">{conv.lastMessageTime}</span>
+                    </span>
+                    <span className="mt-0.5 flex items-center justify-between gap-3">
+                      <span className="min-w-0 flex-1 truncate text-sm text-ink-muted">{conv.lastMessage}</span>
+                      {conv.unreadCount > 0 ? (
+                        <span className="min-w-5 shrink-0 rounded-full bg-accent px-1.5 text-center text-xs font-semibold tabular-nums text-accent-on" title="Unread messages">
+                          {conv.unreadCount}
                         </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs text-slate-500 truncate leading-snug flex-1 min-w-0">
-                          {conv.lastMessage}
-                        </p>
-                        {/* Unread Count Badge / Dot */}
-                        {conv.unreadCount > 0 ? (
-                          <span className="px-1.5 py-0.2 rounded-full bg-[#16A34A] text-white text-[10px] font-bold shrink-0">
-                            {conv.unreadCount}
-                          </span>
-                        ) : conv.isManuallyUnread ? (
-                          <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A] shrink-0" title="Unread" />
-                        ) : null}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                        {conv.aiStatus === 'needs_attention' && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 flex items-center gap-1 animate-pulse">
-                            <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
-                            Needs Attention
-                          </span>
-                        )}
-                        <span
-                          className={cn(
-                            'text-[10px] font-semibold px-1.5 py-0.2 rounded',
-                            conv.isBlocked
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : convIsHuman
-                              ? 'bg-status-warning-bg text-status-warning-text'
-                              : convIsPaused
-                              ? 'bg-slate-100 text-slate-700 border border-slate-300'
-                              : 'bg-brand-primary-light text-brand-primary-hover'
-                          )}
-                        >
-                          {conv.isBlocked
-                            ? 'Blocked'
-                            : convIsHuman
-                            ? 'Operator'
-                            : convIsPaused
-                            ? 'AI Paused'
-                            : 'AI Handled'}
-                        </span>
-                        {conv.recentOrderNumber && (
-                          <span className="text-[10px] font-mono text-brand-muted">
-                            {conv.recentOrderNumber}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                      ) : conv.isManuallyUnread ? (
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent" title="Unread" />
+                      ) : null}
+                    </span>
+                    {(rowState || conv.recentOrderNumber) && (
+                      <span className="mt-1 flex items-center gap-2 text-xs">
+                        {rowState && <span className={cn('font-medium', rowState.tone)}>{rowState.text}</span>}
+                        {conv.recentOrderNumber && <span className="tabular-nums text-ink-muted">{conv.recentOrderNumber}</span>}
+                      </span>
+                    )}
                   </button>
 
-                  {/* 3-Dot Row Action Button */}
-                  <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <div className="relative mt-2 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenMenuConvId(isMenuOpen ? null : conv.id);
                       }}
-                      className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 opacity-0 group-hover:opacity-100 transition-opacity"
+                      aria-label={`More options for ${conv.customerName}`}
+                      aria-expanded={isMenuOpen}
+                      className="flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-paper hover:text-ink sm:h-9 sm:w-9 sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover:opacity-100"
                       title="More options"
                     >
-                      <MoreVertical className="w-4 h-4" />
+                      <MoreVertical className="h-4 w-4" aria-hidden="true" />
                     </button>
 
                     {isMenuOpen && (
-                      <div className="absolute right-0 top-7 z-40 w-44 bg-white rounded-xl shadow-lg border border-slate-200 py-1 text-xs animate-in fade-in zoom-in-95 duration-100">
+                      <div className="absolute right-0 top-11 z-40 w-52 rounded-xl border border-line bg-paper py-1 shadow-raised">
                         <button
                           type="button"
                           onClick={() => {
                             setOpenMenuConvId(null);
                             handleTogglePin(conv);
                           }}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                          className={menuItemClass}
                         >
-                          {conv.isPinned ? (
-                            <>
-                              <PinOff className="w-3.5 h-3.5 text-amber-600" />
-                              <span>Unpin Chat</span>
-                            </>
-                          ) : (
-                            <>
-                              <Pin className="w-3.5 h-3.5 text-amber-600" />
-                              <span>Pin Chat</span>
-                            </>
-                          )}
+                          {conv.isPinned ? <PinOff className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Pin className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+                          <span>{conv.isPinned ? 'Unpin chat' : 'Pin chat'}</span>
                         </button>
-
                         <button
                           type="button"
                           onClick={() => {
                             setOpenMenuConvId(null);
                             handleToggleReadStatus(conv);
                           }}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                          className={menuItemClass}
                         >
-                          {conv.isManuallyUnread || conv.unreadCount > 0 ? (
-                            <>
-                              <MailCheck className="w-3.5 h-3.5 text-blue-600" />
-                              <span>Mark as Read</span>
-                            </>
-                          ) : (
-                            <>
-                              <Mail className="w-3.5 h-3.5 text-blue-600" />
-                              <span>Mark as Unread</span>
-                            </>
-                          )}
+                          {conv.isManuallyUnread || conv.unreadCount > 0 ? <MailCheck className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Mail className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+                          <span>{conv.isManuallyUnread || conv.unreadCount > 0 ? 'Mark as read' : 'Mark as unread'}</span>
                         </button>
-
                         <button
                           type="button"
                           onClick={() => {
                             setOpenMenuConvId(null);
                             handleToggleArchive(conv);
                           }}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                          className={menuItemClass}
                         >
-                          {conv.isArchived ? (
-                            <>
-                              <ArchiveRestore className="w-3.5 h-3.5 text-indigo-600" />
-                              <span>Unarchive Chat</span>
-                            </>
-                          ) : (
-                            <>
-                              <Archive className="w-3.5 h-3.5 text-indigo-600" />
-                              <span>Archive Chat</span>
-                            </>
-                          )}
+                          {conv.isArchived ? <ArchiveRestore className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Archive className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+                          <span>{conv.isArchived ? 'Unarchive chat' : 'Archive chat'}</span>
                         </button>
-
                         {canManageInbox && (
                           <>
-                            <div className="my-1 border-t border-slate-100" />
-
+                            <div className="my-1 border-t border-line" />
                             <button
                               type="button"
                               onClick={() => {
                                 setOpenMenuConvId(null);
                                 setClearModalConv(conv);
                               }}
-                              className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                              className={menuItemClass}
                             >
-                              <Trash2 className="w-3.5 h-3.5 text-slate-500" />
-                              <span>Clear Chat History</span>
+                              <Trash2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                              <span>Clear chat history</span>
                             </button>
-
                             <button
                               type="button"
                               onClick={() => {
                                 setOpenMenuConvId(null);
-                                setBlockModalData({
-                                  conv,
-                                  isBlock: !conv.isBlocked,
-                                });
+                                setBlockModalData({ conv, isBlock: !conv.isBlocked });
                               }}
-                              className={cn(
-                                'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
-                                conv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
-                              )}
+                              className={cn(menuItemClass, conv.isBlocked ? 'text-ink' : 'text-danger')}
                             >
-                              {conv.isBlocked ? (
-                                <>
-                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                                  <span>Unblock Contact</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Ban className="w-3.5 h-3.5 text-rose-600" />
-                                  <span>Block Contact</span>
-                                </>
-                              )}
+                              {conv.isBlocked ? <ShieldCheck className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Ban className="h-4 w-4" aria-hidden="true" />}
+                              <span>{conv.isBlocked ? 'Unblock contact' : 'Block contact'}</span>
                             </button>
                           </>
                         )}
@@ -1689,21 +1627,19 @@ export function WhatsAppInbox() {
           )}
         </div>
 
-        {/* Pagination Controls Toolbar */}
         {pagination && pagination.last_page > 1 && (
-          <div className="p-2.5 border-t border-slate-200/80 bg-white flex items-center justify-between text-xs text-slate-600 shrink-0">
+          <nav className="flex shrink-0 items-center justify-between gap-2 border-t border-line p-3 text-sm text-ink-muted" aria-label="Chat pages">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage <= 1 || isInboxFetching}
-              className="h-7 px-2 text-xs flex items-center gap-1 rounded-lg"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              <span>Prev</span>
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Previous</span>
             </Button>
-            <span className="text-[11px] font-medium text-slate-500">
+            <span className="tabular-nums">
               Page {pagination.current_page} of {pagination.last_page}
             </span>
             <Button
@@ -1712,303 +1648,213 @@ export function WhatsAppInbox() {
               size="sm"
               onClick={() => setCurrentPage((p) => Math.min(pagination.last_page, p + 1))}
               disabled={currentPage >= pagination.last_page || isInboxFetching}
-              className="h-7 px-2 text-xs flex items-center gap-1 rounded-lg"
             >
               <span>Next</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </Button>
-          </div>
+          </nav>
         )}
-      </div>
+      </section>
 
-      {/* MIDDLE PANEL (Fluid): WhatsApp Chat Thread */}
-      <div
-        className={cn(
-          'flex-1 flex flex-col min-w-0 bg-[#F0F2F5]/60 relative',
-          showMobileChat ? 'flex' : 'hidden sm:flex'
-        )}
+      {/* Conversation */}
+      <section
+        aria-label={activeConv ? `Chat with ${activeConv.customerName}` : 'Chat'}
+        className={cn('relative min-w-0 flex-1 flex-col bg-counter', showMobileChat ? 'flex' : 'hidden sm:flex')}
+        data-testid="inbox-thread"
       >
         {activeConv ? (
           <>
-            {/* Top Chat Header */}
-            <div className="h-16 px-4 border-b border-slate-200/80 bg-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-paper px-2 py-2 sm:px-4">
+              <div className="flex min-w-0 items-center gap-1 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => setShowMobileChat(false)}
-                  className="sm:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink hover:bg-counter sm:hidden"
+                  aria-label="Back to chats"
                   title="Back to chats"
                 >
-                  <ArrowLeft className="w-5 h-5" />
+                  <ArrowLeft className="h-5 w-5" aria-hidden="true" />
                 </button>
-
-                {/* Customer Initials / Test Avatar */}
-                <div
-                  className={cn(
-                    'w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0',
-                    activeConv.isTest ? 'bg-amber-600' : 'bg-slate-900'
-                  )}
-                >
-                  {activeConv.isTest ? (
-                    <FlaskConical className="w-4 h-4 text-white" />
-                  ) : (
-                    activeConv.customerName
-                      .split(' ')
-                      .map((n) => n[0])
-                      .join('')
-                  )}
-                </div>
-
                 <div className="min-w-0">
-                  <h3 className="font-bold text-sm text-slate-900 truncate flex items-center gap-2">
-                    <span>{activeConv.customerName}</span>
+                  <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold text-ink">
+                    <span className="truncate">{activeConv.customerName}</span>
                     {activeConv.isPinned && (
-                      <Pin className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0" />
-                    )}
-                    {activeConv.isTest && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1 shrink-0">
-                        <FlaskConical className="w-3 h-3 text-amber-600" />
-                        TEST MODE
-                      </span>
-                    )}
-                    {activeConv.isBlocked && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 flex items-center gap-1 shrink-0">
-                        <Ban className="w-3 h-3 text-rose-600" />
-                        BLOCKED
-                      </span>
-                    )}
-                    {activeConv.aiStatus === 'needs_attention' && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 shrink-0">
-                        Attention Required
-                      </span>
+                      <>
+                        <Pin className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                        <span className="sr-only">Pinned</span>
+                      </>
                     )}
                   </h3>
-                  <div className="text-[11px] text-slate-400 truncate">
+                  <p className="truncate text-xs text-ink-muted">
                     {activeConv.customerPhone}
-                    {activeConv.area ? ` • ${activeConv.area}` : ''}
-                  </div>
+                    {activeConv.area ? ` · ${activeConv.area}` : ''}
+                    {activeConv.isTest ? ' · Test chat' : ''}
+                  </p>
                 </div>
               </div>
 
-              {/* Top Header Actions (Search, Multi-Select, AI Controls, More Menu, Info) */}
-              <div className="flex items-center gap-1 sm:gap-1.5">
-                {/* Message Search Toggle */}
+              {/* On phones only options and details stay in the header, so the customer name has room; search and select move into
+                  the options menu (they stay one tap away). */}
+              <div className="flex shrink-0 items-center gap-1" data-testid="inbox-thread-actions">
                 <Button
-                  size="sm"
-                  variant={isMessageSearchOpen ? 'default' : 'ghost'}
+                  size="icon"
+                  variant="ghost"
                   onClick={() => setIsMessageSearchOpen((prev) => !prev)}
-                  className={cn(
-                    'h-8 w-8 p-0 rounded-lg',
-                    isMessageSearchOpen ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
-                  )}
+                  aria-pressed={isMessageSearchOpen}
+                  aria-label="Search inside this conversation"
                   title="Search inside this conversation"
+                  className={cn('hidden sm:inline-flex', isMessageSearchOpen && 'bg-counter text-ink')}
                 >
-                  <Search className="w-4 h-4" />
+                  <Search className="h-4 w-4" aria-hidden="true" />
                 </Button>
 
-                {/* Multi-Select Toggle */}
                 {canManageInbox && (
                   <Button
-                    size="sm"
-                    variant={isSelectionMode ? 'default' : 'ghost'}
+                    size="icon"
+                    variant="ghost"
                     onClick={() => {
                       setIsSelectionMode((prev) => !prev);
                       setSelectedMessageIds([]);
                     }}
-                    className={cn(
-                      'h-8 w-8 p-0 rounded-lg',
-                      isSelectionMode ? 'bg-[#16A34A] text-white' : 'text-slate-600 hover:bg-slate-100'
-                    )}
+                    aria-pressed={isSelectionMode}
+                    aria-label="Select messages to delete"
                     title="Select messages to delete"
+                    className={cn('hidden sm:inline-flex', isSelectionMode && 'bg-counter text-ink')}
                   >
-                    <CheckSquare className="w-4 h-4" />
+                    <CheckSquare className="h-4 w-4" aria-hidden="true" />
                   </Button>
                 )}
 
-                {/* AI Handling Controls */}
-                {isAiActiveMode && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleTakeover}
-                      className="h-8 px-2.5 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-50 rounded-lg"
-                      title="Take over conversation from AI to reply manually"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
-                      <span className="hidden md:inline">Take Over</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={handlePauseAi}
-                      className="h-8 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg"
-                      title="Temporarily pause AI auto-replies"
-                    >
-                      <Pause className="w-3.5 h-3.5 mr-1 text-slate-500" />
-                      <span className="hidden md:inline">Pause AI</span>
-                    </Button>
-                  </>
-                )}
-
-                {isAiPausedMode && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleTakeover}
-                      className="h-8 px-2.5 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-50 rounded-lg"
-                      title="Take over conversation to reply manually"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
-                      <span className="hidden md:inline">Take Over</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={handleResumeAi}
-                      className="h-8 px-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-lg"
-                      title="Resume AI autonomous handling"
-                    >
-                      <Play className="w-3.5 h-3.5 mr-1" />
-                      <span className="hidden md:inline">Resume AI</span>
-                    </Button>
-                  </>
-                )}
-
-                {isHumanMode && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleReturnToAi}
-                    className="h-8 px-2.5 text-xs font-semibold border-emerald-300 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 rounded-lg"
-                    title="Hand conversation back to autonomous AI"
-                  >
-                    <Bot className="w-3.5 h-3.5 mr-1.5 text-[#16A34A]" />
-                    <span className="hidden md:inline">Return to AI</span>
-                  </Button>
-                )}
-
-                {/* Header 3-Dot Dropdown Menu */}
                 <div className="relative" onClick={(e) => e.stopPropagation()}>
                   <Button
-                    size="sm"
+                    size="icon"
                     variant="ghost"
                     onClick={(e) => {
                       e.stopPropagation();
                       setIsHeaderMenuOpen((prev) => !prev);
                     }}
-                    className="h-8 w-8 p-0 rounded-lg text-slate-600 hover:bg-slate-100"
+                    aria-expanded={isHeaderMenuOpen}
+                    aria-label="Conversation options"
                     title="Conversation options"
                   >
-                    <MoreVertical className="w-4 h-4" />
+                    <MoreVertical className="h-4 w-4" aria-hidden="true" />
                   </Button>
 
                   {isHeaderMenuOpen && (
-                    <div className="absolute right-0 top-9 z-40 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1 text-xs animate-in fade-in zoom-in-95 duration-100">
+                    <div className="absolute right-0 top-12 z-40 w-60 rounded-xl border border-line bg-paper py-1 shadow-raised" data-testid="inbox-thread-menu">
+                      {/* Phones: the two header tools that do not fit next to the name */}
+                      <div className="sm:hidden" data-testid="inbox-thread-menu-phone-tools">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsHeaderMenuOpen(false);
+                            setIsMessageSearchOpen((prev) => !prev);
+                          }}
+                          className={menuItemClass}
+                        >
+                          <Search className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                          <span>{isMessageSearchOpen ? 'Close message search' : 'Search messages'}</span>
+                        </button>
+                        {canManageInbox && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsHeaderMenuOpen(false);
+                              setIsSelectionMode((prev) => !prev);
+                              setSelectedMessageIds([]);
+                            }}
+                            className={menuItemClass}
+                          >
+                            <CheckSquare className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                            <span>{isSelectionMode ? 'Stop selecting' : 'Select messages'}</span>
+                          </button>
+                        )}
+                        <div className="my-1 border-t border-line" />
+                      </div>
+                      {isAiActiveMode && !isBlocked && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsHeaderMenuOpen(false);
+                            handlePauseAi();
+                          }}
+                          className={menuItemClass}
+                        >
+                          <Pause className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                          <span>Pause assistant</span>
+                        </button>
+                      )}
+                      {isAiPausedMode && !isBlocked && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsHeaderMenuOpen(false);
+                            handleTakeover();
+                          }}
+                          className={menuItemClass}
+                        >
+                          <UserCheck className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                          <span>Take over</span>
+                        </button>
+                      )}
+                      {!isBlocked && !isHumanMode && <div className="my-1 border-t border-line" />}
                       <button
                         type="button"
                         onClick={() => {
                           setIsHeaderMenuOpen(false);
                           handleTogglePin(activeConv);
                         }}
-                        className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                        className={menuItemClass}
                       >
-                        {activeConv.isPinned ? (
-                          <>
-                            <PinOff className="w-3.5 h-3.5 text-amber-600" />
-                            <span>Unpin Conversation</span>
-                          </>
-                        ) : (
-                          <>
-                            <Pin className="w-3.5 h-3.5 text-amber-600" />
-                            <span>Pin to Top</span>
-                          </>
-                        )}
+                        {activeConv.isPinned ? <PinOff className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Pin className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+                        <span>{activeConv.isPinned ? 'Unpin chat' : 'Pin to top'}</span>
                       </button>
-
                       <button
                         type="button"
                         onClick={() => {
                           setIsHeaderMenuOpen(false);
                           handleToggleReadStatus(activeConv);
                         }}
-                        className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                        className={menuItemClass}
                       >
-                        {activeConv.isManuallyUnread || activeConv.unreadCount > 0 ? (
-                          <>
-                            <MailCheck className="w-3.5 h-3.5 text-blue-600" />
-                            <span>Mark as Read</span>
-                          </>
-                        ) : (
-                          <>
-                            <Mail className="w-3.5 h-3.5 text-blue-600" />
-                            <span>Mark as Unread</span>
-                          </>
-                        )}
+                        {activeConv.isManuallyUnread || activeConv.unreadCount > 0 ? <MailCheck className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Mail className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+                        <span>{activeConv.isManuallyUnread || activeConv.unreadCount > 0 ? 'Mark as read' : 'Mark as unread'}</span>
                       </button>
-
                       <button
                         type="button"
                         onClick={() => {
                           setIsHeaderMenuOpen(false);
                           handleToggleArchive(activeConv);
                         }}
-                        className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                        className={menuItemClass}
                       >
-                        {activeConv.isArchived ? (
-                          <>
-                            <ArchiveRestore className="w-3.5 h-3.5 text-indigo-600" />
-                            <span>Unarchive Conversation</span>
-                          </>
-                        ) : (
-                          <>
-                            <Archive className="w-3.5 h-3.5 text-indigo-600" />
-                            <span>Archive Conversation</span>
-                          </>
-                        )}
+                        {activeConv.isArchived ? <ArchiveRestore className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Archive className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+                        <span>{activeConv.isArchived ? 'Unarchive conversation' : 'Archive conversation'}</span>
                       </button>
-
                       {canManageInbox && (
                         <>
-                          <div className="my-1 border-t border-slate-100" />
-
+                          <div className="my-1 border-t border-line" />
                           <button
                             type="button"
                             onClick={() => {
                               setIsHeaderMenuOpen(false);
                               setClearModalConv(activeConv);
                             }}
-                            className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 text-slate-700"
+                            className={menuItemClass}
                           >
-                            <Trash2 className="w-3.5 h-3.5 text-slate-500" />
-                            <span>Clear Chat History</span>
+                            <Trash2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                            <span>Clear chat history</span>
                           </button>
-
                           <button
                             type="button"
                             onClick={() => {
                               setIsHeaderMenuOpen(false);
-                              setBlockModalData({
-                                conv: activeConv,
-                                isBlock: !activeConv.isBlocked,
-                              });
+                              setBlockModalData({ conv: activeConv, isBlock: !activeConv.isBlocked });
                             }}
-                            className={cn(
-                              'w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2',
-                              activeConv.isBlocked ? 'text-emerald-700' : 'text-rose-700'
-                            )}
+                            className={cn(menuItemClass, activeConv.isBlocked ? 'text-ink' : 'text-danger')}
                           >
-                            {activeConv.isBlocked ? (
-                              <>
-                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>Unblock Contact</span>
-                              </>
-                            ) : (
-                              <>
-                                <Ban className="w-3.5 h-3.5 text-rose-600" />
-                                <span>Block Contact</span>
-                              </>
-                            )}
+                            {activeConv.isBlocked ? <ShieldCheck className="h-4 w-4 text-ink-muted" aria-hidden="true" /> : <Ban className="h-4 w-4" aria-hidden="true" />}
+                            <span>{activeConv.isBlocked ? 'Unblock contact' : 'Block contact'}</span>
                           </button>
                         </>
                       )}
@@ -2016,97 +1862,117 @@ export function WhatsAppInbox() {
                   )}
                 </div>
 
-                {/* Info toggle button */}
                 <Button
-                  size="sm"
-                  variant={showInfoPanel ? 'default' : 'ghost'}
+                  size="icon"
+                  variant="ghost"
                   onClick={() => setShowInfoPanel((prev) => !prev)}
-                  className={cn(
-                    'h-8 w-8 p-0 rounded-lg',
-                    showInfoPanel ? 'bg-[#16A34A] text-white' : 'text-slate-600 hover:bg-slate-100'
-                  )}
-                  title="Toggle customer details panel"
+                  aria-pressed={showInfoPanel}
+                  aria-label="Customer details"
+                  title="Customer details"
+                  className={cn(showInfoPanel && 'bg-counter text-ink')}
                 >
-                  <Info className="w-4 h-4" />
+                  <Info className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
-            </div>
+            </header>
 
-            {/* In-Thread Message Search Bar */}
-            {isMessageSearchOpen && (
-              <div className="border-b border-slate-200 bg-slate-100 px-4 py-2 shrink-0 animate-in slide-in-from-top duration-150 relative">
-                <div className="flex items-center gap-2">
-                  <Search className="w-4 h-4 text-slate-400 shrink-0" />
-                  <input
-                    ref={messageSearchInputRef}
-                    type="text"
-                    value={messageSearchQuery}
-                    onChange={(e) => setMessageSearchQuery(e.target.value)}
-                    placeholder="Search in this chat..."
-                    className="flex-1 bg-white px-3 py-1 text-xs rounded-lg border border-slate-200 outline-none focus:border-[#16A34A]"
-                  />
-                  {messageSearchQuery && (
-                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                      {(messageSearchResultsQuery.data?.length ?? matchingMessageIds.size)} match{((messageSearchResultsQuery.data?.length ?? matchingMessageIds.size) === 1) ? '' : 'es'}
-                    </span>
-                  )}
-                  <button
+            {/* Who is answering, and the one action that changes it */}
+            {handlingLine && (
+              <div
+                className={cn(
+                  'flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-2 text-sm',
+                  handlingLine.tone === 'danger' ? 'bg-danger-soft text-ink' : handlingLine.tone === 'warning' ? 'bg-warning-soft text-ink' : 'bg-paper text-ink'
+                )}
+                role="status"
+                data-testid="inbox-handling-line"
+              >
+                <p className="min-w-0 flex-1">{handlingLine.text}</p>
+                {handlingLine.action && (
+                  <Button
                     type="button"
-                    onClick={() => {
-                      setIsMessageSearchOpen(false);
-                      setMessageSearchQuery('');
-                    }}
-                    className="p-1 text-slate-400 hover:text-slate-700 rounded-md"
-                    title="Close search"
+                    size="sm"
+                    variant={handlingLine.tone === 'danger' ? 'outline' : isHumanMode ? 'outline' : 'default'}
+                    onClick={handlingLine.action.onClick}
+                    data-testid="inbox-handling-action"
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Search Results Dropdown (Click to Jump across full history) */}
-                {messageSearchQuery.trim().length > 0 && messageSearchResultsQuery.data && messageSearchResultsQuery.data.length > 0 && (
-                  <div className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg space-y-1 z-30 relative">
-                    {messageSearchResultsQuery.data.map((resMsg) => {
-                      const isLoaded = sortedMessages.some((m) => m.id === resMsg.id);
-                      return (
-                        <button
-                          key={resMsg.id}
-                          type="button"
-                          onClick={() => handleJumpToSearchResult(resMsg)}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-50 flex items-center justify-between text-xs transition-colors group cursor-pointer"
-                        >
-                          <div className="min-w-0 flex-1 pr-2">
-                            <p className="font-medium text-slate-800 truncate">{resMsg.content}</p>
-                            <span className="text-[10px] text-slate-400">
-                              {resMsg.sender === 'customer' ? 'Customer' : 'OrderPilot'} • {resMsg.timestamp}
-                            </span>
-                          </div>
-                          <span className={cn(
-                            'text-[10px] font-bold px-2 py-0.5 rounded shrink-0',
-                            isLoaded ? 'bg-slate-100 text-slate-600 group-hover:bg-slate-200' : 'bg-emerald-100 text-emerald-800 group-hover:bg-emerald-200'
-                          )}>
-                            {isLoaded ? 'Jump' : 'Load & Jump'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                    {handlingLine.action.label}
+                  </Button>
                 )}
               </div>
             )}
 
-            {/* Selection Mode Actions Bar */}
-            {canManageInbox && isSelectionMode && (
-              <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 shrink-0 animate-in slide-in-from-top duration-150">
-                <div className="flex items-center gap-2 text-xs text-emerald-900 font-semibold">
-                  <span>{selectedMessageIds.length} message(s) selected</span>
-                  <button
+            {isMessageSearchOpen && (
+              <div className="relative shrink-0 border-b border-line bg-paper px-4 py-2">
+                <div className="flex items-center gap-2">
+                  <label className="sr-only" htmlFor="inbox-message-search">
+                    Search this chat
+                  </label>
+                  <input
+                    id="inbox-message-search"
+                    ref={messageSearchInputRef}
+                    type="text"
+                    value={messageSearchQuery}
+                    onChange={(e) => setMessageSearchQuery(e.target.value)}
+                    placeholder="Search this chat"
+                    className="control mt-0 flex-1"
+                  />
+                  {messageSearchQuery && (
+                    <span className="shrink-0 text-sm tabular-nums text-ink-muted" aria-live="polite">
+                      {messageSearchResultsQuery.data?.length ?? matchingMessageIds.size} match
+                      {(messageSearchResultsQuery.data?.length ?? matchingMessageIds.size) === 1 ? '' : 'es'}
+                    </span>
+                  )}
+                  <Button
                     type="button"
-                    onClick={handleSelectAllMessages}
-                    className="text-[11px] text-[#16A34A] hover:underline font-bold ml-2"
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => {
+                      setIsMessageSearchOpen(false);
+                      setMessageSearchQuery('');
+                    }}
+                    aria-label="Close search"
+                    title="Close search"
                   >
-                    {selectedMessageIds.length === sortedMessages.length ? 'Deselect All' : 'Select All'}
-                  </button>
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </div>
+
+                {messageSearchQuery.trim().length > 0 && messageSearchResultsQuery.data && messageSearchResultsQuery.data.length > 0 && (
+                  <ul className="relative z-30 mt-2 max-h-56 overflow-y-auto rounded-xl border border-line bg-paper py-1 shadow-raised">
+                    {messageSearchResultsQuery.data.map((resMsg) => {
+                      const isLoaded = sortedMessages.some((m) => m.id === resMsg.id);
+                      return (
+                        <li key={resMsg.id}>
+                          <button
+                            type="button"
+                            onClick={() => handleJumpToSearchResult(resMsg)}
+                            className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-counter"
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-ink">{resMsg.content}</span>
+                              <span className="text-xs text-ink-muted">
+                                {resMsg.sender === 'customer' ? 'Customer' : 'OrderPilot'} · {resMsg.timestamp}
+                              </span>
+                            </span>
+                            <span className="shrink-0 text-sm font-medium text-accent-strong">{isLoaded ? 'Jump' : 'Load and jump'}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {canManageInbox && isSelectionMode && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-4 py-2 text-sm">
+                <div className="flex items-center gap-3 text-ink">
+                  <span className="tabular-nums">
+                    {selectedMessageIds.length} message(s) selected
+                  </span>
+                  <Button type="button" size="sm" variant="ghost" onClick={handleSelectAllMessages}>
+                    {selectedMessageIds.length === sortedMessages.length ? 'Deselect all' : 'Select all'}
+                  </Button>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
@@ -2116,204 +1982,95 @@ export function WhatsAppInbox() {
                       setIsSelectionMode(false);
                       setSelectedMessageIds([]);
                     }}
-                    className="h-7 px-2 text-xs font-semibold text-slate-600 hover:bg-slate-200/60 rounded-lg"
                   >
                     Cancel
                   </Button>
-                  <Button
-                    size="sm"
-                    disabled={selectedMessageIds.length === 0}
-                    onClick={() => setIsBulkDeleteModalOpen(true)}
-                    className="h-7 px-3 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg flex items-center gap-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Selected</span>
+                  <Button size="sm" variant="destructive" disabled={selectedMessageIds.length === 0} onClick={() => setIsBulkDeleteModalOpen(true)}>
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Delete selected</span>
                   </Button>
                 </div>
               </div>
             )}
 
-            {/* Status Ribbon (Block / Alert / Simulation) */}
-            {activeConv.isBlocked ? (
-              <div className="px-4 py-2.5 text-xs font-bold bg-rose-50 border-b border-rose-200 text-rose-900 flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-2">
-                  <Ban className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>
-                    <strong>CONVERSATION BLOCKED:</strong> AI responses and outbound messaging are disabled.
-                  </span>
-                </div>
-                {canManageInbox && (
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      setBlockModalData({
-                        conv: activeConv,
-                        isBlock: false,
-                      })
-                    }
-                    className="h-6 px-2 text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded"
-                  >
-                    Unblock Contact
-                  </Button>
-                )}
-              </div>
-            ) : activeConv.isTest ? (
-              <div className="px-4 py-2 text-xs font-medium bg-amber-50 border-b border-amber-200 text-amber-900 flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-2">
-                  <FlaskConical className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>
-                    <strong>TEST MODE:</strong> Live simulation environment. Real AI &amp; order engine run locally with no WhatsApp gateway needed.
-                  </span>
-                </div>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-amber-200/70 text-amber-900 shrink-0">
-                  Local Simulation
-                </span>
-              </div>
-            ) : activeConv.aiStatus === 'needs_attention' ? (
-              <div className="px-4 py-2.5 text-xs font-bold bg-red-50 border-b border-red-200 text-red-800 flex items-center gap-2 shrink-0 animate-pulse">
-                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                <span>
-                  SYSTEM ALERT: Technical issue or exception occurred. Action required by restaurant team!
-                </span>
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  'px-4 py-2 text-xs font-medium flex items-center justify-between border-b transition-colors shrink-0',
-                  isHumanMode
-                    ? 'bg-amber-50 border-amber-200 text-amber-900'
-                    : isAiPausedMode
-                    ? 'bg-slate-100 border-slate-300 text-slate-800'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                )}
-              >
-                <div className="flex items-center gap-2">
-                  {isHumanMode ? (
-                    <UserCheck className="w-4 h-4 text-amber-600 shrink-0" />
-                  ) : isAiPausedMode ? (
-                    <Pause className="w-4 h-4 text-slate-600 shrink-0" />
-                  ) : (
-                    <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-                  )}
-                  <span>
-                    {isHumanMode
-                      ? 'Operator Mode: AI auto-replies stopped. Staff member is managing responses.'
-                      : isAiPausedMode
-                      ? 'AI Paused: Automatic replies are temporarily stopped.'
-                      : 'AI Mode: OrderPilot AI is actively taking orders and answering questions.'}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Messages Stream */}
-            <div
-              ref={messagesContainerRef}
-              className="flex-1 overflow-y-auto p-4 space-y-3"
-            >
+            {/* Thread */}
+            <div ref={messagesContainerRef} className="flex-1 space-y-2 overflow-y-auto px-3 py-4 sm:px-6" role="log" aria-label="Messages">
               {sortedMessages.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-2 text-slate-400">
-                  <MessageSquare className="w-8 h-8 text-slate-300" />
-                  <p className="font-semibold text-slate-600 text-sm">No messages yet</p>
-                  <p className="text-xs max-w-xs">
-                    {activeConv.clearedAt
-                      ? 'Chat history was cleared. New messages will appear here.'
-                      : 'Send a message to start the conversation.'}
+                <div className="flex h-full flex-col items-center justify-center space-y-1 p-8 text-center">
+                  <p className="text-sm font-semibold text-ink">No messages yet</p>
+                  <p className="max-w-xs text-sm text-ink-muted">
+                    {activeConv.clearedAt ? 'Chat history was cleared. New messages will appear here.' : 'Messages from this customer will appear here.'}
                   </p>
                 </div>
               ) : (
-                sortedMessages.map((msg) => {
+                sortedMessages.map((msg, index) => {
                   const isNew = !seenMessageIdsRef.current.has(msg.id);
                   const isMatch = matchingMessageIds.has(msg.id);
                   const isSelected = selectedMessageIds.includes(msg.id);
+                  const day = messageDayLabel(msg.createdAt);
+                  const previousDay = index > 0 ? messageDayLabel(sortedMessages[index - 1].createdAt) : null;
+                  const dayHeading =
+                    day && day !== previousDay ? (
+                      <p className="py-2 text-center text-xs font-medium text-ink-muted" data-testid="inbox-day">
+                        {day}
+                      </p>
+                    ) : null;
+                  const selectToggle = canManageInbox && isSelectionMode && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSelectMessage(msg.id)}
+                      aria-pressed={isSelected}
+                      aria-label={isSelected ? 'Deselect message' : 'Select message'}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-paper"
+                    >
+                      {isSelected ? <CheckSquare className="h-5 w-5 text-accent" aria-hidden="true" /> : <Square className="h-5 w-5" aria-hidden="true" />}
+                    </button>
+                  );
 
-                  // Internal Timeline System Event
                   if (msg.isSystemEvent || msg.messageType === 'system_event') {
                     return (
-                      <div
-                        key={msg.id}
-                        className={cn(
-                          'flex items-center justify-center my-2.5 px-4 group relative gap-2',
-                          isNew && 'message-rise-in'
-                        )}
-                      >
-                        {canManageInbox && isSelectionMode && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleSelectMessage(msg.id)}
-                            className="p-1 text-slate-400 hover:text-slate-700"
-                          >
-                            {isSelected ? (
-                              <CheckSquare className="w-4 h-4 text-[#16A34A]" />
-                            ) : (
-                              <Square className="w-4 h-4 text-slate-300" />
-                            )}
-                          </button>
-                        )}
-                        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-200/90 border border-slate-300/80 text-[11px] font-medium text-slate-700 shadow-2xs">
-                          <Clock className="w-3 h-3 text-slate-500 shrink-0" />
-                          <span>{msg.content}</span>
-                          <span className="text-[10px] text-slate-400 shrink-0">• {msg.timestamp}</span>
+                      <div key={msg.id}>
+                        {dayHeading}
+                        <div className={cn('flex items-center justify-center gap-2 py-1', isNew && 'message-rise-in')}>
+                          {selectToggle}
+                          <p className="text-center text-xs text-ink-muted">
+                            {msg.content} <span className="tabular-nums">· {msg.timestamp}</span>
+                          </p>
                         </div>
                       </div>
                     );
                   }
 
-                  // Alert / System Alert Bubble
                   if (msg.sender === 'system' || msg.isSystemAlert) {
                     return (
-                      <div
-                        key={msg.id}
-                        className={cn(
-                          'flex items-center justify-center my-2 group relative gap-2',
-                          isNew && 'message-rise-in'
-                        )}
-                      >
-                        {canManageInbox && isSelectionMode && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleSelectMessage(msg.id)}
-                            className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
-                          >
-                            {isSelected ? (
-                              <CheckSquare className="w-4 h-4 text-[#16A34A]" />
-                            ) : (
-                              <Square className="w-4 h-4 text-slate-300" />
-                            )}
-                          </button>
-                        )}
-                        <div className="max-w-md w-full rounded-xl bg-amber-50 border border-amber-300 p-3 shadow-sm text-xs text-amber-900 flex items-start gap-2.5 relative group/sys">
-                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          <div className="flex-1 min-w-0">
-                            <span className="font-bold block text-amber-900 mb-0.5">
-                              {msg.senderName || 'System Alert'}
-                            </span>
-                            <p className="whitespace-pre-line leading-relaxed text-amber-800">
-                              {msg.content}
-                            </p>
-                            <span className="text-[10px] text-amber-600 block mt-1 text-right">
-                              {msg.timestamp}
-                            </span>
+                      <div key={msg.id}>
+                        {dayHeading}
+                        <div className={cn('flex items-start justify-center gap-2 py-1', isNew && 'message-rise-in')}>
+                          {selectToggle}
+                          <div className="group/sys relative w-full max-w-md rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-ink" role="note">
+                            <p className="font-semibold">{msg.senderName || 'System alert'}</p>
+                            <p className="whitespace-pre-line leading-relaxed">{msg.content}</p>
+                            <div className="mt-1 flex items-center justify-end gap-2 text-xs text-ink-muted">
+                              <span className="tabular-nums">{msg.timestamp}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyMessage(msg)}
+                                className="rounded px-1 font-medium text-ink-muted hover:text-ink"
+                                title="Copy text"
+                                aria-label="Copy text"
+                                data-compact=""
+                              >
+                                {copiedMessageId === msg.id ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
                           </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleCopyMessage(msg)}
-                            className="opacity-0 group-hover/sys:opacity-100 transition-opacity p-1 rounded bg-white/90 border border-amber-200 hover:bg-white text-amber-800 text-[10px] flex items-center gap-1 shadow-xs absolute top-2 right-2"
-                            title="Copy text"
-                          >
-                            {copiedMessageId === msg.id ? (
-                              <Check className="w-3 h-3 text-emerald-600" />
-                            ) : (
-                              <Copy className="w-3 h-3 text-amber-700" />
-                            )}
-                          </button>
                         </div>
                       </div>
                     );
                   }
 
                   const isOutbound = msg.sender !== 'customer';
+                  const author = messageAuthor(msg);
                   const hasMedia =
                     msg.mediaUrl ||
                     (msg.content &&
@@ -2322,294 +2079,151 @@ export function WhatsAppInbox() {
                   const mediaSrc = msg.mediaUrl || msg.content;
 
                   return (
-                    <div
-                      key={msg.id}
-                      id={`chat-msg-${msg.id}`}
-                      className={cn(
-                        'flex items-center gap-2 group relative',
-                        isOutbound ? 'justify-end' : 'justify-start',
-                        isNew && 'message-rise-in'
-                      )}
-                    >
-                      {canManageInbox && isSelectionMode && !isOutbound && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSelectMessage(msg.id)}
-                          className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
-                        >
-                          {isSelected ? (
-                            <CheckSquare className="w-4 h-4 text-[#16A34A]" />
-                          ) : (
-                            <Square className="w-4 h-4 text-slate-300" />
-                          )}
-                        </button>
-                      )}
-
+                    <div key={msg.id}>
+                      {dayHeading}
                       <div
-                        className={cn(
-                          'max-w-md rounded-2xl px-4 py-2.5 text-xs sm:text-sm shadow-subtle relative group/bubble transition-all',
-                          (isMatch || highlightedMessageId === msg.id) && 'ring-2 ring-amber-400 ring-offset-2',
-                          isSelected && 'ring-2 ring-[#16A34A]',
-                          isOutbound
-                            ? 'bg-[#DCFCE7] text-slate-900 rounded-tr-none'
-                            : 'bg-white text-brand-slate rounded-tl-none border border-brand-border/60'
-                        )}
+                        id={`chat-msg-${msg.id}`}
+                        className={cn('group flex items-end gap-2', isOutbound ? 'justify-end' : 'justify-start', isNew && 'message-rise-in')}
+                        data-testid="inbox-message"
+                        data-side={msg.sender === 'customer' ? 'customer' : msg.sender === 'operator' ? 'staff' : 'assistant'}
                       >
-                        {/* Floating Action Menu (Copy) */}
+                        {!isOutbound && selectToggle}
+
                         <div
                           className={cn(
-                            'absolute -top-3 z-10 opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100 transition-opacity bg-white border border-brand-border shadow-md rounded-lg px-1 py-0.5 flex items-center gap-0.5',
-                            isOutbound ? 'right-2' : 'left-2'
+                            'group/bubble relative max-w-[85%] rounded-xl px-3.5 py-2 text-sm text-ink sm:max-w-md',
+                            (isMatch || highlightedMessageId === msg.id) && 'ring-2 ring-warning ring-offset-2 ring-offset-counter',
+                            isSelected && 'ring-2 ring-accent ring-offset-2 ring-offset-counter',
+                            msg.sender === 'customer'
+                              ? 'rounded-bl-sm border border-line bg-paper'
+                              : msg.sender === 'operator'
+                              ? 'rounded-br-sm bg-accent-soft'
+                              : 'rounded-br-sm border border-line bg-counter'
                           )}
                         >
-                          <button
-                            type="button"
-                            onClick={() => handleCopyMessage(msg)}
-                            className="p-1 rounded hover:bg-slate-100 text-slate-600 hover:text-brand-navy transition-colors flex items-center gap-1 text-[10px] font-medium"
-                            title="Copy text"
-                          >
-                            {copiedMessageId === msg.id ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-600" />
-                                <span className="text-[10px] text-emerald-600 font-semibold">Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3 text-slate-500" />
-                                <span className="hidden sm:inline">Copy</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
+                          <span className="sr-only">{author.spoken}: </span>
+                          {isOutbound && (
+                            <span className="mb-0.5 block text-xs font-medium text-ink-muted" aria-hidden="true">
+                              {author.visible}
+                            </span>
+                          )}
 
-                        {/* Sender pill */}
-                        {isOutbound && (
-                          <span className="block text-[10px] font-bold text-brand-primary-hover mb-0.5">
-                            {msg.senderName || 'OrderPilot AI'}
-                          </span>
-                        )}
-
-                        {/* Message Content */}
-                        {msg.messageType === 'audio' ||
-                        msg.mediaUrl?.includes('/voice_notes/') ||
-                        msg.mediaUrl?.startsWith('data:audio') ? (
-                          <div className="my-1.5 p-2 rounded-xl bg-slate-100/90 border border-slate-200 space-y-1.5 min-w-[220px]">
-                            <div className="flex items-center gap-1.5 font-semibold text-xs text-brand-navy">
-                              <Mic className="w-3.5 h-3.5 text-brand-primary animate-pulse shrink-0" />
-                              <span>Voice Note Recording</span>
-                            </div>
-                            {msg.mediaUrl ? (
-                              <SecureAudioPlayer
-                                mediaUrl={msg.mediaUrl}
-                                conversationId={activeConvId}
-                              />
-                            ) : (
-                              <span className="text-[11px] text-brand-muted block italic">
-                                🎤 Voice message received
-                              </span>
-                            )}
-                          </div>
-                        ) : msg.messageType === 'document' ||
-                          /\.(pdf|doc|docx|xls|xlsx|csv|txt)($|\?)/i.test(msg.mediaUrl || '') ? (
-                          <div className="my-1.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 max-w-xs space-y-2">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                                <FileText className="w-5 h-5" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-semibold text-slate-900 truncate">
-                                  {msg.content || 'Attached Document'}
-                                </p>
-                                <span className="text-[10px] text-slate-500 uppercase tracking-wider">
-                                  Document / PDF
-                                </span>
-                              </div>
-                            </div>
-                            {msg.mediaUrl && (
-                              <SecureDocumentLink
-                                mediaUrl={msg.mediaUrl}
-                                fileName={msg.fileName || msg.content || 'Attached Document'}
-                                conversationId={activeConvId}
-                              />
-                            )}
-                          </div>
-                        ) : hasMedia ? (
-                          <div className="my-1 rounded-xl overflow-hidden border border-brand-border/80 max-w-xs shadow-sm bg-slate-50">
-                            <SecureImagePreview
-                              mediaUrl={mediaSrc}
-                              alt="Attachment"
-                              conversationId={activeConvId}
-                            />
-                            {msg.content && msg.mediaUrl && (
-                              <p className="p-2 text-xs whitespace-pre-line leading-relaxed bg-white/80 border-t border-brand-border/50">
-                                {msg.content}
+                          {msg.messageType === 'audio' || msg.mediaUrl?.includes('/voice_notes/') || msg.mediaUrl?.startsWith('data:audio') ? (
+                            <div className="my-1 min-w-[220px] space-y-1.5">
+                              <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                                <Mic className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                                Voice note
                               </p>
-                            )}
-                          </div>
-                        ) : (
-                          <p className="whitespace-pre-line leading-relaxed">{msg.content}</p>
-                        )}
-
-                        <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-brand-muted">
-                          <span>{msg.timestamp}</span>
-                          {isOutbound && <MessageStatusIcon status={msg.status} />}
-                        </div>
-                      </div>
-
-                      {canManageInbox && isSelectionMode && isOutbound && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleSelectMessage(msg.id)}
-                          className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
-                        >
-                          {isSelected ? (
-                            <CheckSquare className="w-4 h-4 text-[#16A34A]" />
+                              {msg.mediaUrl ? (
+                                <SecureAudioPlayer mediaUrl={msg.mediaUrl} conversationId={activeConvId} />
+                              ) : (
+                                <span className="block text-xs text-ink-muted">Voice message received</span>
+                              )}
+                            </div>
+                          ) : msg.messageType === 'document' || /\.(pdf|doc|docx|xls|xlsx|csv|txt)($|\?)/i.test(msg.mediaUrl || '') ? (
+                            <div className="my-1 max-w-xs space-y-2">
+                              <p className="flex items-center gap-2 text-sm font-medium text-ink">
+                                <FileText className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                                <span className="truncate">{msg.content || 'Attached document'}</span>
+                              </p>
+                              {msg.mediaUrl && (
+                                <SecureDocumentLink
+                                  mediaUrl={msg.mediaUrl}
+                                  fileName={msg.fileName || msg.content || 'Attached document'}
+                                  conversationId={activeConvId}
+                                />
+                              )}
+                            </div>
+                          ) : hasMedia ? (
+                            <div className="my-1 max-w-xs overflow-hidden rounded-lg border border-line bg-paper">
+                              <SecureImagePreview mediaUrl={mediaSrc} alt="Attachment" conversationId={activeConvId} />
+                              {msg.content && msg.mediaUrl && <p className="border-t border-line p-2 text-sm leading-relaxed whitespace-pre-line">{msg.content}</p>}
+                            </div>
                           ) : (
-                            <Square className="w-4 h-4 text-slate-300" />
+                            <p className="whitespace-pre-line leading-relaxed">{msg.content}</p>
                           )}
-                        </button>
-                      )}
+
+                          <div className="mt-1 flex items-center justify-end gap-2 text-xs text-ink-muted">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyMessage(msg)}
+                              className="-my-3.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded px-1 font-medium hover:text-ink sm:my-0 sm:min-h-0 sm:min-w-0 sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover/bubble:opacity-100"
+                              title="Copy text"
+                              aria-label="Copy text"
+                              data-compact=""
+                            >
+                              {copiedMessageId === msg.id ? 'Copied' : 'Copy'}
+                            </button>
+                            <span className="tabular-nums">{msg.timestamp}</span>
+                            {isOutbound && <MessageStatusIcon status={msg.status} />}
+                          </div>
+                        </div>
+
+                        {isOutbound && selectToggle}
+                      </div>
                     </div>
                   );
                 })
               )}
               <div ref={messagesEndRef} />
 
-              {/* Floating "Jump to Latest" button when viewing historical context */}
               {isViewingHistoryContext && (
-                <div className="sticky bottom-2 flex justify-center z-20 pointer-events-auto">
-                  <button
+                <div className="pointer-events-auto sticky bottom-2 z-20 flex justify-center">
+                  <Button
                     type="button"
+                    size="sm"
                     onClick={() => {
                       setIsViewingHistoryContext(false);
                       setExtraMessages([]);
                       scrollToBottom(true);
                     }}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-xl hover:bg-slate-800 transition-all cursor-pointer"
+                    className="shadow-raised"
                   >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                    <span>Viewing History • Jump to Latest</span>
-                  </button>
+                    <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                    <span>Back to the latest messages</span>
+                  </Button>
                 </div>
               )}
             </div>
 
-            {/* Message Composer Section */}
-            <div className="border-t border-brand-border bg-white">
-              {/* Informational Banner when Blocked */}
-              {isBlocked ? (
-                <div className="px-4 py-3 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-rose-800 font-semibold min-w-0">
-                    <Ban className="w-4 h-4 text-rose-600 shrink-0" />
-                    <span>This conversation is blocked. Unblock contact to send messages.</span>
-                  </div>
-                  {canManageInbox && (
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        setBlockModalData({
-                          conv: activeConv,
-                          isBlock: false,
-                        })
-                      }
-                      className="h-7 px-2.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shrink-0"
-                    >
-                      Unblock Contact
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                !isHumanMode && (
-                  <div className="px-4 py-2.5 bg-slate-50 border-b border-brand-border flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2 text-slate-700 min-w-0">
-                      {isAiPausedMode ? (
-                        <Pause className="w-4 h-4 text-slate-500 shrink-0" />
-                      ) : (
-                        <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-                      )}
-                      <span className="truncate">
-                        {isAiPausedMode
-                          ? 'AI is paused. Automatic replies are temporarily stopped.'
-                          : 'AI is active. Replies are disabled while AI is handling this conversation.'}
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleTakeover}
-                      className="h-7 px-2.5 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-100/60 shrink-0"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
-                      <span>Take Over</span>
-                    </Button>
-                  </div>
-                )
-              )}
-
-              {/* Recovery affordance for older failed message */}
+            {/* Composer, pinned to the bottom */}
+            <div className="shrink-0 border-t border-line bg-paper" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} data-testid="inbox-composer">
               {activeFailedDraft && (
                 <div
                   role="region"
                   aria-label="Failed message recovery"
-                  className="px-3.5 py-2 bg-amber-50/90 border-b border-amber-200/80 flex items-center justify-between gap-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-warning-soft px-4 py-2 text-sm"
                 >
-                  <div className="flex items-center gap-2 min-w-0 text-amber-900">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span className="font-medium truncate">
-                      Failed message: <span className="font-normal italic">"{activeFailedDraft.text || (activeFailedDraft.image ? activeFailedDraft.image.name : 'Attachment')}"</span>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleRestoreFailedDraft}
-                      className="h-6 px-2 text-[11px] font-semibold border-amber-300 text-amber-800 hover:bg-amber-100 bg-white shadow-none"
-                    >
-                      Restore Failed Message
+                  <p className="min-w-0 flex-1 truncate text-ink">
+                    Not sent: <span className="text-ink-muted">"{activeFailedDraft.text || (activeFailedDraft.image ? activeFailedDraft.image.name : 'Attachment')}"</span>
+                  </p>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button type="button" size="sm" variant="outline" onClick={handleRestoreFailedDraft}>
+                      Restore failed message
                     </Button>
-                    <button
-                      type="button"
-                      onClick={handleDismissFailedDraft}
-                      aria-label="Dismiss failed message"
-                      className="p-1 text-amber-700 hover:text-amber-900 rounded hover:bg-amber-100 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <Button type="button" size="icon" variant="ghost" onClick={handleDismissFailedDraft} aria-label="Dismiss failed message">
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </Button>
                   </div>
                 </div>
               )}
 
-              {/* Image Attachment Preview (Test Simulation Mode) */}
               {imagePreviewUrl && activeConv.isTest && (
-                <div className="px-3 py-2 bg-brand-bg/80 border-b border-brand-border flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <img
-                      src={imagePreviewUrl}
-                      alt="Preview"
-                      className="w-9 h-9 object-cover rounded-lg border border-brand-border"
-                    />
-                    <div className="text-xs">
-                      <span className="font-semibold text-brand-navy block truncate max-w-xs">
-                        {selectedImage?.name}
-                      </span>
-                      <span className="text-[10px] text-amber-700 font-medium">
-                        Test Mode Simulated Attachment
-                      </span>
+                <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <img src={imagePreviewUrl} alt="Preview" className="h-10 w-10 rounded-lg border border-line object-cover" />
+                    <div className="min-w-0 text-sm">
+                      <span className="block max-w-xs truncate font-medium text-ink">{selectedImage?.name}</span>
+                      <span className="text-xs text-ink-muted">Test chat attachment</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={clearImage}
-                    className="p-1 text-brand-muted hover:text-brand-navy rounded-full hover:bg-brand-border/50 transition-colors"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <Button type="button" size="icon" variant="ghost" onClick={clearImage} aria-label="Remove attachment">
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </Button>
                 </div>
               )}
 
-              <form onSubmit={handleSend} className="p-3 flex items-center gap-2">
+              <form onSubmit={handleSend} className="flex items-center gap-2 p-3">
                 {activeConv.isTest && !isBlocked && (
                   <>
                     <input
@@ -2623,17 +2237,21 @@ export function WhatsAppInbox() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="icon"
                       onClick={() => fileInputRef.current?.click()}
-                      className="h-10 w-10 p-0 rounded-xl text-amber-700 hover:bg-amber-50 shrink-0"
-                      title="Test Mode: Simulate payment receipt / image upload"
+                      aria-label="Attach an image (test chat)"
+                      title="Test chat: attach a payment receipt or image"
                     >
-                      <Paperclip className="w-4 h-4" />
+                      <Paperclip className="h-4 w-4" aria-hidden="true" />
                     </Button>
                   </>
                 )}
 
+                <label className="sr-only" htmlFor="inbox-composer-input">
+                  Reply to {activeConv.customerName}
+                </label>
                 <input
+                  id="inbox-composer-input"
                   ref={textInputRef}
                   type="text"
                   value={inputText}
@@ -2647,44 +2265,42 @@ export function WhatsAppInbox() {
                   }}
                   placeholder={
                     isBlocked
-                      ? 'Conversation is blocked'
+                      ? 'This contact is blocked'
                       : !isHumanMode && !activeConv.isTest
                       ? isAiPausedMode
-                          ? 'AI is paused. Take over to reply manually'
-                          : 'Replies are disabled while AI is handling this conversation'
+                        ? 'The assistant is paused. Take over to reply'
+                        : 'Take over to reply'
                       : isHumanMode
-                      ? 'Type your message...'
-                      : 'Simulate customer message (e.g. Mujhe 2 burgers chahiye)...'
+                      ? 'Type a reply'
+                      : 'Simulate customer message (for example: Mujhe 2 burgers chahiye)'
                   }
-                  className="flex-1 h-10 px-3.5 rounded-xl border border-brand-border text-xs sm:text-sm focus:border-brand-primary focus:ring-1 focus:ring-brand-primary outline-none disabled:bg-slate-100/70 disabled:text-slate-400 disabled:cursor-not-allowed"
+                  className="control mt-0 h-11 flex-1 disabled:cursor-not-allowed disabled:bg-counter disabled:text-ink-subtle"
                 />
                 <Button
                   type="submit"
-                  size="sm"
                   disabled={
                     isBlocked ||
                     (!isHumanMode && !activeConv.isTest) ||
                     (!inputText.trim() && !selectedImage) ||
                     (activeConv ? pendingSendConvIds.has(activeConv.id) : false)
                   }
-                  className="h-10 px-4 font-semibold gap-1.5 disabled:opacity-40"
+                  className="h-11 shrink-0 sm:h-11"
+                  data-testid="inbox-send"
                 >
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="h-4 w-4" aria-hidden="true" />
                   <span>{activeConv.isTest && !isHumanMode ? 'Simulate' : 'Send'}</span>
                 </Button>
               </form>
             </div>
           </>
         ) : hasTargetParam ? (
-          <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
-            <AlertCircle className="w-10 h-10 text-slate-300 mx-auto" />
-            <div className="max-w-sm">
-              <p className="font-semibold text-slate-700 text-sm">No Conversation Found</p>
-              <p className="text-xs text-slate-500 mt-1">
-                No active WhatsApp conversation exists for the requested contact in this workspace.
-              </p>
+          <div className="flex h-full flex-col items-center justify-center space-y-3 p-8 text-center">
+            <div className="max-w-sm space-y-1">
+              <p className="text-sm font-semibold text-ink">No chat found</p>
+              <p className="text-sm text-ink-muted">There is no WhatsApp conversation with this contact in this workspace yet.</p>
             </div>
-            <button
+            <Button
+              variant="outline"
               onClick={() => {
                 const fallbackId = conversations[0]?.id || '';
                 setActiveConvId(fallbackId);
@@ -2694,162 +2310,145 @@ export function WhatsAppInbox() {
                   setSearchParams({}, { replace: true });
                 }
               }}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition-colors"
             >
-              View Recent Conversations
-            </button>
+              View recent chats
+            </Button>
           </div>
         ) : (
-          <div className="h-full flex items-center justify-center text-brand-muted text-sm">
-            Select a conversation to begin chatting
-          </div>
+          <div className="flex h-full items-center justify-center p-8 text-center text-sm text-ink-muted">Choose a chat to read and reply.</div>
         )}
-      </div>
+      </section>
 
-      {/* RIGHT PANEL (340px): Customer Context & Active Order Panel */}
+      {/* Customer details: a side panel on large screens, a full sheet on phones */}
       {showInfoPanel && (
-        <div className="fixed inset-0 z-30 lg:relative lg:inset-auto w-full lg:w-[340px] border-l border-brand-border flex flex-col shrink-0 bg-white p-4 overflow-y-auto space-y-4 shadow-xl lg:shadow-none animate-in fade-in lg:animate-none duration-150">
-          <div className="flex items-center justify-between pb-3 border-b border-brand-border">
-            <h3 className="font-bold text-sm text-brand-navy flex items-center gap-1.5">
-              <User className="w-4 h-4 text-brand-primary" />
-              Customer Details
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowInfoPanel(false)}
-              className="p-1.5 text-brand-muted hover:text-brand-navy rounded-lg hover:bg-brand-bg transition-colors"
-              title="Close panel"
-            >
-              <X className="w-5 h-5" />
-            </button>
+        <aside
+          aria-label="Customer details"
+          className="fixed inset-0 z-30 flex w-full shrink-0 flex-col overflow-y-auto border-l border-line bg-paper lg:relative lg:inset-auto lg:w-[340px]"
+          data-testid="inbox-customer-panel"
+        >
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-paper px-4 py-2">
+            <h3 className="text-base font-semibold text-ink">Customer details</h3>
+            <Button type="button" size="icon" variant="ghost" onClick={() => setShowInfoPanel(false)} aria-label="Close customer details" title="Close panel">
+              <X className="h-5 w-5" aria-hidden="true" />
+            </Button>
           </div>
 
-          {/* Profile Header (Photo + Truthful Presence) */}
-          <div className="text-center pb-4 border-b border-brand-border space-y-2">
-            <div className="relative inline-block mx-auto">
-              {profilePictureQuery.data?.profile_picture_url ? (
-                <img
-                  src={profilePictureQuery.data.profile_picture_url}
-                  alt={activeConv?.customerName || 'Customer'}
-                  className="w-16 h-16 rounded-full object-cover border-2 border-brand-primary/20 shadow-xs mx-auto"
-                />
-              ) : (
-                <div className="w-16 h-16 rounded-full bg-brand-navy flex items-center justify-center text-white font-bold text-xl mx-auto">
-                  {(activeConv?.customerName || activeCustomer?.name || 'C')
-                    .split(' ')
-                    .map((n) => n[0])
-                    .join('')}
+          <div className="space-y-5 p-4">
+            <section className="space-y-3">
+              <div className="flex items-center gap-3">
+                {profilePictureQuery.data?.profile_picture_url ? (
+                  <img
+                    src={profilePictureQuery.data.profile_picture_url}
+                    alt={activeConv?.customerName || 'Customer'}
+                    className="h-12 w-12 shrink-0 rounded-full border border-line object-cover"
+                  />
+                ) : (
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-counter text-sm font-semibold text-ink" aria-hidden="true">
+                    {initialsOf(activeConv?.customerName || activeCustomer?.name)}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-ink">{activeConv?.customerName || activeCustomer?.name || 'Customer'}</p>
+                  <p className="text-sm tabular-nums text-ink-muted">{customerPhone}</p>
+                  {/* Only a real presence state: the fallback repeats the phone number just above. */}
+                  {presenceQuery.data &&
+                    (['available', 'composing', 'recording'].includes(presenceQuery.data.presence) ||
+                      (presenceQuery.data.presence === 'unavailable' && presenceQuery.data.last_seen_at)) && <p className="text-sm">{renderPresence()}</p>}
+                </div>
+              </div>
+              {customerPhone && (
+                <div className="flex flex-wrap gap-2">
+                  <Button asChild variant="outline" size="sm">
+                    <a href={`tel:${customerPhone.replace(/\s/g, '')}`}>
+                      <Phone className="h-4 w-4" aria-hidden="true" />
+                      Call
+                    </a>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      navigator.clipboard
+                        ?.writeText(customerPhone)
+                        .then(() => toast.success('Number copied'))
+                        .catch(() => toast.error('Could not copy the number'));
+                    }}
+                  >
+                    <Copy className="h-4 w-4" aria-hidden="true" />
+                    Copy number
+                  </Button>
                 </div>
               )}
-              {presenceQuery.data?.presence === 'available' && (
-                <span
-                  className="absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white"
-                  title="Online on WhatsApp"
-                />
-              )}
-            </div>
+            </section>
 
-            <div>
-              <h3 className="font-bold text-sm text-brand-navy">
-                {activeConv?.customerName || activeCustomer?.name || 'Customer'}
-              </h3>
-              <p className="text-xs text-brand-muted">
-                {activeConv?.customerPhone || activeCustomer?.phone || ''}
-              </p>
-            </div>
+            {activeCustomer && (
+              <dl className="grid grid-cols-2 gap-3 border-y border-line py-3">
+                <div>
+                  <dt className="text-sm text-ink-muted">Total spent</dt>
+                  <dd className="font-semibold tabular-nums text-ink">{formatPKR(activeCustomer.totalSpent)}</dd>
+                </div>
+                <div>
+                  <dt className="text-sm text-ink-muted">{config.terminology.operationsLabel}</dt>
+                  <dd className="font-semibold tabular-nums text-ink">{activeCustomer.totalOrders}</dd>
+                </div>
+              </dl>
+            )}
 
-            {/* Truthful Presence indicator */}
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-[11px] font-medium text-slate-600">
-              {renderPresence()}
-            </div>
+            <section className="space-y-2" aria-label="Order in progress">
+              <h4 className="text-sm font-semibold text-ink">Order in progress</h4>
+              <ActiveOrderReceiptCard
+                order={activeOrderQuery.data?.order || null}
+                isLoading={activeOrderQuery.isLoading}
+                onViewOrder={(orderId) => openOrderDetail(orderId)}
+              />
+            </section>
+
+            {activeCustomer &&
+              customerAdapter.renderInboxContext({
+                customer: activeCustomer,
+                // The order-in-progress card above already shows the active order: do not repeat it below.
+                conversation: activeConv ? (activeOrderQuery.data?.order ? { ...activeConv, recentOrderNumber: undefined } : activeConv) : undefined,
+                openOrderDetail,
+                openBookingDetail,
+                openAppointmentDetail,
+                openInquiryDetail,
+              })}
           </div>
-
-          {/* Quick Metrics */}
-          {activeCustomer && (
-            <div className="grid grid-cols-2 gap-2 text-center">
-              <div className="p-2.5 rounded-xl bg-brand-bg border border-brand-border">
-                <span className="text-[10px] uppercase font-bold text-brand-muted block">
-                  Total Spent
-                </span>
-                <span className="text-sm font-bold text-brand-navy">
-                  {formatPKR(activeCustomer.totalSpent)}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-brand-bg border border-brand-border">
-                <span className="text-[10px] uppercase font-bold text-brand-muted block">
-                  Total {config.terminology.operationsLabel}
-                </span>
-                <span className="text-sm font-bold text-brand-navy">
-                  {activeCustomer.totalOrders}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Active Order Card Section */}
-          <div className="space-y-1.5">
-            <h4 className="text-xs font-bold text-brand-navy flex items-center gap-1.5 uppercase tracking-wider text-[11px]">
-              <ShoppingBag className="w-3.5 h-3.5 text-brand-primary" />
-              Active Order
-            </h4>
-            <ActiveOrderReceiptCard
-              order={activeOrderQuery.data?.order || null}
-              isLoading={activeOrderQuery.isLoading}
-              onViewOrder={(orderId) => openOrderDetail(orderId)}
-            />
-          </div>
-
-          {/* Vertical Customer Context via Adapter (Location, Delivery notes) */}
-          {activeCustomer &&
-            customerAdapter.renderInboxContext({
-              customer: activeCustomer,
-              conversation: activeConv || undefined,
-              openOrderDetail,
-              openBookingDetail,
-              openAppointmentDetail,
-              openInquiryDetail,
-            })}
-        </div>
+        </aside>
       )}
 
-      {/* MODAL: Clear Chat History Confirmation */}
       <ConfirmModal
         isOpen={Boolean(canManageInbox && clearModalConv)}
         onClose={() => setClearModalConv(null)}
         onConfirm={handleConfirmClearChat}
-        title="Clear Chat History?"
-        description="This will clear previous messages from your OrderPilot inbox view. Future messages from this contact will start a fresh conversation. Note: This does not delete chat history on the customer's WhatsApp device."
-        confirmText="Clear History"
+        title="Clear chat history?"
+        description="This clears earlier messages from your OrderPilot inbox. New messages from this contact start a fresh conversation. It does not delete anything on the customer's WhatsApp."
+        confirmText="Clear history"
         variant="danger"
       />
 
-      {/* MODAL: Block / Unblock Confirmation */}
       <ConfirmModal
         isOpen={Boolean(canManageInbox && blockModalData)}
         onClose={() => setBlockModalData(null)}
         onConfirm={handleConfirmBlock}
-        title={
-          blockModalData?.isBlock
-            ? `Block ${blockModalData.conv.customerName}?`
-            : `Unblock ${blockModalData?.conv.customerName}?`
-        }
+        title={blockModalData?.isBlock ? `Block ${blockModalData.conv.customerName}?` : `Unblock ${blockModalData?.conv.customerName}?`}
         description={
           blockModalData?.isBlock
-            ? 'Blocking this conversation will stop AI auto-replies and prevent staff from sending messages to this contact.'
-            : 'Unblocking this conversation will allow AI autonomous replies or staff manual messaging.'
+            ? 'The assistant stops replying and staff cannot send messages to this contact.'
+            : 'The assistant and staff can message this contact again.'
         }
-        confirmText={blockModalData?.isBlock ? 'Block Contact' : 'Unblock Contact'}
+        confirmText={blockModalData?.isBlock ? 'Block contact' : 'Unblock contact'}
         variant={blockModalData?.isBlock ? 'danger' : 'primary'}
       />
 
-      {/* MODAL: Bulk Delete Selected Messages Confirmation */}
       <ConfirmModal
         isOpen={Boolean(canManageInbox && isBulkDeleteModalOpen)}
         onClose={() => setIsBulkDeleteModalOpen(false)}
         onConfirm={handleConfirmBulkDelete}
-        title="Delete Selected Messages?"
-        description={`Are you sure you want to delete ${selectedMessageIds.length} selected message(s)? This will hide them from your OrderPilot inbox view. Note: This will not delete messages from the customer's WhatsApp device.`}
-        confirmText="Delete Messages"
+        title="Delete selected messages?"
+        description={`This hides ${selectedMessageIds.length} selected message(s) from your OrderPilot inbox. It does not delete them from the customer's WhatsApp.`}
+        confirmText="Delete messages"
         variant="danger"
       />
     </div>

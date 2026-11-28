@@ -19,6 +19,11 @@ import { StatusBadge } from './StatusBadge';
 import { BusinessTypeBadge } from './BusinessTypeBadge';
 import { useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 
+/** Full-page navigation, kept in one place so a test can observe it without leaving the page. */
+export const ownerDashboardNavigation = {
+  open: (url: string) => window.location.assign(url),
+};
+
 interface BusinessHeaderModel {
   id: string;
   name: string;
@@ -55,6 +60,8 @@ export function BusinessDetailHeader({
   const { impersonate } = useSuperAdminMutations();
 
   const [isImpersonatingLocal, setIsImpersonatingLocal] = useState(false);
+  // True from the moment the server accepted the request until the browser has left this page for the owner dashboard.
+  const [isOpeningDashboard, setIsOpeningDashboard] = useState(false);
   const [impersonateError, setImpersonateError] = useState<string | null>(null);
   const [isMoreActionsOpen, setIsMoreActionsOpen] = useState(false);
 
@@ -77,12 +84,15 @@ export function BusinessDetailHeader({
         localStorage.setItem('orderpilot_business_id', business.id);
         localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
         localStorage.setItem('orderpilot_impersonated_business_name', business.name);
-        window.location.href = '/dashboard';
+        // Keep a visible "opening" state on screen while the browser loads the dashboard, so the page never goes blank.
+        setIsOpeningDashboard(true);
+        ownerDashboardNavigation.open('/dashboard');
+        return;
       }
+      setIsImpersonatingLocal(false);
     } catch (err: any) {
       const msg = err?.message || 'Failed to authenticate impersonation session with backend.';
       setImpersonateError(msg);
-    } finally {
       setIsImpersonatingLocal(false);
     }
   };
@@ -102,107 +112,111 @@ export function BusinessDetailHeader({
       ? business.plan
       : `${business.plan} Plan`;
 
+  const btn = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors disabled:opacity-50 sm:min-h-10';
+
   return (
-    <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4 mb-6">
-      {/* Back button & Title Row */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-brand-border/60 pb-4">
+    <div className="mb-6 space-y-4 rounded-xl border border-line bg-paper p-5">
+      {isOpeningDashboard && (
+        <div
+          role="status"
+          data-testid="opening-owner-dashboard"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-paper text-ink"
+        >
+          <Loader2 className="h-8 w-8 animate-spin text-accent" aria-hidden="true" />
+          <p className="text-base font-semibold">Opening {business.name} as its owner…</p>
+          <p className="text-sm text-ink-muted">This takes a few seconds.</p>
+        </div>
+      )}
+      <div className="flex flex-col justify-between gap-4 border-b border-line pb-4 md:flex-row md:items-start">
         <div className="flex items-start gap-3">
           <button
+            type="button"
             onClick={() => navigate('/admin/businesses')}
-            className="p-2 rounded-xl text-brand-muted hover:text-brand-navy hover:bg-brand-bg border border-brand-border shrink-0 mt-0.5"
-            title="Back to Businesses list"
+            aria-label="Back to businesses"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line text-ink-muted hover:bg-counter hover:text-ink sm:h-10 sm:w-10"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="h-4 w-4" />
           </button>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl sm:text-2xl font-bold text-brand-navy tracking-tight">{business.name}</h1>
-              <BusinessTypeBadge type={business.type as any} />
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">{business.name}</h1>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <StatusBadge status={business.status} />
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700 border border-purple-200">
-                {planLabel}
-              </span>
+              <BusinessTypeBadge type={business.type as any} />
+              <span className="text-sm text-ink-muted">· {planLabel}</span>
             </div>
-            <p className="text-xs text-brand-muted mt-1 font-medium">{business.address}</p>
+            {business.address && <p className="mt-1 text-sm text-ink-muted">{business.address}</p>}
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0 relative">
-          {/* Primary Action: View as Business */}
+        <div className="relative flex shrink-0 flex-wrap items-center gap-2">
           <button
+            type="button"
             onClick={handleViewAsBusiness}
             disabled={isImpersonatingLocal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-xs transition-colors disabled:opacity-50"
-            title="Access this business dashboard with verified backend impersonation"
+            className={`${btn} border border-line-strong bg-paper text-ink hover:bg-counter`}
+            title="Open this business dashboard as its owner (verified on the server first)"
           >
-            {isImpersonatingLocal ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Eye className="w-3.5 h-3.5" />
-            )}
-            View as Business
+            {isImpersonatingLocal ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+            View as business
           </button>
 
-          {/* Secondary Action: Suspend / Reactivate */}
           <button
+            type="button"
             onClick={handleMainActionButtonClick}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-xl shadow-xs transition-colors ${
+            className={`${btn} ${
               business.status === 'pending'
-                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                ? 'bg-accent text-accent-on hover:bg-accent-strong'
                 : isOperationallyActive
-                ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                ? 'border border-danger/40 bg-paper text-danger hover:bg-danger-soft'
+                : 'bg-accent text-accent-on hover:bg-accent-strong'
             }`}
           >
-            <ShieldAlert className="w-3.5 h-3.5" />
-            {business.status === 'pending'
-              ? 'Approve & Start Free Trial'
-              : isOperationallyActive
-              ? 'Suspend Business'
-              : 'Reactivate Business'}
+            <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+            {business.status === 'pending' ? 'Approve and start free trial' : isOperationallyActive ? 'Suspend business…' : 'Reactivate business…'}
           </button>
 
-          {/* Overflow / More Actions */}
           {(onArchiveClick || onPurgeClick) && (
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setIsMoreActionsOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-slate bg-brand-bg hover:bg-slate-200 rounded-xl border border-brand-border shadow-xs transition-colors"
-                aria-haspopup="true"
+                className={`${btn} border border-line-strong bg-paper text-ink hover:bg-counter`}
+                aria-haspopup="menu"
                 aria-expanded={isMoreActionsOpen}
               >
-                <MoreHorizontal className="w-3.5 h-3.5" />
-                <span>More Actions</span>
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                <span>More actions</span>
               </button>
 
               {isMoreActionsOpen && (
-                <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-brand-border py-1 z-30">
+                <div role="menu" className="absolute right-0 z-30 mt-1.5 w-60 space-y-1 rounded-xl border border-line bg-paper p-1.5 shadow-raised">
+                  <p className="px-3 pt-1 text-xs font-medium text-ink-muted">These ask you to confirm</p>
                   {onArchiveClick && (
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         setIsMoreActionsOpen(false);
                         onArchiveClick();
                       }}
-                      className="w-full text-left flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-amber-800 hover:bg-amber-50"
+                      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-danger hover:bg-danger-soft sm:min-h-10"
                     >
-                      <Archive className="w-3.5 h-3.5 text-amber-600" />
-                      Archive Business
+                      <Archive className="h-4 w-4" aria-hidden="true" />
+                      Archive business…
                     </button>
                   )}
                   {onPurgeClick && (
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         setIsMoreActionsOpen(false);
                         onPurgeClick();
                       }}
-                      className="w-full text-left flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-danger hover:bg-danger-soft sm:min-h-10"
                     >
-                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                      Delete Permanently
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Delete permanently…
                     </button>
                   )}
                 </div>
@@ -213,15 +227,16 @@ export function BusinessDetailHeader({
       </div>
 
       {impersonateError && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>{impersonateError}</span>
-          </div>
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-ink">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+            {impersonateError}
+          </span>
           <button
             type="button"
             onClick={() => setImpersonateError(null)}
-            className="text-rose-500 hover:text-rose-700 font-bold ml-2"
+            aria-label="Dismiss"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-paper sm:h-9 sm:w-9"
           >
             ✕
           </button>
@@ -229,66 +244,43 @@ export function BusinessDetailHeader({
       )}
 
       {business.status === 'pending' && (
-        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>
-              Self-registered account is <strong>pending SuperAdmin approval</strong> for a Free Trial.
-            </span>
-          </div>
-          <button
-            onClick={onApproveClick || handleMainActionButtonClick}
-            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors shrink-0"
-          >
-            Approve & Start Free Trial
+        <div className="flex flex-col gap-3 rounded-lg border border-warning/30 bg-warning-soft p-3.5 text-sm text-ink sm:flex-row sm:items-center sm:justify-between">
+          <span className="flex items-center gap-2">
+            <Clock className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+            This business signed up on its own and is waiting for your approval to start a free trial.
+          </span>
+          <button type="button" onClick={onApproveClick || handleMainActionButtonClick} className={`${btn} shrink-0 bg-accent text-accent-on hover:bg-accent-strong`}>
+            Approve and start free trial
           </button>
         </div>
       )}
 
-      {/* Business Metadata Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 text-xs pt-1">
-        <div>
-          <span className="text-brand-muted font-medium flex items-center gap-1 mb-0.5">
-            <User className="w-3.5 h-3.5 text-brand-primary" /> Owner
-          </span>
-          <span className="font-semibold text-brand-navy block truncate">{business.ownerName}</span>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 pt-1 text-sm sm:grid-cols-3 lg:grid-cols-6">
+        <div className="min-w-0">
+          <dt className="flex items-center gap-1 text-xs text-ink-muted"><User className="h-3.5 w-3.5" aria-hidden="true" /> Owner</dt>
+          <dd className="truncate font-medium text-ink">{business.ownerName}</dd>
         </div>
-
-        <div>
-          <span className="text-brand-muted font-medium flex items-center gap-1 mb-0.5">
-            <Mail className="w-3.5 h-3.5 text-brand-primary" /> Email
-          </span>
-          <span className="font-semibold text-brand-navy block truncate" title={business.email}>
-            {business.email}
-          </span>
+        <div className="min-w-0">
+          <dt className="flex items-center gap-1 text-xs text-ink-muted"><Mail className="h-3.5 w-3.5" aria-hidden="true" /> Email</dt>
+          <dd className="truncate font-medium text-ink" title={business.email}>{business.email}</dd>
         </div>
-
-        <div>
-          <span className="text-brand-muted font-medium flex items-center gap-1 mb-0.5">
-            <Phone className="w-3.5 h-3.5 text-brand-primary" /> Phone
-          </span>
-          <span className="font-semibold text-brand-navy block">{business.phone}</span>
+        <div className="min-w-0">
+          <dt className="flex items-center gap-1 text-xs text-ink-muted"><Phone className="h-3.5 w-3.5" aria-hidden="true" /> Phone</dt>
+          <dd className="font-medium text-ink">{business.phone}</dd>
         </div>
-
-        <div>
-          <span className="text-brand-muted font-medium block mb-0.5">Business ID</span>
-          <span className="font-mono font-semibold text-brand-navy block">{business.id}</span>
+        <div className="min-w-0">
+          <dt className="text-xs text-ink-muted">Business ID</dt>
+          <dd className="truncate font-mono text-xs text-ink" title={business.id}>{business.id}</dd>
         </div>
-
-        <div>
-          <span className="text-brand-muted font-medium flex items-center gap-1 mb-0.5">
-            <Calendar className="w-3.5 h-3.5 text-brand-primary" /> Created
-          </span>
-          <span className="font-semibold text-brand-navy block">{business.joinedAt}</span>
+        <div className="min-w-0">
+          <dt className="flex items-center gap-1 text-xs text-ink-muted"><Calendar className="h-3.5 w-3.5" aria-hidden="true" /> Created</dt>
+          <dd className="font-medium text-ink">{business.joinedAt}</dd>
         </div>
-
-        <div>
-          <span className="text-brand-muted font-medium flex items-center gap-1 mb-0.5">
-            <Clock className="w-3.5 h-3.5 text-brand-primary" /> Last Active
-          </span>
-          <span className="font-semibold text-brand-navy block">{business.lastActiveAt}</span>
+        <div className="min-w-0">
+          <dt className="flex items-center gap-1 text-xs text-ink-muted"><Clock className="h-3.5 w-3.5" aria-hidden="true" /> Last active</dt>
+          <dd className="font-medium text-ink">{business.lastActiveAt}</dd>
         </div>
-      </div>
+      </dl>
     </div>
   );
 }

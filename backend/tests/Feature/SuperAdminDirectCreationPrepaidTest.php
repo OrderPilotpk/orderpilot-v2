@@ -10,11 +10,13 @@ use App\Models\Plan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 /** A restaurant a SuperAdmin creates and activates directly gets the same commercial set-up as an approved registration. */
 class SuperAdminDirectCreationPrepaidTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     private User $admin;
@@ -58,16 +60,27 @@ class SuperAdminDirectCreationPrepaidTest extends TestCase
         $this->assertSame(1, DB::table('business_members')->where('business_id', $id)->where('role', 'owner')->count());
     }
 
-    public function test_with_the_rollout_off_the_legacy_weekly_behaviour_is_unchanged(): void
+    /** PAYG-only onboarding: with the rollout off a direct activation is refused and leaves nothing behind (never a weekly restaurant). */
+    public function test_with_the_rollout_off_a_directly_created_active_restaurant_is_refused_and_leaves_nothing_behind(): void
+    {
+        config(['commercial_billing.prepaid_enabled' => false]);
+        $this->configureWeeklyPricingTemplate(250);          // even a configured weekly template is never used for a new restaurant
+        $businesses = Business::withoutGlobalScopes()->count();
+
+        $this->create('off@example.com')->assertStatus(409)->assertJsonPath('error.code', 'PAYG_ONBOARDING_UNAVAILABLE');
+
+        $this->assertNothingCreated('off@example.com', $businesses);
+    }
+
+    /** Creating a pending registration (no activation) stays available while the rollout is off. */
+    public function test_with_the_rollout_off_a_pending_direct_creation_is_still_possible(): void
     {
         config(['commercial_billing.prepaid_enabled' => false]);
 
-        $id = $this->create('off@example.com')->assertStatus(201)->json('data.id');
+        $id = $this->create('offpending@example.com', activate: false)->assertStatus(201)->json('data.id');
 
-        $this->assertFalse(app(BillingModeService::class)->isPrepaid($id));
-        $this->assertSame(0, BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $id)->count());
-        $this->assertSame(0, DB::table('business_billing_modes')->where('business_id', $id)->count());
-        $this->assertSame(1, DB::table('subscriptions')->where('business_id', $id)->count());
+        $this->assertSame('pending', Business::findOrFail($id)->approval_status);
+        $this->assertSame(0, DB::table('business_billing_pricing_versions')->where('business_id', $id)->count());
     }
 
     private function assertNothingCreated(string $email, int $businesses): void
@@ -87,7 +100,7 @@ class SuperAdminDirectCreationPrepaidTest extends TestCase
         });
         $businesses = Business::withoutGlobalScopes()->count();
 
-        $this->create('fail@example.com')->assertStatus(500)->assertJsonPath('error.code', 'PREPAID_INIT_FAILED');
+        $this->create('fail@example.com')->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
 
         $this->assertNothingCreated('fail@example.com', $businesses);
     }
@@ -101,7 +114,7 @@ class SuperAdminDirectCreationPrepaidTest extends TestCase
         });
         $businesses = Business::withoutGlobalScopes()->count();
 
-        $this->create('half@example.com')->assertStatus(500)->assertJsonPath('error.code', 'PREPAID_INIT_FAILED');
+        $this->create('half@example.com')->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_PRICING_NOT_PROVISIONED');
 
         $this->assertNothingCreated('half@example.com', $businesses);
     }

@@ -322,7 +322,7 @@ class MetaCloudGatewayTest extends TestCase
                 'mime_type' => 'audio/ogg; codecs=opus',
                 'display_phone_number' => '+15552009065',
             ], 200),
-            'https://cdn.facebook.com/*' => \Illuminate\Support\Facades\Http::response('DUMMY_OPUS_AUDIO_BYTES_FROM_META', 200),
+            'https://cdn.facebook.com/*' => \Illuminate\Support\Facades\Http::response('OggS_DUMMY_OPUS_AUDIO_BYTES_FROM_META', 200),
         ]);
 
         $business = Business::create([
@@ -391,7 +391,7 @@ class MetaCloudGatewayTest extends TestCase
         $this->assertEquals('audio', $message->message_type);
         $this->assertEquals('🎤 [Voice Note / Audio Message]', $message->content);
         $this->assertArrayHasKey('audio_base64', $message->metadata);
-        $this->assertEquals(base64_encode('DUMMY_OPUS_AUDIO_BYTES_FROM_META'), $message->metadata['audio_base64']);
+        $this->assertEquals(base64_encode('OggS_DUMMY_OPUS_AUDIO_BYTES_FROM_META'), $message->metadata['audio_base64']);
     }
 
     public function test_meta_inbound_image_webhook_downloads_and_saves_receipt_file(): void
@@ -402,7 +402,7 @@ class MetaCloudGatewayTest extends TestCase
                 'mime_type' => 'image/jpeg',
                 'display_phone_number' => '+15552009065',
             ], 200),
-            'https://cdn.facebook.com/*' => \Illuminate\Support\Facades\Http::response('DUMMY_RECEIPT_IMAGE_BYTES', 200),
+            'https://cdn.facebook.com/*' => \Illuminate\Support\Facades\Http::response("\xFF\xD8\xFFDUMMY_RECEIPT_IMAGE_BYTES", 200),
         ]);
 
         $business = Business::create([

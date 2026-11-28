@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Services;
+use App\Support\LikeSearch;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\MenuFlyerService;
@@ -69,13 +70,13 @@ class ConversationService
         if (! empty($search)) {
             $trimmed = trim($search);
             $query->where(function ($q) use ($trimmed) {
-                $q->where('last_message_preview', 'like', "%{$trimmed}%")
-                    ->orWhereHas('customer', function ($cq) use ($trimmed) {
-                        $cq->where('name', 'like', "%{$trimmed}%")
-                            ->orWhere('phone', 'like', "%{$trimmed}%")
-                            ->orWhere('delivery_area', 'like', "%{$trimmed}%")
-                            ->orWhere('delivery_address', 'like', "%{$trimmed}%");
-                    });
+                LikeSearch::where($q, 'last_message_preview', $trimmed);
+                $q->orWhereHas('customer', function ($cq) use ($trimmed) {
+                    LikeSearch::where($cq, 'name', $trimmed);
+                    foreach (['phone', 'delivery_area', 'delivery_address'] as $column) {
+                        LikeSearch::where($cq, $column, $trimmed, 'or');
+                    }
+                });
             });
         }
 
@@ -565,8 +566,8 @@ class ConversationService
 
         $messagesQuery = Message::where('conversation_id', $conversation->id)
             ->where('business_id', $conversation->business_id)
-            ->where('content', 'like', "%{$trimmed}%")
             ->orderBy('created_at', 'asc');
+        LikeSearch::where($messagesQuery, 'content', $trimmed);
 
         if ($conversation->cleared_at !== null) {
             $messagesQuery->where('created_at', '>', $conversation->cleared_at);

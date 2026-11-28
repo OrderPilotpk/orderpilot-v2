@@ -130,7 +130,7 @@ describe('Finance Costs Workspace UI', () => {
     container.remove();
   });
 
-  const renderComponent = async (initialUrl = '/admin/finance?section=costs') => {
+  const renderComponent = async (initialUrl = '/admin/finance?section=ai-costs') => {
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
@@ -160,34 +160,35 @@ describe('Finance Costs Workspace UI', () => {
 
   it('2. Managed AI Provider Cost uses managed cost only and reflects calculated semantics', async () => {
     await renderComponent();
-    const managedCard = Array.from(container.querySelectorAll('.rounded-xl, .border')).find((el) =>
-      el.textContent?.includes('Managed AI Provider Cost')
-    );
+    const managedCard = container.querySelector('[data-testid="card-managed"]');
     expect(managedCard).toBeDefined();
     // Managed PKR is 700.00
     expect(managedCard?.textContent).toContain('700.00');
     expect(managedCard?.textContent).not.toContain('1,050.00'); // total should not be here
-    expect(managedCard?.textContent).toContain('Calculated from metered managed-mode usage using versioned Gemini pricing. Not reconciled against a provider invoice.');
+    // It is OrderPilot's own expense; unpriced calls are never shown as zero.
+    expect(managedCard?.textContent).toContain('OrderPilot expense');
+    expect(managedCard?.textContent).toContain('Calls OrderPilot paid for with its own provider account');
+    expect(managedCard?.textContent).toContain('counted under Cost Not Calculated, not as zero');
   });
 
   it('3. BYOK card is clearly labelled as NOT OrderPilot expense', async () => {
     await renderComponent();
-    const byokCard = Array.from(container.querySelectorAll('.rounded-xl, .border')).find((el) =>
-      el.textContent?.includes('BYOK Metered Cost')
-    );
+    const byokCard = container.querySelector('[data-testid="card-byok"]');
     expect(byokCard).toBeDefined();
     expect(byokCard?.textContent).toContain('350.00');
-    expect(byokCard?.textContent).toContain('Calculated provider value for restaurant-owned API keys. Not an OrderPilot provider expense.');
+    expect(byokCard?.textContent).toContain('Customer-key (BYOK) usage');
+    expect(byokCard?.textContent).toContain('Not an OrderPilot expense');
+    expect(byokCard?.textContent).toContain('The restaurant pays its provider directly');
   });
 
   it('4. Total Metered Provider Cost uses total', async () => {
     await renderComponent();
-    const totalCard = Array.from(container.querySelectorAll('.rounded-xl, .border')).find((el) =>
-      el.textContent?.includes('Total Metered Provider Cost')
-    );
+    const totalCard = container.querySelector('[data-testid="total-metered"]');
     expect(totalCard).toBeDefined();
     expect(totalCard?.textContent).toContain('1,050.00');
-    expect(totalCard?.textContent).toContain('Calculated metered provider cost across managed, BYOK and unclassified calls.');
+    expect(totalCard?.textContent).toContain('Total metered usage');
+    expect(totalCard?.textContent).toContain('across managed, customer-key and unclassified calls');
+    expect(totalCard?.textContent).toContain("so it is not OrderPilot's spend");
   });
 
   it('5. unresolved calls never render as Rs. 0 calculated cost', async () => {
@@ -200,11 +201,13 @@ describe('Finance Costs Workspace UI', () => {
     expect(qualitySection?.textContent).toContain('5 calls');
   });
 
-  it('6. all three headline cards are present together', async () => {
+  it('6. OrderPilot expense and customer-key usage are the two headline figures, with the total as context', async () => {
     await renderComponent();
-    expect(container.textContent).toContain('Managed AI Provider Cost');
-    expect(container.textContent).toContain('BYOK Metered Cost');
-    expect(container.textContent).toContain('Total Metered Provider Cost');
+    expect(container.querySelector('[data-testid="card-managed"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="card-byok"]')).not.toBeNull();
+    expect(container.textContent).toContain('Managed AI cost');
+    expect(container.textContent).toContain('Customer-key (BYOK) usage');
+    expect(container.textContent).toContain('Total metered usage');
   });
 
   it('7. activity period changes API date range', async () => {
@@ -240,7 +243,7 @@ describe('Finance Costs Workspace UI', () => {
 
     // Content stays on Costs workspace
     expect(container.textContent).toContain('Cost Contributors by Restaurant');
-    expect(container.textContent).toContain('Managed AI Provider Cost');
+    expect(container.textContent).toContain('Managed AI cost');
   });
 
   it('9. restaurant table uses real server data', async () => {
@@ -248,7 +251,6 @@ describe('Finance Costs Workspace UI', () => {
     expect(container.textContent).toContain('Spice Grill');
     expect(container.textContent).toContain('400.00'); // Managed
     expect(container.textContent).toContain('200.00'); // BYOK
-    expect(container.textContent).toContain('600.00'); // Total
     expect(container.textContent).toContain('60'); // Calls
   });
 
@@ -275,7 +277,13 @@ describe('Finance Costs Workspace UI', () => {
 
   it('12. displays explanatory notice that authoritative data covers AI provider metering only', async () => {
     await renderComponent();
-    expect(container.textContent).toContain('Current authoritative cost tracking covers Gemini provider usage');
+    const coverage = container.querySelector('[data-testid="cost-coverage-notice"]')?.textContent ?? '';
+    expect(container.textContent).toContain('Cost Coverage');
+    expect(container.querySelectorAll('[data-testid="cost-coverage-notice"]').length).toBe(1); // one note, not several banners
+    expect(coverage).toContain('Gemini, and AWS Bedrock (Nova and Claude models) when Bedrock pricing is enabled');
+    expect(coverage).toContain('appear under Cost Not Calculated rather than as zero cost');
+    expect(container.textContent).toContain('Not tracked in this ledger: WhatsApp transport, hosting and infrastructure, and other operating expenses.');
+    expect(container.textContent).not.toContain('covers Gemini provider usage');
     expect(container.textContent).not.toContain('Platform Cost: Rs. 0');
   });
 
@@ -339,9 +347,7 @@ describe('Finance Costs Workspace UI', () => {
 
     await renderComponent();
 
-    const managedCard = Array.from(container.querySelectorAll('.rounded-xl, .border')).find((el) =>
-      el.textContent?.includes('Managed AI Provider Cost')
-    );
+    const managedCard = container.querySelector('[data-testid="card-managed"]');
     expect(managedCard?.textContent).toContain('—');
     expect(managedCard?.textContent).not.toContain('Rs. 0.00');
   });
@@ -362,9 +368,7 @@ describe('Finance Costs Workspace UI', () => {
 
     await renderComponent();
 
-    const managedCard = Array.from(container.querySelectorAll('.rounded-xl, .border')).find((el) =>
-      el.textContent?.includes('Managed AI Provider Cost')
-    );
+    const managedCard = container.querySelector('[data-testid="card-managed"]');
     expect(managedCard).toBeDefined();
     // Authoritative USD is shown, NOT Rs. 0.00
     expect(managedCard?.textContent).toContain('2.50 USD');

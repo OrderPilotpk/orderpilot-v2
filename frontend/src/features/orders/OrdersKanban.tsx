@@ -18,10 +18,10 @@ import { useUIStore } from '../../store/ui.store';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { formatPKR } from '../../lib/utils';
-import { FileText, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
+import { ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { OrderBoardCard, type BoardCardActions } from './OrderBoardCard';
-import { isDineInUnpaidCash, isPaymentHold, isTerminalStatus, nextBoardAction } from './orderActionPolicy';
+import { isPaymentHold, isTerminalStatus, nextBoardAction } from './orderActionPolicy';
 import {
   Dialog,
   DialogContent,
@@ -63,51 +63,51 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     id: 'new',
     title: 'New',
     shortTitle: 'New',
-    description: 'Needs restaurant confirmation',
-    dotColor: 'bg-indigo-500',
-    badgeBg: 'bg-indigo-50',
-    badgeText: 'text-indigo-700',
-    badgeBorder: 'border-indigo-200/70',
+    description: 'Waiting for you to confirm',
+    dotColor: 'bg-warning',
+    badgeBg: 'bg-warning-soft',
+    badgeText: 'text-warning',
+    badgeBorder: 'border-warning/30',
   },
   {
     id: 'confirmed',
     title: 'Confirmed',
     shortTitle: 'Confirmed',
-    description: 'Accepted & queued',
-    dotColor: 'bg-emerald-500',
-    badgeBg: 'bg-emerald-50',
-    badgeText: 'text-emerald-700',
-    badgeBorder: 'border-emerald-200/70',
+    description: 'Accepted and queued',
+    dotColor: 'bg-ink-subtle',
+    badgeBg: 'bg-counter',
+    badgeText: 'text-ink',
+    badgeBorder: 'border-line',
   },
   {
     id: 'preparing',
     title: 'Preparing',
     shortTitle: 'Preparing',
     description: 'Kitchen is preparing',
-    dotColor: 'bg-orange-500',
-    badgeBg: 'bg-orange-50',
-    badgeText: 'text-orange-700',
-    badgeBorder: 'border-orange-200/70',
+    dotColor: 'bg-ink-subtle',
+    badgeBg: 'bg-counter',
+    badgeText: 'text-ink',
+    badgeBorder: 'border-line',
   },
   {
     id: 'ready',
     title: 'Ready',
     shortTitle: 'Ready',
-    description: 'Ready for fulfillment',
-    dotColor: 'bg-blue-500',
-    badgeBg: 'bg-blue-50',
-    badgeText: 'text-blue-700',
-    badgeBorder: 'border-blue-200/70',
+    description: 'Ready to hand over',
+    dotColor: 'bg-accent',
+    badgeBg: 'bg-accent-soft',
+    badgeText: 'text-accent-strong',
+    badgeBorder: 'border-accent/30',
   },
   {
     id: 'completed',
     title: 'Completed',
     shortTitle: 'Completed',
     description: 'Order completed',
-    dotColor: 'bg-teal-500',
-    badgeBg: 'bg-teal-50',
-    badgeText: 'text-teal-700',
-    badgeBorder: 'border-teal-200/70',
+    dotColor: 'bg-success',
+    badgeBg: 'bg-success-soft',
+    badgeText: 'text-success',
+    badgeBorder: 'border-success/30',
   },
 ];
 
@@ -116,26 +116,26 @@ export type AttentionFilter = PaymentQuickView;
 export const ATTENTION_COLUMNS: Record<AttentionFilter, ColumnConfig> = {
   awaiting_receipt: {
     id: 'awaiting_receipt',
-    title: 'Awaiting Receipt',
-    shortTitle: 'Awaiting Receipt',
+    title: 'Awaiting receipt',
+    shortTitle: 'Awaiting receipt',
     description: 'Waiting for customer payment receipt',
-    dotColor: 'bg-sky-500',
-    badgeBg: 'bg-sky-50',
-    badgeText: 'text-sky-700',
-    badgeBorder: 'border-sky-200/70',
+    dotColor: 'bg-ink-subtle',
+    badgeBg: 'bg-counter',
+    badgeText: 'text-ink',
+    badgeBorder: 'border-line',
   },
   verification_pending: {
     id: 'verification_pending',
-    title: 'Payment Verification',
-    shortTitle: 'Payment Verification',
+    title: 'Payment verification',
+    shortTitle: 'Payment verification',
     description: 'Payment proof requires review',
-    dotColor: 'bg-amber-500',
-    badgeBg: 'bg-amber-50',
-    badgeText: 'text-amber-700',
-    badgeBorder: 'border-amber-200/70',
+    dotColor: 'bg-warning',
+    badgeBg: 'bg-warning-soft',
+    badgeText: 'text-warning',
+    badgeBorder: 'border-warning/30',
   },
-  rejected: { id: 'rejected', title: 'Payment Rejected', shortTitle: 'Payment Rejected', description: 'Payment needs correction', dotColor: 'bg-rose-500', badgeBg: 'bg-rose-50', badgeText: 'text-rose-700', badgeBorder: 'border-rose-200/70' },
-  failed: { id: 'failed', title: 'Payment Failed', shortTitle: 'Payment Failed', description: 'Payment needs recovery', dotColor: 'bg-rose-500', badgeBg: 'bg-rose-50', badgeText: 'text-rose-700', badgeBorder: 'border-rose-200/70' },
+  rejected: { id: 'rejected', title: 'Payment rejected', shortTitle: 'Payment rejected', description: 'Payment needs correction', dotColor: 'bg-danger', badgeBg: 'bg-danger-soft', badgeText: 'text-danger', badgeBorder: 'border-danger/30' },
+  failed: { id: 'failed', title: 'Payment failed', shortTitle: 'Payment failed', description: 'Payment needs recovery', dotColor: 'bg-danger', badgeBg: 'bg-danger-soft', badgeText: 'text-danger', badgeBorder: 'border-danger/30' },
 };
 
 /** Orders waiting on a payment decision get their own lanes on the board, in front of the kitchen stages. */
@@ -148,10 +148,10 @@ export const CANCELLED_COLUMN: ColumnConfig = {
   title: 'Cancelled',
   shortTitle: 'Cancelled',
   description: 'Cancelled orders',
-  dotColor: 'bg-slate-500',
-  badgeBg: 'bg-slate-100',
-  badgeText: 'text-slate-700',
-  badgeBorder: 'border-slate-200',
+  dotColor: 'bg-danger',
+  badgeBg: 'bg-danger-soft',
+  badgeText: 'text-danger',
+  badgeBorder: 'border-danger/30',
 };
 
 export type OrdersKanbanProps = {
@@ -303,10 +303,6 @@ export function OrdersKanban({
   }, 'Failed to verify payment');
 
   const askToComplete = (order: Order) => {
-    if (isDineInUnpaidCash(order)) {
-      toast.error('Dine-In cash order must be marked as paid / cash collected before completing.');
-      return;
-    }
     setOrderToComplete(order);
   };
 
@@ -422,10 +418,6 @@ export function OrdersKanban({
 
     // 3. Ready -> Completed: explicit fulfillment confirmation is required.
     if (targetStatus === 'completed') {
-      if (isDineInUnpaidCash(order)) {
-        toast.error('Dine-In cash order must be marked as paid / cash collected before completing.');
-        return;
-      }
       setOrderToComplete(order);
       return;
     }
@@ -541,9 +533,9 @@ export function OrdersKanban({
         {/* Desktop: Clean & Airy Horizontal Multi-Lane Operations Board (>= 768px) */}
         <div
           ref={boardRef}
-          className="hidden md:block w-full overflow-x-auto overflow-y-hidden pb-4 pt-1 overscroll-x-contain h-[calc(100vh-230px)] min-h-[600px]"
+          className="hidden md:block w-full overflow-x-auto overflow-y-hidden pb-4 pt-1 overscroll-x-contain h-[calc(100vh-260px)] min-h-[560px]"
         >
-          <div className="flex flex-nowrap gap-4 sm:gap-4.5 items-stretch min-w-max h-full pb-1">
+          <div className="flex flex-nowrap gap-3 items-stretch min-w-max h-full pb-1">
             {isFocusedView && focusedColumn ? (
               <KanbanLane
                 column={focusedColumn}
@@ -590,33 +582,24 @@ export function OrdersKanban({
 
         {/* Mobile: Single Active Lane + Horizontal Pipeline Selector (< 768px) */}
         <div className="block md:hidden space-y-4">
-          {!isFocusedView && <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+          {!isFocusedView && <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none" role="group" aria-label="Order stages">
             {mobileColumns.map((col) => {
               const count = ordersForLane(col.id).length;
               const isActive = selectedMobileColumn === col.id;
               return (
                 <button
                   key={col.id}
+                  type="button"
+                  aria-pressed={isActive}
                   onClick={() => setSelectedMobileColumn(col.id)}
                   className={cn(
-                    'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border shrink-0',
-                    isActive
-                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                      : 'bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50'
+                    'flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-3 text-sm font-semibold transition-colors',
+                    isActive ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter'
                   )}
                 >
-                  <span className={cn('w-2 h-2 rounded-full', col.dotColor)} />
+                  <span className={cn('h-2 w-2 rounded-full', isActive ? 'bg-paper' : col.dotColor)} aria-hidden="true" />
                   <span>{col.shortTitle}</span>
-                  <span
-                    className={cn(
-                      'px-2 py-0.2 rounded-full text-[10px] font-bold',
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-100 text-slate-700'
-                    )}
-                  >
-                    {count}
-                  </span>
+                  <span className="tabular-nums opacity-80">{count}</span>
                 </button>
               );
             })}
@@ -643,42 +626,22 @@ export function OrdersKanban({
 
             return (
               <div
-                className={cn(
-                  'rounded-2xl border p-4 space-y-3.5',
-                  activeCol.laneBg || 'bg-slate-50/70',
-                  activeCol.laneBorder || 'border-slate-200/80'
-                )}
+                className="space-y-3 rounded-xl border border-line bg-counter p-3"
               >
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200/70">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className={cn('w-2 h-2 rounded-full shrink-0', activeCol.dotColor)} />
-                      <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-700">
-                        {activeCol.title}
-                      </h3>
-                    </div>
-                    <p className="text-xs text-slate-400 mt-0.5 pl-3.5">
-                      {activeCol.description}
-                    </p>
+                <div className="flex items-baseline justify-between gap-2 border-b border-line pb-2">
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-2 text-base font-semibold text-ink">
+                      <span className={cn('h-2 w-2 shrink-0 rounded-full', activeCol.dotColor)} aria-hidden="true" />
+                      {activeCol.title}
+                    </h3>
+                    <p className="text-sm text-ink-muted">{activeCol.description}</p>
                   </div>
-                  <span
-                    className={cn(
-                      'text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ml-2 border shadow-2xs',
-                      activeCol.badgeBg,
-                      activeCol.badgeText,
-                      activeCol.badgeBorder
-                    )}
-                  >
-                    {colOrders.length}
-                  </span>
+                  <span className="shrink-0 text-base font-bold tabular-nums text-ink">{colOrders.length}</span>
                 </div>
 
                 <div className="space-y-3">
                   {colOrders.length === 0 ? (
-                    <div className="h-44 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200/90 bg-transparent text-slate-400 text-xs text-center p-4 gap-2 my-auto">
-                      <FileText className="w-6 h-6 text-slate-300 stroke-[1.5]" />
-                      <span className="font-medium text-slate-400">No orders</span>
-                    </div>
+                    <p className="rounded-lg border border-dashed border-line-strong p-6 text-center text-sm text-ink-muted">No orders in this stage.</p>
                   ) : (
                     <>
                       {visibleOrders.map((order) => (
@@ -687,7 +650,7 @@ export function OrdersKanban({
                           onClick={() => openOrderDetail(order.id)}
                           className="cursor-pointer"
                         >
-                          <OrderBoardCard order={order} {...cardProps(order)} />
+                          <OrderBoardCard order={order} onOpen={() => openOrderDetail(order.id)} {...cardProps(order)} />
                         </div>
                       ))}
 
@@ -697,19 +660,19 @@ export function OrdersKanban({
                             <button
                               type="button"
                               onClick={() => toggleColumnExpand(activeCol.id)}
-                              className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-2xs"
+                              className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-paper px-3 text-sm font-semibold text-ink hover:bg-counter"
                             >
                               <span>View {remainingCount} more</span>
-                              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                              <ChevronDown className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => toggleColumnExpand(activeCol.id)}
-                              className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-900 text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-2xs"
+                              className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-paper px-3 text-sm font-medium text-ink-muted hover:bg-counter"
                             >
                               <span>Show less</span>
-                              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                              <ChevronUp className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -724,7 +687,7 @@ export function OrdersKanban({
 
         <DragOverlay>
           {activeOrder ? (
-            <div className="rotate-2 scale-105 opacity-95 pointer-events-none">
+            <div className="pointer-events-none opacity-95">
               <OrderBoardCard order={activeOrder} isOverlay />
             </div>
           ) : null}
@@ -735,21 +698,20 @@ export function OrdersKanban({
       <Dialog open={Boolean(orderToConfirm)} onOpenChange={(open) => !open && setOrderToConfirm(null)}>
         <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">
+            <DialogTitle className="text-lg font-semibold text-ink">
               Confirm Order {orderToConfirm?.orderNumber}
             </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500 mt-1">
+            <DialogDescription className="mt-1 text-sm text-ink-muted">
               Confirm order for <strong>{orderToConfirm?.customerName || 'Walk-in'}</strong> ({formatPKR(orderToConfirm?.total || 0)}).
               This acknowledges receipt and sends the order into active kitchen workflow.
             </DialogDescription>
           </DialogHeader>
 
-          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+          <DialogFooter className="gap-2 sm:gap-0 pt-4">
             <Button
               variant="outline"
               size="sm"
               onClick={() => setOrderToConfirm(null)}
-              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
             >
               Cancel
             </Button>
@@ -757,7 +719,6 @@ export function OrdersKanban({
               size="sm"
               disabled={isModalPending}
               onClick={handleModalConfirmOrder}
-              className="rounded-xl font-semibold h-10 px-4 text-xs bg-[#16A34A] hover:bg-[#15803D] text-white"
             >
               {isModalPending ? 'Confirming...' : 'Yes, Confirm Order'}
             </Button>
@@ -768,10 +729,10 @@ export function OrdersKanban({
       <Dialog open={Boolean(orderToComplete)} onOpenChange={(open) => !open && setOrderToComplete(null)}>
         <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">{completionCopy(orderToComplete)[0]}</DialogTitle>
-            <DialogDescription className="text-xs text-slate-500 mt-1">This records fulfillment for order {orderToComplete?.orderNumber}.</DialogDescription>
+            <DialogTitle className="text-lg font-semibold text-ink">{completionCopy(orderToComplete)[0]}</DialogTitle>
+            <DialogDescription className="mt-1 text-sm text-ink-muted">This records fulfillment for order {orderToComplete?.orderNumber}.</DialogDescription>
           </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+          <DialogFooter className="gap-2 sm:gap-0 pt-4">
             <Button variant="outline" size="sm" onClick={() => setOrderToComplete(null)}>Cancel</Button>
             <Button size="sm" disabled={isModalPending} onClick={handleModalCompleteOrder}>{isModalPending ? 'Updating...' : completionCopy(orderToComplete)[1]}</Button>
           </DialogFooter>
@@ -782,17 +743,17 @@ export function OrdersKanban({
       <Dialog open={Boolean(orderToCancel)} onOpenChange={(open) => !open && setOrderToCancel(null)}>
         <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">
+            <DialogTitle className="text-lg font-semibold text-ink">
               Cancel Order {orderToCancel?.orderNumber}
             </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500 mt-1">
+            <DialogDescription className="mt-1 text-sm text-ink-muted">
               Cancelling an order is permanent. Please provide a reason.
             </DialogDescription>
           </DialogHeader>
 
           {orderToCancel?.paymentStatus === 'paid' && (
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5 my-2">
-              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="my-2 flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-ink">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
               <div>
                 <strong className="block font-semibold">Payment Notice</strong>
                 This order is marked as paid. Cancelling it does not automatically refund the customer. You must process any refund manually.
@@ -801,24 +762,23 @@ export function OrdersKanban({
           )}
 
           <div className="space-y-2 my-2">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-              Cancellation Reason <span className="text-rose-500">*</span>
+            <label className="block text-sm font-medium text-ink">
+              Reason for cancelling <span className="text-danger" aria-hidden="true">*</span>
             </label>
             <textarea
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
               placeholder="e.g. Customer cancelled order, out of stock ingredients, or kitchen closing."
               rows={3}
-              className="w-full text-xs p-3.5 rounded-xl border border-slate-200 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 outline-none resize-none"
+              className="control min-h-24 resize-none py-2.5"
             />
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+          <DialogFooter className="gap-2 sm:gap-0 pt-4">
             <Button
               variant="outline"
               size="sm"
               onClick={() => setOrderToCancel(null)}
-              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
             >
               Back
             </Button>
@@ -832,7 +792,6 @@ export function OrdersKanban({
                 (orderToCancel?.paymentStatus === 'paid' && userRole === 'operator')
               }
               onClick={handleModalCancelOrder}
-              className="rounded-xl font-semibold h-10 px-4 text-xs bg-rose-600 hover:bg-rose-700 text-white"
             >
               {isModalPending ? 'Cancelling...' : 'Confirm Cancellation'}
             </Button>
@@ -844,14 +803,14 @@ export function OrdersKanban({
       <Dialog open={Boolean(orderToRejectPayment)} onOpenChange={(open) => !open && setOrderToRejectPayment(null)}>
         <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">Reject payment for {orderToRejectPayment?.orderNumber}</DialogTitle>
-            <DialogDescription className="text-xs text-slate-500 mt-1">
+            <DialogTitle className="text-lg font-semibold text-ink">Reject payment for {orderToRejectPayment?.orderNumber}</DialogTitle>
+            <DialogDescription className="mt-1 text-sm text-ink-muted">
               The customer is asked to send a correct receipt. Write a short reason they will understand.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 my-2">
-            <label htmlFor="payment-reject-reason" className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-              Reason <span className="text-rose-500">*</span>
+            <label htmlFor="payment-reject-reason" className="block text-sm font-medium text-ink">
+              Reason <span className="text-danger" aria-hidden="true">*</span>
             </label>
             <textarea
               id="payment-reject-reason"
@@ -859,10 +818,10 @@ export function OrdersKanban({
               onChange={(e) => setPaymentRejectReason(e.target.value)}
               placeholder="e.g. The amount does not match, or the receipt is unclear."
               rows={3}
-              className="w-full text-xs p-3.5 rounded-xl border border-slate-200 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 outline-none resize-none"
+              className="control min-h-24 resize-none py-2.5"
             />
           </div>
-          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+          <DialogFooter className="gap-2 sm:gap-0 pt-4">
             <Button variant="outline" size="sm" onClick={() => setOrderToRejectPayment(null)}>Back</Button>
             <Button variant="destructive" size="sm" disabled={isModalPending || paymentRejectReason.trim().length < 3} onClick={handleModalRejectPayment}>
               {isModalPending ? 'Rejecting...' : 'Reject Payment'}
@@ -915,35 +874,20 @@ function KanbanLane({
     <div
       ref={setNodeRef}
       className={cn(
-        mobile ? 'w-full min-w-0' : 'w-[290px] min-w-[290px]',
-        'shrink-0 flex flex-col rounded-2xl border p-3.5 h-full overflow-hidden transition-colors',
-        column.laneBg || 'bg-slate-50/70',
-        column.laneBorder || 'border-slate-200/80',
-        isOver && 'bg-emerald-50/30 border-[#16A34A]/50'
+        mobile ? 'w-full min-w-0' : 'w-[300px] min-w-[290px]',
+        'flex h-full shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-counter p-3 transition-colors',
+        isOver && 'border-accent bg-accent-soft'
       )}
     >
-      <div className="shrink-0 flex flex-col gap-0.5 pb-3 mb-3 border-b border-slate-200/70">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={cn('w-2 h-2 rounded-full shrink-0', column.dotColor)} />
-            <span className="font-bold text-[11px] uppercase tracking-wider text-slate-700 truncate">
-              {column.title}
-            </span>
-          </div>
-          <span
-            className={cn(
-              'text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ml-1.5 border shadow-2xs',
-              column.badgeBg,
-              column.badgeText,
-              column.badgeBorder
-            )}
-          >
-            {orders.length}
-          </span>
+      <div className="mb-3 flex shrink-0 flex-col gap-0.5 border-b border-line pb-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold text-ink">
+            <span className={cn('h-2 w-2 shrink-0 rounded-full', column.dotColor)} aria-hidden="true" />
+            <span className="truncate">{column.title}</span>
+          </h3>
+          <span className="shrink-0 text-base font-bold tabular-nums text-ink" aria-label={`${orders.length} orders`}>{orders.length}</span>
         </div>
-        <p className="text-xs text-slate-400 truncate pl-3.5">
-          {column.description}
-        </p>
+        <p className="truncate text-sm text-ink-muted">{column.description}</p>
       </div>
 
       <div
@@ -951,10 +895,7 @@ function KanbanLane({
         className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1 scrollbar-none"
       >
         {orders.length === 0 ? (
-          <div className="h-44 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200/90 bg-transparent text-slate-400 text-xs text-center p-4 gap-2 my-auto">
-            <FileText className="w-6 h-6 text-slate-300 stroke-[1.5]" />
-            <span className="font-medium text-slate-400">No orders</span>
-          </div>
+          <p className="rounded-lg border border-dashed border-line-strong p-6 text-center text-sm text-ink-muted">No orders in this stage.</p>
         ) : (
           <>
             {visibleOrders.map((order) => (
@@ -973,19 +914,19 @@ function KanbanLane({
                   <button
                     type="button"
                     onClick={onToggleExpand}
-                    className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-2xs hover:border-slate-300"
+                    className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-paper px-3 text-sm font-semibold text-ink hover:bg-counter"
                   >
                     <span>View {remainingCount} more</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    <ChevronDown className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={handleShowLess}
-                    className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-900 text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-2xs hover:border-slate-300"
+                    className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-paper px-3 text-sm font-medium text-ink-muted hover:bg-counter"
                   >
                     <span>Show less</span>
-                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                    <ChevronUp className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   </button>
                 )}
               </div>
@@ -1018,7 +959,6 @@ function SortableOrderCard({
     order.paymentStatus !== 'verification_pending';
 
   const {
-    attributes,
     listeners,
     setNodeRef,
     transform,
@@ -1040,7 +980,7 @@ function SortableOrderCard({
       <div
         ref={setNodeRef}
         style={style}
-        className="h-24 rounded-xl border-2 border-dashed border-[#16A34A]/50 bg-emerald-50/20 opacity-60"
+        className="h-24 rounded-xl border-2 border-dashed border-accent/50 bg-accent-soft/40 opacity-60"
       />
     );
   }
@@ -1049,7 +989,6 @@ function SortableOrderCard({
     <div
       ref={setNodeRef}
       style={style}
-      {...(isDraggable ? attributes : {})}
       {...(isDraggable ? listeners : {})}
       onClick={onClick}
       className={cn(
@@ -1057,7 +996,9 @@ function SortableOrderCard({
         isDraggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
       )}
     >
-      <OrderBoardCard order={order} expanded={expanded} onToggleExpand={onToggleExpand} actions={actions} />
+      {/* The slip is a plain container with its own separate buttons. dnd-kit's "button" role and tab stop are left off the
+          container on purpose: a button must not contain other buttons. Dragging is by pointer; every action has a button. */}
+      <OrderBoardCard order={order} expanded={expanded} onToggleExpand={onToggleExpand} onOpen={onClick} actions={actions} />
     </div>
   );
 }

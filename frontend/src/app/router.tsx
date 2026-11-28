@@ -51,6 +51,9 @@ const CommercialBillingLegacyRedirect = lazy(() =>
 const FinancePage = lazy(() =>
   import('../features/superadmin/pages/FinancePage').then((m) => ({ default: m.FinancePage }))
 );
+const RestaurantFinanceProfilePage = lazy(() =>
+  import('../features/superadmin/pages/RestaurantFinanceProfilePage').then((m) => ({ default: m.RestaurantFinanceProfilePage }))
+);
 const BusinessIssuesPage = lazy(() =>
   import('../features/superadmin/pages/BusinessIssuesPage').then((m) => ({ default: m.BusinessIssuesPage }))
 );
@@ -164,7 +167,10 @@ const KnowledgePage = lazy(() =>
   import('../features/knowledge/KnowledgePage').then((m) => ({ default: m.KnowledgePage }))
 );
 const SettingsPage = lazy(() =>
-  import('../features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+  import('../features/settings/SettingsRoute').then((m) => ({ default: m.SettingsRoute }))
+);
+const BillingPage = lazy(() =>
+  import('../features/billing/BillingPage').then((m) => ({ default: m.BillingPage }))
 );
 
 // Vertical Component Module Registry
@@ -210,16 +216,17 @@ const verticalModules: Partial<Record<BusinessVertical, VerticalModuleDefinition
 
 // Dynamic Vertical Resolvers with Suspense fallback
 function DynamicDashboard() {
+  // Hooks first: the login redirect below depends on a localStorage flag that can flip between renders.
+  const currentUser = useWorkspaceStore((s) => s.currentUser);
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (!authApi.isAuthenticated()) {
     return <Navigate to="/login" replace />;
   }
-  const currentUser = useWorkspaceStore((s) => s.currentUser);
   const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
 
   if (currentUser?.is_superadmin && !isImpersonating) {
     return <Navigate to="/admin" replace />;
   }
-  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
   }
@@ -241,10 +248,11 @@ function DynamicDashboard() {
 }
 
 function DynamicOrders() {
+  // Hooks first: the login redirect below depends on a localStorage flag that can flip between renders.
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (!authApi.isAuthenticated()) {
     return <Navigate to="/login" replace />;
   }
-  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
   }
@@ -266,10 +274,11 @@ function DynamicOrders() {
 }
 
 function DynamicServices() {
+  // Hooks first: the login redirect below depends on a localStorage flag that can flip between renders.
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (!authApi.isAuthenticated()) {
     return <Navigate to="/login" replace />;
   }
-  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
   }
@@ -291,10 +300,11 @@ function DynamicServices() {
 }
 
 function DynamicAnalytics() {
+  // Hooks first: the login redirect below depends on a localStorage flag that can flip between renders.
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (!authApi.isAuthenticated()) {
     return <Navigate to="/login" replace />;
   }
-  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
   }
@@ -327,10 +337,11 @@ export function CapabilityGuard({
   requiredCapability: Capability;
   children: React.ReactElement;
 }) {
+  // Hooks first: the login redirect below depends on a localStorage flag that can flip between renders.
+  const currentWorkspace = useWorkspaceStore((s) => s.currentWorkspace);
   if (!authApi.isAuthenticated()) {
     return <Navigate to="/login" replace />;
   }
-  const currentWorkspace = useWorkspaceStore((s) => s.currentWorkspace);
   const vertical = currentWorkspace.vertical;
   const config = getVerticalConfig(vertical);
   if (!config.capabilities.includes(requiredCapability)) {
@@ -340,10 +351,11 @@ export function CapabilityGuard({
 }
 
 function RootIndexRedirect() {
+  // Hooks first: the login redirect below depends on a localStorage flag that can flip between renders.
+  const currentUser = useWorkspaceStore((s) => s.currentUser);
   if (!authApi.isAuthenticated()) {
     return <Navigate to="/login" replace />;
   }
-  const currentUser = useWorkspaceStore((s) => s.currentUser);
   const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
 
   if (currentUser?.is_superadmin && !isImpersonating) {
@@ -545,6 +557,10 @@ export const router = createBrowserRouter([{
         path: 'settings',
         element: <SettingsPage />,
       },
+      {
+        path: 'billing',
+        element: <BillingPage />,
+      },
 
       // Aliased /app/* routes for spec compatibility
       {
@@ -661,6 +677,10 @@ export const router = createBrowserRouter([{
             element: <SettingsPage />,
           },
           {
+            path: 'billing',
+            element: <BillingPage />,
+          },
+          {
             path: '*',
             element: <Navigate to="/dashboard" replace />,
           },
@@ -762,6 +782,14 @@ export const router = createBrowserRouter([{
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
             <FinancePage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'finance/restaurants/:businessId',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <RestaurantFinanceProfilePage />
           </Suspense>
         ),
       },

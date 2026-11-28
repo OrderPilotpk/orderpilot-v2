@@ -86,7 +86,7 @@ describe("no Google / Facebook sign-in, no customer login", () => {
     expect(window.location.pathname).toBe("/")
   })
 
-  it("the bottom navigation has no Account tab", () => {
+  it("the menu has no Account tab, no sign-in control and no bottom navigation", () => {
     const restaurant = { name: "Burger Joint", imageUrl: "", address: "x", phone: "0300", rating: 4.5, isOpen: true }
     render(
       <CustomerMenuPage
@@ -99,8 +99,10 @@ describe("no Google / Facebook sign-in, no customer login", () => {
       />,
     )
     expect(screen.queryByRole("button", { name: "Account" })).toBeNull()
-    expect(screen.getByRole("button", { name: "Menu" })).toBeTruthy()
-    expect(screen.getByRole("button", { name: "Cart" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /sign in|log in|login/i })).toBeNull()
+    expect(screen.queryByRole("navigation", { name: "Customer menu navigation" })).toBeNull()
+    // An empty cart has no "View cart" bar.
+    expect(screen.queryByRole("button", { name: /View cart/ })).toBeNull()
   })
 
   it("the checkout navigation has no Account tab either", () => {

@@ -1,4 +1,9 @@
 /** @type {import('tailwindcss').Config} */
+
+// Every colour is a CSS variable (see src/index.css) so a restaurant theme can change the accent without a rebuild.
+// The `-rgb` twin lets Tailwind keep supporting opacity modifiers such as bg-accent/10.
+const token = (name) => `rgb(var(--${name}-rgb) / <alpha-value>)`;
+
 export default {
   darkMode: ["class"],
   content: [
@@ -8,49 +13,77 @@ export default {
   theme: {
     extend: {
       colors: {
+        // The design tokens. New code uses only these.
+        ink: { DEFAULT: token("ink"), muted: token("ink-muted"), subtle: token("ink-subtle") },
+        paper: token("paper"),
+        counter: token("counter"),
+        line: { DEFAULT: token("line"), strong: token("line-strong") },
+        accent: { DEFAULT: token("accent"), strong: token("accent-strong"), soft: token("accent-soft"), on: token("on-accent") },
+        danger: { DEFAULT: token("danger"), soft: token("danger-soft") },
+        warning: { DEFAULT: token("warning"), soft: token("warning-soft") },
+        success: { DEFAULT: token("success"), soft: token("success-soft") },
+
+        // DEPRECATED aliases: unmigrated screens still use these names. They now resolve to the tokens above, so every screen already
+        // follows the theme. Do not use them in new code; docs/design/TOKEN_MIGRATION.md has the old-to-new mapping.
         brand: {
-          primary: "#16A34A",
-          "primary-hover": "#15803D",
-          "primary-light": "#DCFCE7",
-          navy: "#081D2A",
-          "navy-hover": "#0e2c3e",
-          "navy-light": "#13374d",
-          bg: "#F8FAF9",
-          card: "#FFFFFF",
-          border: "#E5E7EB",
-          "border-dark": "#D1D5DB",
-          slate: "#1E293B",
-          muted: "#667085",
-          placeholder: "#98A2B3",
+          primary: token("accent"),
+          "primary-hover": token("accent-strong"),
+          "primary-light": token("accent-soft"),
+          navy: token("ink"),
+          "navy-hover": token("ink-muted"),
+          "navy-light": token("ink-muted"),
+          bg: token("counter"),
+          card: token("paper"),
+          border: token("line"),
+          "border-dark": token("line-strong"),
+          slate: token("ink"),
+          muted: token("ink-muted"),
+          placeholder: token("ink-subtle"),
         },
         status: {
-          success: "#16A34A",
-          "success-bg": "#DCFCE7",
-          "success-text": "#15803D",
-          warning: "#F59E0B",
-          "warning-bg": "#FEF3C7",
-          "warning-text": "#B45309",
-          danger: "#EF4444",
-          "danger-bg": "#FEE2E2",
-          "danger-text": "#B91C1C",
+          success: token("success"),
+          "success-bg": token("success-soft"),
+          "success-text": token("success"),
+          warning: token("warning"),
+          "warning-bg": token("warning-soft"),
+          "warning-text": token("warning"),
+          danger: token("danger"),
+          "danger-bg": token("danger-soft"),
+          "danger-text": token("danger"),
+          // The design has no blue tone; kept only so unmigrated screens keep compiling. Migrate these to neutral.
           info: "#2563EB",
           "info-bg": "#DBEAFE",
           "info-text": "#1D4ED8",
         },
       },
+      // Two corner radii exist: control (buttons, fields, chips) and surface (panels, dialogs). Every Tailwind step maps onto one of them.
       borderRadius: {
-        lg: "0.5rem",    /* 8px */
-        xl: "0.75rem",   /* 12px */
-        "2xl": "1rem",   /* 16px */
+        sm: "calc(var(--radius-control) / 2)",
+        DEFAULT: "var(--radius-control)",
+        md: "var(--radius-control)",
+        lg: "var(--radius-control)",
+        xl: "var(--radius-surface)",
+        "2xl": "var(--radius-surface)",
+        "3xl": "var(--radius-surface)",
+        control: "var(--radius-control)",
+        surface: "var(--radius-surface)",
       },
       fontFamily: {
-        sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
+        sans: ["Public Sans", "Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
       },
+      // Ordinary surfaces are flat (a 1px line border carries them). Only overlays are raised.
       boxShadow: {
-        subtle: "0 1px 2px 0 rgba(16, 24, 40, 0.04)",
-        card: "0 1px 3px 0 rgba(16, 24, 40, 0.06), 0 1px 2px -1px rgba(16, 24, 40, 0.06)",
-        dropdown: "0 4px 6px -2px rgba(16, 24, 40, 0.03), 0 12px 16px -4px rgba(16, 24, 40, 0.08)",
-        modal: "0 20px 24px -4px rgba(16, 24, 40, 0.08), 0 8px 8px -4px rgba(16, 24, 40, 0.03)",
+        sm: "none",
+        DEFAULT: "none",
+        subtle: "none",
+        card: "none",
+        md: "var(--shadow-raised)",
+        lg: "var(--shadow-raised)",
+        xl: "var(--shadow-raised)",
+        "2xl": "var(--shadow-raised)",
+        dropdown: "var(--shadow-raised)",
+        modal: "var(--shadow-raised)",
+        raised: "var(--shadow-raised)",
       },
     },
   },

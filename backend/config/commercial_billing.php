@@ -34,13 +34,75 @@ return [
     'prepaid_enabled' => (bool) env('COMMERCIAL_PREPAID_BILLING_ENABLED', false),
 
     /*
-    | The approved launch terms for prepaid pay-as-you-go. They apply only until a SuperAdmin saves a version of the terms
-    | (SuperAdmin > Finance > Setup); after that the saved versions rule. 3% commission, at most PKR 75 per order, and PKR 500
-    | as the smallest wallet top-up (all in paisa).
+    | Paid add-on purchases and renewals (Phase 6). OFF: add-on SKUs, prices, renewal periods and terms await product
+    | approval (contract §15.4). While off, no add-on is sold, no wallet is debited for one, and an add-on candidate
+    | feature resolves as core, even if an approved catalog version exists. Turning it on needs explicit authorization.
     */
+    'addon_purchases_enabled' => (bool) env('COMMERCIAL_ADDON_PURCHASES_ENABLED', false),
+
+    /*
+    | Commercial access lifecycle (Phase 7, contract §11 and §11a): healthy / grace / paused for a PAYG restaurant after its
+    | free trial, plus SuperAdmin finance incidents for a negative wallet.
+    |
+    |  mode  off      (default) nothing is recorded and nothing changes: behaviour is exactly that of Phase 6.
+    |        observe  durable state, transitions and finance incidents are recorded; no channel is restricted (shadow mode).
+    |        enforce  as observe, and the storefront channel policy below applies. Only while grace_hours is configured;
+    |                 without it, enforce behaves as observe (policy_configured = false).
+    |
+    | grace_hours has NO default. 72 hours is the plan's PROPOSAL only (contract §15.3), not an approved policy: it must be
+    | set explicitly when product signs it off. Whole hours, 1..720.
+    |
+    | New paid WhatsApp AI orders never depend on this lifecycle: each one needs its exact commission held in the wallet at
+    | creation (WalletOrderLifecycle::reserveForOrder), so grace can never admit an order the wallet cannot cover.
+    |
+    | Storefront policy per state and public channel: 'open' or 'closed'. PROPOSED defaults (plan §4.2): open during grace,
+    | closed once paused. The menu stays readable either way; existing orders, tracking, the dashboard and the KDS are never
+    | affected. Only applied in enforce mode.
+    */
+    'access_lifecycle' => [
+        'mode' => env('COMMERCIAL_ACCESS_LIFECYCLE_MODE', 'off'),
+        'grace_hours' => env('COMMERCIAL_ACCESS_GRACE_HOURS'),
+        // When true, a web / dine-in channel the SuperAdmin does NOT charge is never paused by an empty wallet (owner decision:
+        // free channels are never gated). Off by default so the access policy above behaves exactly as it always has.
+        'free_channels_stay_open' => (bool) env('COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN', false),
+        'storefront' => [
+            'grace' => [
+                'table_qr' => env('COMMERCIAL_ACCESS_GRACE_TABLE_QR', 'open'),
+                'web' => env('COMMERCIAL_ACCESS_GRACE_WEB', 'open'),
+            ],
+            'paused' => [
+                'table_qr' => env('COMMERCIAL_ACCESS_PAUSED_TABLE_QR', 'closed'),
+                'web' => env('COMMERCIAL_ACCESS_PAUSED_WEB', 'closed'),
+            ],
+        ],
+    ],
+
+    /*
+    | The built-in prepaid pay-as-you-go terms. They apply only until a SuperAdmin saves a version of the terms
+    | (SuperAdmin > Finance > Setup); after that the saved versions rule. All amounts in paisa.
+    |
+    | Phase 3 commission terms (billing contract D2): 5% of the discounted items subtotal (delivery, taxes and tips are not
+    | charged), with NO per-order maximum. They are implemented but NOT ACTIVE until `payg_commission_v2` is switched on:
+    | while it is off, the built-in terms stay the original launch terms (3%, at most PKR 75, items + delivery) and a version
+    | a SuperAdmin saves keeps the original items + delivery basis. Switching it on never reprices a restaurant that already
+    | has a price: only restaurants priced from then on (and global terms a SuperAdmin saves from then on) use the new basis.
+    */
+    'payg_commission_v2' => (bool) env('COMMERCIAL_PAYG_COMMISSION_V2', false),
+
     'payg_defaults' => [
-        'commission_basis_points' => 300,
-        'max_fee_minor' => 7500,
+        'commission_basis_points' => 500,
+        'max_fee_minor' => null,
+        'eligible_value_components' => ['items'],
+        'minimum_topup_minor' => (int) env('WALLET_MINIMUM_TOPUP_MINOR', 50000),
+    ],
+
+    // The built-in launch terms (in force while payg_commission_v2 is off): 5%, at most PKR 100 per order, items + delivery.
+    // Owner decision of 24 Nov 2026 (they were 3% and PKR 75). A version a SuperAdmin saves in Finance > Setup overrides them.
+    // Restaurants already priced keep the price they have: only restaurants priced from now on use these.
+    'payg_launch_defaults' => [
+        'commission_basis_points' => 500,
+        'max_fee_minor' => 10000,
+        'eligible_value_components' => ['items', 'delivery'],
         'minimum_topup_minor' => (int) env('WALLET_MINIMUM_TOPUP_MINOR', 50000),
     ],
 ];

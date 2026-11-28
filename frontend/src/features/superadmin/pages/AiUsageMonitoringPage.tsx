@@ -1,19 +1,17 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BarChart3, Building2, RefreshCw, Settings2, Stethoscope } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AdminHeader } from '../components/AdminHeader';
 import { AiDiagnostics } from '../ai/AiDiagnostics';
 import { AiBusinessUsage } from '../ai/AiBusinessUsage';
-import { Button } from '../../../components/ui/button';
-import { Badge } from '../../../components/ui/badge';
 
 type AiUsageSection = 'businesses' | 'diagnostics';
 
-const sections: Array<{ key: AiUsageSection; label: string; icon: typeof BarChart3 }> = [
-  { key: 'businesses', label: 'Businesses', icon: Building2 },
-  { key: 'diagnostics', label: 'Diagnostics', icon: Stethoscope },
+const sections: Array<{ key: AiUsageSection; label: string }> = [
+  { key: 'businesses', label: 'Businesses' },
+  { key: 'diagnostics', label: 'Diagnostics' },
 ];
 
 export function AiUsageMonitoringPage() {
@@ -22,9 +20,7 @@ export function AiUsageMonitoringPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const rawSection = searchParams.get('section') as AiUsageSection | null;
-  const activeSection: AiUsageSection = sections.some((section) => section.key === rawSection)
-    ? rawSection!
-    : 'businesses';
+  const activeSection: AiUsageSection = sections.some((section) => section.key === rawSection) ? rawSection! : 'businesses';
 
   const setSection = (section: AiUsageSection) => {
     setSearchParams({ section });
@@ -38,9 +34,9 @@ export function AiUsageMonitoringPage() {
       } else if (activeSection === 'diagnostics') {
         await queryClient.invalidateQueries({ queryKey: ['admin-ai-diagnostics'] });
       }
-      toast.success('Telemetry data refreshed');
+      toast.success('Refreshed');
     } catch {
-      toast.error('Failed to refresh telemetry');
+      toast.error('Could not refresh. Try again.');
     } finally {
       setIsRefreshing(false);
     }
@@ -50,49 +46,40 @@ export function AiUsageMonitoringPage() {
     <div className="space-y-6">
       <AdminHeader
         title="AI Monitoring"
-        subtitle="Runtime health, provider activity, failures, and diagnostic telemetry."
+        subtitle="Whether the assistant is answering, how much each business uses it, and what failed."
         primaryAction={
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="border-emerald-300 bg-emerald-50/50 text-[#16A34A] text-xs font-semibold py-1">
-              Internal Only
-            </Badge>
-            <Button
+            <span className="rounded-full border border-line bg-counter px-2.5 py-0.5 text-xs font-semibold text-ink">Internal only</span>
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               onClick={handleRefresh}
               disabled={isRefreshing}
-              className="rounded-xl border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 h-9"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line-strong bg-paper px-4 text-sm font-medium text-ink hover:bg-counter disabled:opacity-50 sm:min-h-10"
             >
-              <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#16A34A]' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
               {isRefreshing ? 'Refreshing…' : 'Refresh'}
-            </Button>
+            </button>
           </div>
         }
       />
 
-      {/* Navigation tabs */}
-      <div className="overflow-x-auto">
-        <div className="flex min-w-max items-center gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs">
-          {sections.map(({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSection(key)}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-                activeSection === key
-                  ? 'bg-[#16A34A] text-white shadow-xs'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* One level of sections, addressable with ?section=. */}
+      <nav aria-label="AI Monitoring sections" className="-mx-1 flex items-end gap-1 overflow-x-auto border-b border-line px-1">
+        {sections.map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            aria-current={activeSection === key ? 'page' : undefined}
+            onClick={() => setSection(key)}
+            className={`min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors ${
+              activeSection === key ? 'border-accent text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
 
-      {/* Content Panes */}
       {activeSection === 'businesses' && <AiBusinessUsage />}
       {activeSection === 'diagnostics' && <AiDiagnostics />}
     </div>

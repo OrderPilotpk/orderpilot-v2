@@ -4,25 +4,19 @@ import {
   LayoutDashboard,
   Building2,
   Users,
-  CreditCard,
   WalletCards,
   MessageSquare,
   Cpu,
-  HelpCircle,
   History,
   Settings,
-  ShieldCheck,
-  ArrowLeft,
   LogOut,
   ChevronDown,
-  Sparkles,
   AlertTriangle,
 } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { authApi } from '../../../api/auth.api';
 import { useAdminNotifications } from '../../../hooks/useAdminNotifications';
-
 
 interface AdminSidebarProps {
   onNavClick?: () => void;
@@ -37,17 +31,21 @@ interface NavSection {
     icon: any;
     end?: boolean;
     badge?: string;
-    /** Where the link goes while the badge is showing (for example straight to the waiting payments). */
+    /** Where the link goes while the badge is showing (for example straight to the waiting top-ups). */
     badgeTo?: string;
   }[];
 }
 
+/**
+ * SuperAdmin navigation. The same calm surface as the owner sidebar: ink on paper, the current page marked by an accent bar,
+ * sentence-case group names, 44px rows. A badge only appears when something real is waiting.
+ */
 export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
   const navigate = useNavigate();
   const { currentUser, clearAuth } = useWorkspaceStore();
-  const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
-  const { pendingPaymentCount, pendingWalletTopUpCount, openIssueCount } = useAdminNotifications();
-  const financeWaiting = pendingPaymentCount + pendingWalletTopUpCount;
+  const [profileOpen, setProfileOpen] = useState(false);
+  const { pendingWalletTopUpCount, openIssueCount } = useAdminNotifications();
+  const financeWaiting = pendingWalletTopUpCount;
 
   const navSections: NavSection[] = [
     {
@@ -56,23 +54,23 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
       ],
     },
     {
-      title: 'MANAGEMENT',
+      title: 'Management',
       items: [
         { to: '/admin/businesses', label: 'Businesses', icon: Building2 },
         { to: '/admin/users', label: 'Users', icon: Users },
       ],
     },
     {
-      title: 'PLATFORM',
+      title: 'Platform',
       items: [
         {
           to: '/admin/finance', label: 'Finance', icon: WalletCards,
-          // Payments waiting for verification: the number shows here, and the link then opens them directly.
+          // Wallet top-ups waiting for verification: the number shows here, and the link then opens them directly.
           badge: financeWaiting > 0 ? String(financeWaiting > 99 ? '99+' : financeWaiting) : undefined,
-          badgeTo: pendingPaymentCount > 0 ? '/admin/finance?section=payments' : '/admin/finance?section=wallet-topups',
+          badgeTo: '/admin/finance?section=wallets',
         },
         {
-          to: '/admin/issues', label: 'Business Issues', icon: AlertTriangle,
+          to: '/admin/issues', label: 'Business issues', icon: AlertTriangle,
           badge: openIssueCount > 0 ? String(openIssueCount > 99 ? '99+' : openIssueCount) : undefined,
         },
         { to: '/admin/whatsapp', label: 'WhatsApp', icon: MessageSquare },
@@ -80,13 +78,13 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
       ],
     },
     {
-      title: 'AUDIT & LOGS',
+      title: 'Audit',
       items: [
-        { to: '/admin/activity', label: 'Activity Logs', icon: History },
+        { to: '/admin/activity', label: 'Activity logs', icon: History },
       ],
     },
     {
-      title: 'SYSTEM',
+      title: 'System',
       items: [
         { to: '/admin/settings', label: 'Settings', icon: Settings },
       ],
@@ -103,41 +101,24 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
     }
   };
 
+  const name = currentUser?.name || 'Super Admin';
+  const email = currentUser?.email || '';
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join('') || 'SA';
 
   return (
     <aside
-      className={cn(
-        'w-64 bg-brand-navy text-white flex flex-col h-full border-r border-brand-navy-hover shrink-0 select-none',
-        className
-      )}
+      className={cn('w-64 bg-paper text-ink flex flex-col h-full border-r border-line shrink-0 select-none', className)}
+      aria-label="SuperAdmin navigation"
     >
-      {/* Brand Header */}
-      <div className="p-4 border-b border-white/10 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-brand-primary flex items-center justify-center text-white shadow-md shadow-brand-primary/20">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5 font-bold text-base tracking-tight text-white">
-              <span>OrderPilot</span>
-              <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-brand-primary/30 text-emerald-300 border border-brand-primary/40">
-                ADMIN
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 font-medium">Super Admin Console</p>
-          </div>
-        </div>
+      <div className="h-16 px-4 flex items-center gap-2.5 border-b border-line shrink-0">
+        <img src="/brand/logo.png" alt="OrderPilot" className="h-8 w-auto object-contain" />
+        <span className="text-xs font-medium text-ink-muted">Super admin</span>
       </div>
 
-      {/* Navigation Links */}
-      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {navSections.map((section, sIdx) => (
           <div key={sIdx} className="space-y-1">
-            {section.title && (
-              <div className="px-3 text-[10px] font-bold tracking-wider uppercase text-slate-400 mb-1.5">
-                {section.title}
-              </div>
-            )}
+            {section.title && <p className="px-3 mb-1.5 text-xs font-semibold text-ink-muted">{section.title}</p>}
             {section.items.map((item) => {
               const Icon = item.icon;
               return (
@@ -148,71 +129,73 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
                   onClick={onNavClick}
                   className={({ isActive }) =>
                     cn(
-                      'flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all duration-150',
+                      'flex min-h-11 items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors',
                       isActive
-                        ? 'bg-brand-primary text-white shadow-sm'
-                        : 'text-slate-300 hover:text-white hover:bg-white/10'
+                        ? 'bg-accent-soft font-semibold text-ink shadow-[inset_3px_0_0_var(--accent)]'
+                        : 'text-ink-muted hover:bg-counter hover:text-ink',
                     )
                   }
                 >
-                  <div className="flex items-center gap-2.5">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </div>
-                  {item.badge && (
-                    <span
-                      aria-label={`${item.badge} waiting`}
-                      className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/30 text-amber-300 border border-amber-400/30"
-                    >
-                      {item.badge}
-                    </span>
+                  {({ isActive }) => (
+                    <>
+                      <span className="flex items-center gap-3">
+                        <Icon className={cn('h-5 w-5 shrink-0', isActive ? 'text-accent' : 'text-ink-subtle')} aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </span>
+                      {item.badge && (
+                        <span
+                          aria-label={`${item.badge} waiting`}
+                          className="min-w-6 rounded-full bg-warning px-1.5 py-0.5 text-center text-xs font-semibold tabular-nums text-white"
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </>
                   )}
                 </NavLink>
               );
             })}
           </div>
         ))}
-      </div>
+      </nav>
 
-      {/* Bottom Profile Footer */}
-
-      <div className="p-3 border-t border-white/10 bg-black/20 relative">
-        <div
-          onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-          className="flex items-center justify-between p-2 rounded-lg hover:bg-white/10 cursor-pointer transition-colors"
+      <div className="relative border-t border-line p-3">
+        <button
+          type="button"
+          onClick={() => setProfileOpen((open) => !open)}
+          aria-expanded={profileOpen}
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg p-2 text-left hover:bg-counter"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-brand-primary/80 flex items-center justify-center text-xs font-bold text-white shrink-0 border border-emerald-400/40">
-              SA
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-white truncate">Super Admin</p>
-              <p className="text-[11px] text-slate-400 truncate">admin@orderpilot.pk</p>
-            </div>
-          </div>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-        </div>
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-semibold text-white">{initials}</span>
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold text-ink">{name}</span>
+              {email && <span className="block truncate text-xs text-ink-muted">{email}</span>}
+            </span>
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+        </button>
 
-        {/* Profile Dropdown */}
-        {profileDropdownOpen && (
-          <div className="absolute bottom-16 left-3 right-3 bg-brand-navy-light border border-white/10 rounded-xl p-2 shadow-xl space-y-1 z-50">
+        {profileOpen && (
+          <div className="absolute bottom-16 left-3 right-3 z-50 space-y-1 rounded-xl border border-line bg-paper p-1.5 shadow-raised">
             <button
+              type="button"
               onClick={() => {
-                setProfileDropdownOpen(false);
+                setProfileOpen(false);
                 navigate('/admin/settings');
               }}
-              className="w-full text-left px-3 py-1.5 rounded-lg text-xs font-medium text-slate-200 hover:bg-white/10 flex items-center gap-2"
+              className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-ink hover:bg-counter"
             >
-              <Settings className="w-3.5 h-3.5 text-slate-400" />
-              Platform Settings
+              <Settings className="h-4 w-4 text-ink-subtle" aria-hidden="true" />
+              Platform settings
             </button>
-            <div className="h-px bg-white/10 my-1" />
             <button
+              type="button"
               onClick={handleLogout}
-              className="w-full text-left px-3 py-1.5 rounded-lg text-xs font-medium text-rose-400 hover:bg-rose-500/10 flex items-center gap-2"
+              className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-danger hover:bg-danger-soft"
             >
-              <LogOut className="w-3.5 h-3.5 text-rose-400" />
-              Log Out
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              Log out
             </button>
           </div>
         )}

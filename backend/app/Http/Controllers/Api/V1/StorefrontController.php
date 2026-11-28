@@ -2,9 +2,14 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
+use App\Domain\CommercialBilling\Access\CommercialAccessPausedException;
+use App\Domain\CommercialBilling\Access\CommercialAccessPolicySettings;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
+use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\DealListPrice;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
 use App\Domain\Restaurant\Services\MenuCache;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
@@ -89,7 +94,8 @@ class StorefrontController extends Controller
 
         $profile = $profileService->resolve($business);
         $hours = $hoursService->resolve($business);
-        $payments = $paymentService->resolve($business);
+        // The web storefront sees only what the owner lets it sell online (the WhatsApp bot keeps using resolve()).
+        $payments = $paymentService->resolveForWeb($business);
 
         $meta = $business->metadata ?? [];
         $tableOrdering = $this->tableOrderingSettings($business);
@@ -127,11 +133,26 @@ class StorefrontController extends Controller
             'paymentMethods' => $payments['methods'],
             'paymentInstructions' => $payments['instructions'],
             'bankDetails' => $bankDetails,
+            'webOnlinePayments' => BusinessPaymentMethodService::webOnlinePaymentsEnabled($business),
             'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
             'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
+            'deliveryZones' => $this->publicDeliveryZones($meta['delivery_zones'] ?? null),
             'takeawayEnabled' => array_key_exists('takeaway_enabled', $meta)
                 ? (bool) $meta['takeaway_enabled']
                 : (array_key_exists('pickup_enabled', $meta) ? (bool) $meta['pickup_enabled'] : true),
+        ];
+        // Phase 7: the menu stays readable while online ordering is paused; the page can show a friendly message instead
+        // of failing at checkout. No billing detail is exposed.
+        $access = app(CommercialAccessLifecycle::class)->decide($business);
+        // A channel the SuperAdmin charges also needs wallet funds for an order (BusinessAccessPolicy::channelStatus); a free channel
+        // is never paused by an empty wallet. The guest only ever sees "paused", never why.
+        $payg = app(BusinessAccessPolicy::class);
+        $tableQrOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_TABLE_QR, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_TABLE_QR));
+        $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB));
+        $restaurant['onlineOrdering'] = [
+            'tableQr' => $tableQrOpen,
+            'web' => $webOpen,
+            'pausedMessage' => $tableQrOpen && $webOpen ? null : CommercialAccessPausedException::SAFE_MESSAGE,
         ];
 
         // 2-4. Categories, products and deals come from the shared menu cache; a menu change refreshes it.
@@ -355,6 +376,9 @@ class StorefrontController extends Controller
             if (empty($cartItem['menu_item_id']) && empty($cartItem['menu_deal_id'])) {
                 return ApiResponse::error('VALIDATION_ERROR', "Item at index {$idx} must have either menu_item_id or menu_deal_id", 422);
             }
+            if (! empty($cartItem['menu_item_id']) && ! empty($cartItem['menu_deal_id'])) {
+                return ApiResponse::error('VALIDATION_ERROR', "Item at index {$idx} must have exactly one of menu_item_id or menu_deal_id, not both", 422);
+            }
         }
 
         // 2. Resolve business
@@ -486,6 +510,8 @@ class StorefrontController extends Controller
 
                 // Genuinely NEW order: assert commercial intake allowed
                 $intakeGuard->assertIntakeAllowed($business, 'qr_menu');
+                // Phase 7: the commercial access policy may pause new QR orders (enforce mode only; existing orders are unaffected).
+                app(CommercialAccessLifecycle::class)->assertPublicOrderingAllowed($business, CommercialAccessPolicySettings::CHANNEL_TABLE_QR);
 
                 // Validate and price all items from DB
                 $orderItems = [];
@@ -543,6 +569,7 @@ class StorefrontController extends Controller
                             'menu_deal_id' => $deal->id,
                             'item_name_snapshot' => $deal->name,
                             'unit_price' => $dealPrice,
+                            'list_price' => DealListPrice::unit($deal, $dealPrice),
                             'quantity' => (int) $cartItem['quantity'],
                             'variant_name_snapshot' => null,
                             'variant_price_adjustment' => 0,
@@ -704,6 +731,10 @@ class StorefrontController extends Controller
                     ]));
                 }
 
+                // When the SuperAdmin charges dine-in for this restaurant, the commission is held now (supplemental orders of an
+                // open table visit included). A wallet that cannot cover it refuses the order as "online ordering paused".
+                $orderService->holdCommissionForPublicOrder($order);
+
                 // Update customer stats
                 if ($customerId) {
                     $cust = Customer::find($customerId);
@@ -715,6 +746,9 @@ class StorefrontController extends Controller
                 return $order;
             });
         } catch (\RuntimeException $e) {
+            if ($e instanceof CommercialAccessPausedException) {
+                return $this->onlineOrderingPaused($business);
+            }
             if ($e instanceof CommercialOrderRestrictedException || $e->getMessage() === CommercialOrderRestrictedException::ERROR_CODE || str_starts_with($e->getMessage(), CommercialOrderRestrictedException::ERROR_CODE)) {
                 return ApiResponse::error(
                     CommercialOrderRestrictedException::ERROR_CODE,
@@ -895,6 +929,12 @@ class StorefrontController extends Controller
      */
     public function orderStatus(Request $request, string $orderId): JsonResponse
     {
+        // Order ids are UUIDs. A malformed id (typo, truncated link) must answer 404 like any unknown order, not reach PostgreSQL,
+        // which rejects it with a uuid syntax error (a 500 and a false alert in the logs).
+        if (! \Illuminate\Support\Str::isUuid($orderId)) {
+            return ApiResponse::error('NOT_FOUND', 'Order not found', 404);
+        }
+
         $trackingToken = (string) $request->header('X-Order-Tracking-Token', '');
         $order = RestaurantOrder::where('id', $orderId)
             ->whereIn('source', ['qr_menu', 'web'])
@@ -911,12 +951,12 @@ class StorefrontController extends Controller
     /** Public delivery quote for a resolved storefront tenant. */
     public function deliveryQuote(Request $request, string $slug): JsonResponse
     {
-        $validator = Validator::make($request->all(), ['delivery_address' => 'required|string|max:500']);
+        $validator = Validator::make($request->all(), ['delivery_address' => 'required|string|max:500', 'area' => 'nullable|string|max:180']);
         if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
         if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         $input = $validator->validated();
-        $quote = app(DeliveryZoneService::class)->quote($business, $input['delivery_address']);
+        $quote = app(DeliveryZoneService::class)->quote($business, $input['delivery_address'], $input['area'] ?? null);
         if ($quote['fee'] === null) {
             return ApiResponse::error('DELIVERY_UNAVAILABLE', 'This address is outside the restaurant delivery area.', 422);
         }
@@ -944,7 +984,10 @@ class StorefrontController extends Controller
         ]);
         if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
         $data = $validator->validated();
-        foreach ($data['items'] as $item) if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
+        foreach ($data['items'] as $item) {
+            if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
+            if (! empty($item['menu_item_id']) && ! empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must be either a menu item or a deal, not both.', 422);
+        }
         if ($data['fulfillment_type'] === 'delivery' && trim((string) ($data['delivery_address'] ?? '')) === '') return ApiResponse::error('DELIVERY_ADDRESS_REQUIRED', 'Delivery address is required.', 422);
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
         if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
@@ -953,11 +996,14 @@ class StorefrontController extends Controller
         if (! $phone) return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid phone number.', 422);
         try { $payment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $data['payment_method']); }
         catch (\InvalidArgumentException $e) { return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable.', 422); }
-        // A public receipt submission endpoint does not exist. Do not accept a method that needs one.
-        if (($payment['requires_receipt'] ?? false) || ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
+        // Web orders take cash on delivery/pickup, or a manual online method (JazzCash, EasyPaisa, bank transfer) while the owner
+        // allows online payments on the web. An online order starts exactly like a WhatsApp one: awaiting_receipt.
+        $needsReceipt = (bool) ($payment['requires_receipt'] ?? false);
+        if ($needsReceipt && ! BusinessPaymentMethodService::webOnlinePaymentsEnabled($business)) return ApiResponse::error('PAYMENT_METHOD_INVALID', 'Online payment is not available for web orders at this restaurant. Please choose cash.', 422);
+        if (! $needsReceipt && ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
         try {
             $retry = false; $token = null;
-            $order = DB::transaction(function () use ($business, $data, $phone, $payment, &$retry, &$token) {
+            $order = DB::transaction(function () use ($business, $data, $phone, $payment, $needsReceipt, &$retry, &$token) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
                     $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
@@ -977,9 +1023,10 @@ class StorefrontController extends Controller
                     }
                 }
                 app(CommercialOrderIntakeGuard::class)->assertIntakeAllowed($business, 'web');
+                app(CommercialAccessLifecycle::class)->assertPublicOrderingAllowed($business, CommercialAccessPolicySettings::CHANNEL_WEB);
                 $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
                 if ($data['fulfillment_type'] === 'delivery') {
-                    $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address']);
+                    $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address'], $data['area'] ?? null);
                     if ($quote['fee'] === null || (isset($quote['is_eligible']) && $quote['is_eligible'] === false)) throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
                 }
                 [$items, $subtotal] = $this->priceWebOrderItems($business, $data['items']);
@@ -989,11 +1036,13 @@ class StorefrontController extends Controller
                 if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
                 $customer->save();
                 $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
-                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
                 foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
+                app(RestaurantOrderService::class)->holdCommissionForPublicOrder($order); // only when the web channel is charged; paused when the wallet cannot cover it
                 CustomerMetricsService::recalculate($customer); return $order;
             });
         } catch (CommercialOrderRestrictedException $e) { return ApiResponse::error(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE, 403); }
+        catch (CommercialAccessPausedException $e) { return $this->onlineOrderingPaused($business); }
         catch (\InvalidArgumentException $e) {
             if ($e->getMessage() === 'DELIVERY_DISABLED') {
                 return ApiResponse::error('DELIVERY_DISABLED', 'Delivery ordering is currently disabled for this restaurant.', 403);
@@ -1003,7 +1052,101 @@ class StorefrontController extends Controller
             }
             return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409);
         }
-        $order->load('items'); return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
+        $order->load('items', 'business');
+        $created = $this->transformPublicOrder($order, $token);
+        // Where to send the money, so the confirmation page can show it straight away (same shape as the status response).
+        $created['paymentInstructions'] = app(BusinessPaymentMethodService::class)->paymentInstructionsForOrder($order);
+        return ApiResponse::success($created, [], $retry ? 200 : 201);
+    }
+
+    /**
+     * Customer uploads the payment receipt (screenshot or PDF) for their own web order, authorised only by the order's
+     * tracking token. Same states as a WhatsApp receipt: awaiting_receipt or rejected -> verification_pending.
+     */
+    public function submitPaymentReceipt(Request $request, string $orderId): JsonResponse
+    {
+        $notFound = fn () => ApiResponse::error('NOT_FOUND', 'Order not found', 404);
+        if (! \Illuminate\Support\Str::isUuid($orderId)) {
+            return $notFound();
+        }
+
+        $trackingToken = (string) $request->header('X-Order-Tracking-Token', '');
+        $order = RestaurantOrder::where('id', $orderId)->where('source', 'web')->first();
+        if (! $order || ! OrderTrackingToken::matches($trackingToken, $order->tracking_token_hash)) {
+            return $notFound();
+        }
+
+        if ($refusal = $this->receiptStateRefusal($order)) {
+            return $refusal;
+        }
+
+        $file = $request->file('receipt');
+        $invalid = fn (string $why) => ApiResponse::error('RECEIPT_INVALID_FILE', $why, 422);
+        if (! $file instanceof \Illuminate\Http\UploadedFile || ! $file->isValid()) {
+            return $invalid('Please attach your payment receipt as a JPG, PNG, WebP or PDF file up to 5 MB.');
+        }
+        $maxBytes = 5 * 1024 * 1024;
+        if ((int) $file->getSize() > $maxBytes || (int) $file->getSize() === 0) {
+            return $invalid('The receipt must be a non-empty file of at most 5 MB.');
+        }
+        if (! in_array(strtolower((string) $file->getClientOriginalExtension()), ['jpg', 'jpeg', 'png', 'webp', 'pdf'], true)) {
+            return $invalid('The receipt must be a JPG, PNG, WebP or PDF file.');
+        }
+        $bytes = (string) file_get_contents($file->getRealPath());
+        $storage = app(\App\Services\PaymentReceiptStorageService::class);
+        // The real content decides, never the extension or the browser-declared type.
+        if (! in_array($storage->detectMimeFromSignature($bytes), \App\Services\PaymentReceiptStorageService::ALLOWED_MIME_TYPES, true)) {
+            return $invalid('The receipt must be a JPG, PNG, WebP or PDF file.');
+        }
+
+        try {
+            $stored = $storage->storeBytes($bytes, (string) $order->business_id, 'web_'.$order->id.'_'.\Illuminate\Support\Str::lower(\Illuminate\Support\Str::random(8)));
+        } catch (\InvalidArgumentException $e) {
+            return $invalid('The receipt must be a JPG, PNG, WebP or PDF file up to 5 MB.');
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Web receipt storage failed', ['order_id' => (string) $order->id, 'error' => class_basename($e)]);
+            return ApiResponse::error('RECEIPT_STORAGE_FAILED', 'We could not save your receipt. Please try again.', 500);
+        }
+
+        $refusal = null;
+        DB::transaction(function () use ($order, $stored, &$refusal) {
+            $locked = RestaurantOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($refusal = $this->receiptStateRefusal($locked)) {
+                return;
+            }
+            $locked->update([
+                'payment_receipt_path' => $stored['path'],
+                'payment_status' => 'verification_pending',
+                'payment_rejection_reason' => null,
+                'payment_rejected_at' => null,
+            ]);
+            app(\App\Domain\Restaurant\Services\RestaurantOrderActionService::class)
+                ->recordStatusEvent($locked, $locked->status, $locked->status, 'receipt_submitted', null, null, ['payment_status' => 'verification_pending', 'channel' => 'web']);
+        });
+        if ($refusal) {
+            return $refusal;
+        }
+
+        // `success` is kept alongside the usual `data` envelope because the storefront contract names it.
+        return response()->json(['success' => true, 'data' => ['paymentStatus' => 'verification_pending']]);
+    }
+
+    /** Why this order cannot take a receipt right now, or null when it can. */
+    private function receiptStateRefusal(RestaurantOrder $order): ?JsonResponse
+    {
+        if (! BusinessPaymentMethodService::requiresReceipt($order->payment_method)) {
+            return ApiResponse::error('RECEIPT_NOT_REQUIRED', 'This order is not paid online, so no receipt is needed.', 422);
+        }
+        if (! \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::isActive((string) $order->status)) {
+            return ApiResponse::error('ORDER_NOT_ACTIVE', 'This order is closed, so a receipt can no longer be sent.', 422);
+        }
+
+        return match ($order->payment_status) {
+            'awaiting_receipt', 'rejected' => null,
+            'verification_pending' => ApiResponse::error('RECEIPT_ALREADY_SUBMITTED', 'Your receipt was already sent and is being checked.', 422),
+            'paid', 'verified' => ApiResponse::error('PAYMENT_ALREADY_VERIFIED', 'Your payment has already been confirmed.', 422),
+            default => ApiResponse::error('RECEIPT_NOT_REQUIRED', 'A receipt cannot be sent for this order right now.', 422),
+        };
     }
 
     /** @return array{0: array<int, array<string,mixed>>, 1: float} */
@@ -1025,7 +1168,7 @@ class StorefrontController extends Controller
                 }
                 $price=(float)$deal->price; if (isset($cart['expected_unit_price']) && abs($price-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED');
                 $line=$price*(int)$cart['quantity']; $subtotal+=$line;
-                $items[]=['menu_item_id'=>null,'menu_deal_id'=>$deal->id,'item_name_snapshot'=>$deal->name,'unit_price'=>$price,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>null,'variant_price_adjustment'=>0,'add_ons_snapshot'=>null,'deal_snapshot'=>['id'=>$deal->id,'name'=>$deal->name,'price'=>$price,'items'=>$deal->items->map(fn($di)=>['item_name'=>$di->menuItem?->name,'quantity'=>(int)($di->quantity??1),'variant_name'=>$di->variant?->name,'special_instructions'=>$di->special_instructions])->values()->all()],'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line]; continue;
+                $items[]=['menu_item_id'=>null,'menu_deal_id'=>$deal->id,'item_name_snapshot'=>$deal->name,'unit_price'=>$price,'list_price'=>DealListPrice::unit($deal,$price),'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>null,'variant_price_adjustment'=>0,'add_ons_snapshot'=>null,'deal_snapshot'=>['id'=>$deal->id,'name'=>$deal->name,'price'=>$price,'items'=>$deal->items->map(fn($di)=>['item_name'=>$di->menuItem?->name,'quantity'=>(int)($di->quantity??1),'variant_name'=>$di->variant?->name,'special_instructions'=>$di->special_instructions])->values()->all()],'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line]; continue;
             }
             $menu = MenuItem::where('id',$cart['menu_item_id'])->where('business_id',$business->id)->where('is_available',true)->first();
             if (!$menu) throw new \InvalidArgumentException('CART_CHANGED'); $variants=$menu->variants()->get();
@@ -1528,6 +1671,14 @@ class StorefrontController extends Controller
     /**
      * Transform order for public (customer-facing) response.
      */
+    /** Phase 7: a friendly, customer-safe refusal (no billing detail) when the access policy pauses new public orders. */
+    private function onlineOrderingPaused(Business $business): JsonResponse
+    {
+        return ApiResponse::error(CommercialAccessPausedException::ERROR_CODE, CommercialAccessPausedException::SAFE_MESSAGE, 403, [
+            'restaurant_name' => (string) $business->name,
+        ]);
+    }
+
     private function transformPublicOrder(RestaurantOrder $order, ?string $trackingToken = null): array
     {
         $response = [
@@ -1637,6 +1788,48 @@ class StorefrontController extends Controller
             $response['area'] = $order->area;
         }
 
+        // Payment follow-up for the customer: why a receipt was refused, and where to pay while it is still owed.
+        $response['paymentRejectionReason'] = $order->payment_status === 'rejected' && trim((string) $order->payment_rejection_reason) !== ''
+            ? (string) $order->payment_rejection_reason : null;
+        $response['paymentInstructions'] = app(BusinessPaymentMethodService::class)->paymentInstructionsForOrder($order);
+
         return $response;
+    }
+
+    /**
+     * Public delivery-area list for the web menu: name, fee and minimum order only (never ids or keywords).
+     * Invalid entries are skipped, names are de-duplicated case-insensitively (first wins), capped at 100.
+     *
+     * @return list<array{name: string, fee: float, minOrder: float|null}>
+     */
+    private function publicDeliveryZones(mixed $zones): array
+    {
+        if (! is_array($zones)) {
+            return [];
+        }
+
+        $out = [];
+        $seen = [];
+        foreach ($zones as $zone) {
+            if (! is_array($zone) || ! is_string($zone['name'] ?? null) || ! is_numeric($zone['fee'] ?? null)) {
+                continue;
+            }
+            $name = trim($zone['name']);
+            $key = mb_strtolower($name);
+            if ($name === '' || isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out[] = [
+                'name' => $name,
+                'fee' => (float) $zone['fee'],
+                'minOrder' => is_numeric($zone['min_order'] ?? null) ? (float) $zone['min_order'] : null,
+            ];
+            if (count($out) >= 100) {
+                break;
+            }
+        }
+
+        return $out;
     }
 }

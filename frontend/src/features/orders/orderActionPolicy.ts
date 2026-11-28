@@ -1,4 +1,5 @@
 import { Order, OrderStatus } from '../../types';
+import { isWebScreenshotOrder } from './orderPresentation';
 
 export type OrderActionKey =
   | 'confirm'
@@ -74,6 +75,17 @@ export function canConfirmOrder(order: Partial<Order>, role?: string): { allowed
     return { allowed: false, reason: 'Only new or pending orders can be confirmed' };
   }
   if (isPaymentHold(order)) {
+    if (isWebScreenshotOrder(order)) {
+      if (order.paymentStatus === 'awaiting_receipt') {
+        return { allowed: false, reason: 'Waiting for the customer to send a payment screenshot. You can confirm after you verify it.' };
+      }
+      if (order.paymentStatus === 'verification_pending') {
+        return { allowed: false, reason: 'Check the payment screenshot and press Verify Payment first.' };
+      }
+      if (order.paymentStatus === 'rejected') {
+        return { allowed: false, reason: 'Payment was rejected. Waiting for the customer to send a new screenshot.' };
+      }
+    }
     if (order.paymentStatus === 'awaiting_receipt') {
       return { allowed: false, reason: 'Payment receipt must be uploaded and verified before confirmation' };
     }
@@ -143,12 +155,7 @@ export function canCompleteOrder(order: Partial<Order>, role?: string): { allowe
   if (isPaymentHold(order)) {
     return { allowed: false, reason: 'Payment hold must be resolved before completing' };
   }
-  if (isDineInUnpaidCash(order)) {
-    return {
-      allowed: false,
-      reason: 'Dine-in cash order must be paid before it can be completed',
-    };
-  }
+  // Dine-in cash is settled at table level: serving never waits for the cash.
   return { allowed: true };
 }
 
@@ -286,30 +293,22 @@ export function getOrderActions(
       }
 
       case 'ready': {
+        const comp = canCompleteOrder(order, role);
+        primaryAction = {
+          key: 'complete',
+          label: order.fulfillmentType === 'dine_in' || order.tableNumber ? 'Mark Served' : order.fulfillmentType === 'pickup' ? 'Mark Collected' : 'Mark Delivered',
+          variant: 'default',
+          disabled: !comp.allowed,
+          disabledReason: comp.reason,
+          requiresConfirmationModal: true,
+        };
         if (isDineInUnpaidCash(order)) {
-          // Canonical rule: Ready -> Mark Paid / Cash Collected -> Completed
-          primaryAction = {
+          // Optional: for guests who pay per order. Otherwise payment is collected for the whole table at the end.
+          secondaryActions.push({
             key: 'settle_cash',
             label: 'Mark Paid / Cash Collected',
             variant: 'success',
-          };
-          secondaryActions.push({
-            key: 'complete',
-            label: 'Complete Order',
-            variant: 'default',
-            disabled: true,
-            disabledReason: 'Payment must be collected before completing Dine-In cash order',
           });
-        } else {
-          const comp = canCompleteOrder(order, role);
-          primaryAction = {
-            key: 'complete',
-            label: order.fulfillmentType === 'dine_in' ? 'Mark Served' : order.fulfillmentType === 'pickup' ? 'Mark Collected' : 'Mark Delivered',
-            variant: 'default',
-            disabled: !comp.allowed,
-            disabledReason: comp.reason,
-            requiresConfirmationModal: true,
-          };
         }
         break;
       }

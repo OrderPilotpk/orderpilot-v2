@@ -68,10 +68,10 @@ function setup(dineInEnabled: boolean) {
 
 async function openTableTab() {
   renderSettings();
-  const tab = await screen.findByRole('tab', { name: 'Table QR Ordering' });
+  const tab = await screen.findByRole('tab', { name: 'Table QR ordering' });
   fireEvent.mouseDown(tab);
   fireEvent.click(tab);
-  await screen.findByText('Enable Table QR Ordering System');
+  await screen.findByText('Turn on table QR ordering');
 }
 
 describe('Table QR tab warns when Dine-In is off', () => {

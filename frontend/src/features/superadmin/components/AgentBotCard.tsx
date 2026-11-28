@@ -51,7 +51,7 @@ export function AgentBotCard({ info, onChange }: Props) {
   ];
 
   return (
-    <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-3" data-testid="agent-bot-card">
+    <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-3" data-testid="agent-bot-card">
       <div className="flex items-start gap-3 border-b border-brand-border/60 pb-3">
         <div className="mt-0.5 rounded-lg bg-brand-primary/10 p-2 text-brand-primary">
           <Bot className="h-4 w-4" />
@@ -65,14 +65,14 @@ export function AgentBotCard({ info, onChange }: Props) {
       </div>
 
       {!info.kernel_available && (
-        <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">
+        <p className="rounded-lg bg-warning-soft p-2 text-xs text-warning">
           The new assistant is not available on this server, so the older one answers everyone.
         </p>
       )}
 
       <p className="text-sm text-brand-navy">
         Right now this restaurant uses the{' '}
-        <span className={cn('font-bold', info.uses_new_assistant ? 'text-emerald-700' : 'text-slate-700')}>
+        <span className={cn('font-bold', info.uses_new_assistant ? 'text-accent-strong' : 'text-ink')}>
           {info.uses_new_assistant ? 'new assistant' : 'older assistant'}
         </span>
         .

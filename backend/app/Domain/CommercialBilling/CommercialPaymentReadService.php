@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Domain\CommercialBilling;
+use App\Support\LikeSearch;
 
 use App\Models\Business;
 use App\Models\CommercialPayment;
@@ -69,11 +70,11 @@ final class CommercialPaymentReadService
             $query->where('submitted_at', '<=', $filters['submitted_to']);
         }
         if (! empty($filters['search'])) {
-            $term = '%'.strtolower($filters['search']).'%';
+            $term = LikeSearch::contains(strtolower($filters['search']));
             $query->where(function ($nested) use ($term): void {
-                $nested->whereRaw('LOWER(commercial_payments.external_reference) LIKE ?', [$term])
-                    ->orWhereRaw('LOWER(CAST(commercial_payments.id AS TEXT)) LIKE ?', [$term])
-                    ->orWhereHas('business', fn ($business) => $business->whereRaw('LOWER(name) LIKE ?', [$term]));
+                $nested->whereRaw("LOWER(commercial_payments.external_reference) LIKE ? ESCAPE '!'", [$term])
+                    ->orWhereRaw("LOWER(CAST(commercial_payments.id AS TEXT)) LIKE ? ESCAPE '!'", [$term])
+                    ->orWhereHas('business', fn ($business) => $business->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$term]));
             });
         }
     }

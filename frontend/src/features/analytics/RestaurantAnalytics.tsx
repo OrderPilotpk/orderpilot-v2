@@ -1,51 +1,36 @@
+import type { ReactNode } from 'react';
 import { useAnalytics } from '../../hooks/useAnalytics';
-import { KPIStatCard } from '../../components/shared/KPIStatCard';
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
-import { formatPKR } from '../../lib/utils';
+import { formatPKR, cn } from '../../lib/utils';
+import { Loader2, RefreshCw } from 'lucide-react';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import {
-  Banknote,
-  ShoppingBag,
-  Sparkles,
-  TrendingUp,
-  Clock,
-  AlertCircle,
-  Lock,
-  RefreshCw,
-  Inbox,
-  BarChart3,
-  PieChart as PieChartIcon,
-} from 'lucide-react';
-import {
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from 'recharts';
+  assistantSentence,
+  assistantShare,
+  averageOrder,
+  comparisonNote,
+  periodPhrase,
+  periodTitle,
+  smallSampleNote,
+} from './analyticsModel';
 
+/**
+ * How the restaurant is doing in the chosen period. Plain figures that say what they count, one chart (orders over time), and
+ * ranked lists for channels and dishes. A rate or comparison appears only when there is something real behind it.
+ */
 export function RestaurantAnalytics() {
-  const { data, isLoading, error, refetch, filter } = useAnalytics(undefined, { pollingInterval: 30000 });
+  const { data, isLoading, error, refetch, filter, roleForbidden } = useAnalytics(undefined, { pollingInterval: 30000 });
 
-  // 1. Loading State
   if (isLoading) {
     return (
-      <div className="h-96 flex flex-col items-center justify-center text-slate-400 text-sm gap-3">
-        <RefreshCw className="w-6 h-6 animate-spin text-emerald-600" />
-        <p className="font-medium text-slate-500">Loading operational analytics...</p>
+      <div className="flex h-80 items-center justify-center gap-2 text-sm text-ink-muted" role="status" data-testid="analytics-loading">
+        <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+        Loading analytics
       </div>
     );
   }
 
-  // 2. Error States
-  const isForbidden = Boolean(
+  const isForbidden = roleForbidden || Boolean(
     error &&
     ((error as any)?.status === 403 ||
      (error as any)?.response?.status === 403 ||
@@ -56,381 +41,226 @@ export function RestaurantAnalytics() {
 
   if (isForbidden) {
     return (
-      <div className="p-8 sm:p-12 text-center bg-white rounded-2xl border border-slate-200 shadow-xs max-w-xl mx-auto my-12 space-y-4">
-        <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center mx-auto border border-amber-200">
-          <Lock className="w-6 h-6" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Permission Denied</h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Your role does not have permission to view financial and operational analytics for this workspace.
-          </p>
-        </div>
+      <div className="mx-auto my-12 max-w-xl space-y-2 rounded-xl border border-line bg-paper p-8 text-center" data-testid="analytics-forbidden">
+        <h1 className="text-lg font-semibold text-ink">You cannot see analytics</h1>
+        <p className="text-sm text-ink-muted">Your role does not include sales and performance figures. Ask the restaurant owner for access.</p>
       </div>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="p-8 sm:p-12 text-center bg-white rounded-2xl border border-rose-200 shadow-xs max-w-xl mx-auto my-12 space-y-4">
-        <div className="w-12 h-12 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto border border-rose-200">
-          <AlertCircle className="w-6 h-6" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">Failed to Load Analytics</h2>
-          <p className="text-sm text-slate-500 mt-1">
-            An error occurred while calculating restaurant metrics. Please verify your connection and try again.
-          </p>
-        </div>
-        <Button
-          onClick={() => refetch()}
-          variant="outline"
-          className="gap-2 rounded-xl text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="w-4 h-4" />
-          <span>Retry</span>
+      <div className="mx-auto my-12 max-w-xl space-y-3 rounded-xl border border-danger/30 bg-paper p-8 text-center" role="alert" data-testid="analytics-error">
+        <h1 className="text-lg font-semibold text-ink">Analytics could not be loaded</h1>
+        <p className="text-sm text-ink-muted">Check your connection, then try again.</p>
+        <Button onClick={() => refetch()} variant="outline">
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          Try again
         </Button>
       </div>
     );
   }
 
   const preset = filter?.preset || 'today';
+  const period = periodPhrase(preset);
   const ordersCount = data.ordersToday ?? 0;
   const revenueAmount = data.revenueToday ?? 0;
   const settledCount = data.settledOrdersCount ?? data.settled_orders_count ?? 0;
-  const avgOrderValue = settledCount > 0 ? Math.round(revenueAmount / settledCount) : null;
+  const completed = data.deliveredToday ?? data.completedToday ?? null;
+  const inProgress = data.activeOrders ?? null;
+  const avgOrder = averageOrder(revenueAmount, settledCount);
 
-  const getRevenueTitle = () => {
-    switch (preset) {
-      case 'today': return 'Daily Revenue';
-      case 'yesterday': return "Yesterday's Revenue";
-      case '7days': return 'Revenue (7 Days)';
-      case '30days': return 'Revenue (30 Days)';
-      case 'thisMonth': return 'Revenue (This Month)';
-      case 'all': return 'All-Time Revenue';
-      default: return 'Period Revenue';
-    }
-  };
-
-  const getOrdersTitle = () => {
-    switch (preset) {
-      case 'today': return 'Total Orders Today';
-      case 'yesterday': return 'Total Orders Yesterday';
-      case '7days': return 'Total Orders (7 Days)';
-      case '30days': return 'Total Orders (30 Days)';
-      case 'thisMonth': return 'Total Orders (This Month)';
-      case 'all': return 'All-Time Orders';
-      default: return 'Period Orders';
-    }
-  };
-
-  const getCompareSubtitle = () => {
-    switch (preset) {
-      case 'today': return 'vs yesterday';
-      case 'yesterday': return 'vs day before';
-      case '7days': return 'vs prev 7 days';
-      case '30days': return 'vs prev 30 days';
-      case 'thisMonth': return 'vs last month';
-      default: return 'vs prev period';
-    }
-  };
-
-  const getTrendTitle = () => {
-    switch (preset) {
-      case 'today': return 'Orders & Revenue Trend Today';
-      case 'yesterday': return 'Orders & Revenue Trend Yesterday';
-      case '7days': return 'Orders & Revenue Trend (Last 7 Days)';
-      case '30days': return 'Orders & Revenue Trend (Last 30 Days)';
-      case 'thisMonth': return 'Orders & Revenue Trend (This Month)';
-      default: return 'Orders & Revenue Trend';
-    }
-  };
-
-  const getTopItemsTitle = () => {
-    switch (preset) {
-      case 'today': return 'Top Selling Menu Items Today';
-      case 'yesterday': return 'Top Selling Menu Items Yesterday';
-      case '7days': return 'Top Selling Menu Items (7 Days)';
-      case '30days': return 'Top Selling Menu Items (30 Days)';
-      case 'thisMonth': return 'Top Selling Menu Items (This Month)';
-      default: return 'Top Selling Menu Items';
-    }
-  };
-
-  // Truthful growth formatting
-  const formatChangeBadge = (
-    changePct: number | null | undefined,
-    state?: string,
-    yesterdayVal: number = 0,
-    todayVal: number = 0
-  ): { text: string; type: 'positive' | 'negative' | 'neutral' } => {
-    if (state === 'new_activity' || (yesterdayVal === 0 && todayVal > 0)) {
-      return { text: 'New activity', type: 'positive' };
-    }
-    if (changePct === null || changePct === undefined || state === 'zero_activity') {
-      return { text: '0%', type: 'neutral' };
-    }
-    if (changePct > 0) {
-      return { text: `+${changePct}%`, type: 'positive' };
-    }
-    if (changePct < 0) {
-      return { text: `${changePct}%`, type: 'negative' };
-    }
-    return { text: '0%', type: 'neutral' };
-  };
-
-  const revenueGrowthBadge = formatChangeBadge(
+  const salesNote = comparisonNote(
     data.revenueChangePct ?? data.revenue_today?.change_pct,
     data.revenueState ?? data.revenue_today?.state,
-    data.revenueYesterday ?? 0,
-    data.revenueToday ?? 0
+    preset,
+    { up: 'higher', down: 'lower' },
+  );
+  const ordersNote = comparisonNote(
+    data.ordersChangePct ?? data.orders_today?.change_pct,
+    data.ordersState ?? data.orders_today?.state,
+    preset,
   );
 
-  const hasTimelineActivity = Array.isArray(data.ordersOverTime) && data.ordersOverTime.some((t) => t.orders > 0 || t.revenue > 0);
-  const hasChannelSplit = Array.isArray(data.channelSplit) && data.channelSplit.length > 0 && data.channelSplit.some((c) => c.percentage > 0 || (c.count ?? 0) > 0);
-  const hasTopItems = Array.isArray(data.topItems) && data.topItems.length > 0;
+  const share = assistantShare(data.aiHandledPercentage, data.humanTakeoverPercentage);
+  const timeline = Array.isArray(data.ordersOverTime) ? data.ordersOverTime : [];
+  const hasTimelineActivity = timeline.some((t) => t.orders > 0 || t.revenue > 0);
+  const channels = Array.isArray(data.channelSplit)
+    ? [...data.channelSplit].filter((c) => (c.count ?? 0) > 0 || c.percentage > 0).sort((a, b) => (b.count ?? b.percentage) - (a.count ?? a.percentage))
+    : [];
+  const topItems = Array.isArray(data.topItems) ? data.topItems.filter((i) => i.count > 0) : [];
+  const hourly = preset === 'today' || preset === 'yesterday';
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
+    <div className="space-y-6" data-testid="analytics-page">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-          Operational Analytics
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Financially settled order performance, period revenue, and WhatsApp AI autonomy.
+        <h1 className="text-2xl font-bold text-ink sm:text-3xl">Analytics</h1>
+        <p className="mt-1 text-sm text-ink-muted">
+          {periodTitle(preset)}. Change the period with the date control at the top of the page.
         </p>
       </div>
 
-      {/* 4 KPI Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPIStatCard
-          title={getRevenueTitle()}
-          value={formatPKR(revenueAmount)}
-          change={revenueGrowthBadge.text}
-          changeType={revenueGrowthBadge.type}
-          subtitle={getCompareSubtitle()}
-          icon={Banknote}
-          iconColor="text-[#16A34A]"
-        />
-        <KPIStatCard
-          title={getOrdersTitle()}
-          value={`${ordersCount} Orders`}
-          change={`${data.activeOrders ?? 0} active backlog`}
-          changeType="neutral"
-          subtitle={`${data.deliveredToday ?? data.completedToday ?? 0} completed in period`}
-          icon={ShoppingBag}
-          iconColor="text-blue-600"
-        />
-        <KPIStatCard
-          title="Average Order Value"
-          value={avgOrderValue !== null ? formatPKR(avgOrderValue) : 'N/A'}
-          change={revenueGrowthBadge.text}
-          changeType={revenueGrowthBadge.type}
-          subtitle="AOV in period"
-          icon={TrendingUp}
-          iconColor="text-amber-500"
-        />
-        <KPIStatCard
-          title="AI Automation Rate"
-          value={data.aiHandledPercentage !== null && data.aiHandledPercentage !== undefined ? `${data.aiHandledPercentage}%` : 'N/A'}
-          change={data.humanTakeoverPercentage !== null && data.humanTakeoverPercentage !== undefined ? `${data.humanTakeoverPercentage}% Takeover` : 'No active chats'}
-          changeType={data.aiHandledPercentage !== null ? 'positive' : 'neutral'}
-          subtitle={`${data.totalConversations ?? 0} WhatsApp sessions`}
-          icon={Sparkles}
-          iconColor="text-purple-600"
-        />
+      {/* The figures, each saying what it counts */}
+      <section aria-label="Summary" className="rounded-xl border border-line bg-paper p-4 sm:p-6" data-testid="analytics-summary">
+        <dl className="grid grid-cols-1 divide-y divide-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <Figure
+            lead
+            label="Sales"
+            value={formatPKR(revenueAmount)}
+            note={salesNote ? `${salesNote}. Settled orders only.` : `From settled orders ${period}.`}
+            testId="analytics-sales"
+          />
+          <Figure
+            label="Orders"
+            value={ordersCount}
+            note={
+              [
+                ordersNote,
+                typeof completed === 'number' ? `${completed} completed` : null,
+                typeof inProgress === 'number' ? `${inProgress} in progress now` : null,
+              ].filter(Boolean).join(' · ') || null
+            }
+            testId="analytics-orders"
+          />
+          <Figure
+            label="Average order"
+            value={avgOrder !== null ? formatPKR(avgOrder) : '—'}
+            note={avgOrder !== null ? `Across ${settledCount} settled ${settledCount === 1 ? 'order' : 'orders'}.` : 'No settled orders yet, so there is no average.'}
+            testId="analytics-average"
+          />
+        </dl>
+        {typeof data.avgFulfillmentMinutes === 'number' && (
+          <p className="mt-4 border-t border-line pt-3 text-sm text-ink-muted" data-testid="analytics-kitchen-time">
+            Orders took <span className="font-semibold tabular-nums text-ink">{data.avgFulfillmentMinutes} minutes</span> on average from being placed to being completed.
+          </p>
+        )}
+      </section>
+
+      {/* The one chart: orders over time */}
+      <Panel
+        title={hourly ? 'Orders by hour' : 'Orders by day'}
+        description={hasTimelineActivity ? `How many orders came in ${period}. Hover or tap a bar for its sales.` : `How many orders came in ${period}.`}
+        testId="analytics-orders-chart"
+      >
+        {!hasTimelineActivity ? (
+          <Empty testId="analytics-orders-empty">
+            No orders {period}. Orders from WhatsApp, the web menu and table QR appear here as they come in. Try a longer period with the date control.
+          </Empty>
+        ) : (
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={timeline} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                <CartesianGrid vertical={false} stroke="var(--line)" />
+                <XAxis dataKey="time" stroke="var(--ink-subtle)" fontSize={12} tickLine={false} axisLine={{ stroke: 'var(--line)' }} />
+                <YAxis allowDecimals={false} stroke="var(--ink-subtle)" fontSize={12} tickLine={false} axisLine={false} />
+                <Tooltip
+                  cursor={{ fill: 'var(--counter)' }}
+                  contentStyle={{ backgroundColor: 'var(--paper)', borderRadius: 8, border: '1px solid var(--line)', fontSize: 14 }}
+                  formatter={(value: any, _name: string, item: any) => [
+                    `${value} ${Number(value) === 1 ? 'order' : 'orders'} · ${formatPKR(Number(item?.payload?.revenue ?? 0))}`,
+                    'Orders',
+                  ]}
+                />
+                <Bar dataKey="orders" fill="var(--accent)" radius={[4, 4, 0, 0]} maxBarSize={40} isAnimationActive={false} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </Panel>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Where orders came from: a ranked list, not a donut */}
+        <Panel title="Where orders came from" description={`Share of orders ${period}, by channel.`} testId="analytics-channels">
+          {channels.length === 0 ? (
+            <Empty testId="analytics-channels-empty">No orders {period}, so there is nothing to split by channel yet.</Empty>
+          ) : (
+            <ul className="space-y-3">
+              {channels.map((ch) => (
+                <li key={ch.channel}>
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="font-medium text-ink">{ch.channel}</span>
+                    <span className="tabular-nums text-ink-muted">
+                      {typeof ch.count === 'number' && <span className="font-semibold text-ink">{ch.count}</span>}
+                      {typeof ch.count === 'number' ? ` · ${ch.percentage}%` : `${ch.percentage}%`}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 rounded-full bg-counter" aria-hidden="true">
+                    <div className="h-2 rounded-full bg-accent" style={{ width: `${Math.max(0, Math.min(100, ch.percentage))}%` }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        {/* Who answered WhatsApp: one honest sentence, one bar */}
+        <Panel title="WhatsApp replies" description={`Who answered customers ${period}.`} testId="analytics-assistant">
+          <p className="text-sm text-ink" data-testid="analytics-assistant-sentence">
+            {assistantSentence(share, data.totalConversations, preset)}
+          </p>
+          {share && (
+            <>
+              <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-counter" aria-hidden="true" data-testid="analytics-assistant-bar">
+                <div className="h-2 bg-accent" style={{ width: `${share.assistant}%` }} />
+                <div className="h-2 bg-ink-subtle" style={{ width: `${share.staff}%` }} />
+              </div>
+              <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                <div className="flex items-center gap-2"><dt className="flex items-center gap-2 text-ink-muted"><span className="h-2.5 w-2.5 rounded-full bg-accent" aria-hidden="true" />Assistant alone</dt><dd className="font-semibold tabular-nums text-ink">{share.assistant}%</dd></div>
+                <div className="flex items-center gap-2"><dt className="flex items-center gap-2 text-ink-muted"><span className="h-2.5 w-2.5 rounded-full bg-ink-subtle" aria-hidden="true" />Staff replied</dt><dd className="font-semibold tabular-nums text-ink">{share.staff}%</dd></div>
+              </dl>
+              {smallSampleNote(data.totalConversations) && (
+                <p className="mt-2 text-sm text-ink-muted" data-testid="analytics-small-sample">{smallSampleNote(data.totalConversations)}</p>
+              )}
+            </>
+          )}
+        </Panel>
       </div>
 
-      {/* Secondary Metric Highlight: Fulfillment Time */}
-      {data.avgFulfillmentMinutes !== null && data.avgFulfillmentMinutes !== undefined && (
-        <div className="flex items-center gap-3 px-4 py-3 bg-emerald-50/60 border border-emerald-200/70 rounded-2xl text-xs text-emerald-900">
-          <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
-          <span className="font-semibold">Average Kitchen Fulfillment Time:</span>
-          <span>{data.avgFulfillmentMinutes} minutes from placement to completion in this period.</span>
-        </div>
-      )}
-
-      {/* Recharts Charts Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Orders Over Time (Line Chart) */}
-        <Card className="lg:col-span-7 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-          <CardHeader className="p-6 pb-2">
-            <CardTitle className="text-base sm:text-lg font-bold text-slate-900">{getTrendTitle()}</CardTitle>
-            <p className="text-sm text-slate-500 mt-0.5">
-              {preset === 'today' || preset === 'yesterday'
-                ? 'Hourly order and revenue breakdown'
-                : 'Timeline order and revenue breakdown'}
-            </p>
-          </CardHeader>
-          <CardContent className="p-6 pt-4">
-            {!hasTimelineActivity ? (
-              <div className="h-72 w-full flex flex-col items-center justify-center text-slate-400 text-xs gap-2 border border-dashed border-slate-100 rounded-xl">
-                <BarChart3 className="w-8 h-8 text-slate-300" />
-                <p>No order or revenue activity recorded in this time period.</p>
-              </div>
-            ) : (
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={data.ordersOverTime}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
-                    <XAxis
-                      dataKey="time"
-                      stroke="#94A3B8"
-                      fontSize={12}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      stroke="#94A3B8"
-                      fontSize={12}
-                      tickLine={false}
-                      axisLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#FFFFFF',
-                        borderRadius: '12px',
-                        border: '1px solid #E2E8F0',
-                        boxShadow: '0 4px 6px -2px rgba(16, 24, 40, 0.08)',
-                        fontSize: '12px',
-                      }}
-                      formatter={(value: any, name: string) => [
-                        name === 'revenue' ? formatPKR(Number(value)) : `${value} orders`,
-                        name === 'revenue' ? 'Revenue' : 'Orders',
-                      ]}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="orders"
-                      stroke="#16A34A"
-                      strokeWidth={3}
-                      dot={{ fill: '#16A34A', r: 4 }}
-                      activeDot={{ r: 6 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Right: Channel Split (Donut Chart) */}
-        <Card className="lg:col-span-5 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-          <CardHeader className="p-6 pb-2">
-            <CardTitle className="text-base sm:text-lg font-bold text-slate-900">Order Channel Split</CardTitle>
-            <p className="text-sm text-slate-500 mt-0.5">
-              WhatsApp, QR Menu, Web Storefront & Manual POS
-            </p>
-          </CardHeader>
-          <CardContent className="p-6 pt-4 flex flex-col items-center justify-center">
-            {!hasChannelSplit ? (
-              <div className="h-56 w-full flex flex-col items-center justify-center text-slate-400 text-xs gap-2 border border-dashed border-slate-100 rounded-xl">
-                <PieChartIcon className="w-8 h-8 text-slate-300" />
-                <p>No channel order data in this period.</p>
-              </div>
-            ) : (
-              <>
-                <div className="h-56 w-full flex items-center justify-center">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={data.channelSplit}
-                        dataKey="percentage"
-                        nameKey="channel"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={55}
-                        outerRadius={80}
-                        paddingAngle={4}
-                      >
-                        {data.channelSplit.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        formatter={(value: any) => [`${value}%`, 'Share']}
-                        contentStyle={{
-                          borderRadius: '8px',
-                          border: '1px solid #E2E8F0',
-                          fontSize: '12px',
-                        }}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-
-                <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 pt-3 border-t border-slate-100 text-center text-xs">
-                  {data.channelSplit.map((ch) => (
-                    <div key={ch.channel}>
-                      <div className="flex items-center justify-center gap-1.5 mb-1">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: ch.color }}
-                        />
-                        <span className="font-bold text-slate-900">{ch.percentage}%</span>
-                      </div>
-                      <span className="text-[10px] text-slate-400 block truncate">
-                        {ch.channel}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Bottom: Top Selling Menu Items (Horizontal Bar Chart) */}
-        <Card className="lg:col-span-12 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-          <CardHeader className="p-6 pb-2">
-            <CardTitle className="text-base sm:text-lg font-bold text-slate-900">{getTopItemsTitle()}</CardTitle>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Volume and revenue generated by best-performing dishes in period
-            </p>
-          </CardHeader>
-          <CardContent className="p-6 pt-4">
-            {!hasTopItems ? (
-              <div className="h-48 w-full flex flex-col items-center justify-center text-slate-400 text-xs gap-2 border border-dashed border-slate-100 rounded-xl">
-                <Inbox className="w-8 h-8 text-slate-300" />
-                <p>No menu item sales recorded in this time period.</p>
-              </div>
-            ) : (
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={data.topItems}
-                    layout="vertical"
-                    margin={{ left: 40, right: 20, top: 10, bottom: 10 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" horizontal={false} />
-                    <XAxis type="number" stroke="#94A3B8" fontSize={12} tickLine={false} />
-                    <YAxis
-                      dataKey="name"
-                      type="category"
-                      stroke="#1E293B"
-                      fontSize={12}
-                      tickLine={false}
-                      width={180}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: '8px',
-                        border: '1px solid #E2E8F0',
-                        fontSize: '12px',
-                      }}
-                      formatter={(value: any, name: string) => [
-                        name === 'revenue' ? formatPKR(Number(value)) : `${value} sold`,
-                        name === 'revenue' ? 'Revenue' : 'Units Sold',
-                      ]}
-                    />
-                    <Bar dataKey="count" fill="#16A34A" radius={[0, 6, 6, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      {/* Best-selling dishes: a ranked list with their numbers */}
+      <Panel title="Best-selling dishes" description={`Units sold and sales ${period}.`} testId="analytics-top-items">
+        {topItems.length === 0 ? (
+          <Empty testId="analytics-top-items-empty">No dishes sold {period}. Once orders come in, your best sellers are listed here.</Empty>
+        ) : (
+          <ol className="divide-y divide-line">
+            {topItems.map((item, index) => (
+              <li key={item.name} className="flex items-baseline gap-3 py-2.5 text-sm">
+                <span className="w-6 shrink-0 tabular-nums text-ink-subtle">{index + 1}</span>
+                <span className="min-w-0 flex-1 break-words font-medium text-ink">{item.name}</span>
+                <span className="whitespace-nowrap tabular-nums text-ink-muted">{item.count} sold</span>
+                <span className="w-28 whitespace-nowrap text-right font-semibold tabular-nums text-ink">{formatPKR(item.revenue)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Panel>
     </div>
+  );
+}
+
+function Panel({ title, description, children, testId }: { title: string; description: string; children: ReactNode; testId: string }) {
+  return (
+    <section className="rounded-xl border border-line bg-paper p-4 sm:p-6" aria-label={title} data-testid={testId}>
+      <h2 className="text-lg font-semibold text-ink">{title}</h2>
+      <p className="mb-4 mt-0.5 text-sm text-ink-muted">{description}</p>
+      {children}
+    </section>
+  );
+}
+
+function Figure({ label, value, note, testId, lead = false }: { label: string; value: ReactNode; note?: string | null; testId: string; lead?: boolean }) {
+  return (
+    <div className="min-w-0 px-0 py-3 first:pt-0 sm:px-6 sm:py-0 sm:first:pl-0 sm:last:pr-0">
+      <dt className="text-sm text-ink-muted">{label}</dt>
+      <dd className={cn('mt-1 font-bold tabular-nums text-ink', lead ? 'text-3xl' : 'text-2xl')} data-testid={testId}>{value}</dd>
+      {note && <dd className="mt-1 text-sm text-ink-muted" data-testid={`${testId}-note`}>{note}</dd>}
+    </div>
+  );
+}
+
+function Empty({ children, testId }: { children: ReactNode; testId: string }) {
+  return (
+    <p className="rounded-lg border border-dashed border-line-strong px-4 py-8 text-center text-sm text-ink-muted" data-testid={testId}>
+      {children}
+    </p>
   );
 }

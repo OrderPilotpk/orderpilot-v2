@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
 import { validatePassword } from '../../lib/validations';
+import { roleLabel } from '../../lib/roleAccess';
 import { isValidTableIdentifier, TABLE_IDENTIFIER_ERROR } from '../../lib/tableIdentifier';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
@@ -43,8 +44,12 @@ import {
   Sparkles,
   Globe2,
   Unlink,
+  ArrowLeft,
+  Search,
 } from 'lucide-react';
 import { ConfirmModal } from '../../components/ui/confirm-modal';
+import { filterSettingsSections } from './settingsSearch';
+import { cn } from '../../lib/utils';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
@@ -65,6 +70,22 @@ import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingModeSwitch } from './components/BillingModeSwitch';
 import { DeliveryZonesManager } from './components/DeliveryZonesManager';
 import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
+import { readWebOnlinePayments, webMenuSummary, writeWebOnlinePayments } from './webPayments';
+
+/**
+ * The AI status badge text, from the reason Laravel reported (Phase 6). A PAYG restaurant has no plan: its AI is a core feature,
+ * and after the trial only the wallet pauses new paid AI orders, which is said as such (never "plan not configured").
+ */
+export function aiStatusLabel(reason: string | null, hasPlan: boolean, entitled: boolean, requestedOn: boolean): string {
+  if (reason === 'PREPAID_TOP_UP_REQUIRED') return 'Paused — Top up your wallet to resume new AI orders';
+  if (reason === 'PRICING_UNAVAILABLE') return 'Paused — Commission terms unavailable, contact OrderPilot support';
+  if (reason === 'ADMIN_OVERRIDE_DISABLED') return 'Disabled by Admin Override';
+  if (reason === 'ACCOUNT_NOT_OPERATIONAL') return 'Unavailable — Account not active';
+  if (reason === 'PLAN_NOT_CONFIGURED' || (!reason && !hasPlan && !entitled)) return 'Unavailable — Plan not configured';
+  if (reason === 'FEATURE_NOT_ENTITLED' || !entitled) return 'Unavailable — Feature not entitled';
+  if (!requestedOn || reason === 'AI_REQUESTED_DISABLED') return 'Turned Off';
+  return 'Unavailable';
+}
 
 export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -74,7 +95,9 @@ export function SettingsPage() {
   const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   // The old link target ?tab=billing is the billing tab (billing_usage); anyone who cannot see billing lands on the profile.
   const normalizedTab = requestedTab === 'billing' ? 'billing_usage' : requestedTab;
-  const activeTab = requestedTab === 'usage_api' || (normalizedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : normalizedTab;
+  // Restaurants have Wallet & Billing as their own page (/billing); the Settings tab remains only for the other business types.
+  const billingHasOwnPage = currentWorkspace.vertical === 'restaurant';
+  const activeTab = requestedTab === 'usage_api' || (normalizedTab === 'billing_usage' && (!canViewCommercialBilling || billingHasOwnPage)) ? 'profile' : normalizedTab;
   const queryClient = useQueryClient();
   const {
     connection,
@@ -220,7 +243,7 @@ export function SettingsPage() {
     }, [url]);
 
     if (!dataUrl) {
-      return <div className="w-36 h-36 flex items-center justify-center text-xs text-slate-400">Preparing QR…</div>;
+      return <div className="w-36 h-36 flex items-center justify-center text-sm text-ink-subtle">Preparing QR…</div>;
     }
 
     return <img src={dataUrl} alt={`QR for Table ${number}`} className="w-36 h-36 object-contain" />;
@@ -244,10 +267,10 @@ export function SettingsPage() {
         href={dataUrl ?? undefined}
         download={`table-${number}-qr.png`}
         aria-disabled={!dataUrl}
-        className={`inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+        className={`inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
           dataUrl
-            ? 'text-[#16A34A] hover:bg-emerald-50'
-            : 'text-slate-400 pointer-events-none'
+            ? 'text-accent hover:bg-accent-soft'
+            : 'text-ink-subtle pointer-events-none'
         }`}
         title="Download Standee QR"
       >
@@ -322,6 +345,9 @@ export function SettingsPage() {
   };
 
   const [savedSuccess, setSavedSuccess] = useState(false);
+  // Destructive actions ask first.
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
+  const [confirmRemoveLogoOpen, setConfirmRemoveLogoOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -384,6 +410,9 @@ export function SettingsPage() {
 
   const [paymentInstructions, setPaymentInstructions] = useState(
     settings?.paymentSettings?.instructions || ''
+  );
+  const [webOnlinePayments, setWebOnlinePayments] = useState(
+    readWebOnlinePayments(settings?.paymentSettings ?? currentWorkspace.paymentSettings)
   );
 
   // Audio Alerts state
@@ -495,6 +524,7 @@ export function SettingsPage() {
       if (ps.instructions !== undefined) {
         setPaymentInstructions(ps.instructions || '');
       }
+      setWebOnlinePayments(readWebOnlinePayments(ps));
     }
   }, []);
 
@@ -579,6 +609,7 @@ export function SettingsPage() {
 
   // Account states
   const [accountName, setAccountName] = useState(currentUser.name || 'Store Admin');
+  const accountRoleText = String(currentUser.role || '').toLowerCase() === 'owner' ? 'Owner / Administrator (Full Access)' : roleLabel(currentUser.role, Boolean(currentUser.is_superadmin));
   const [accountEmail, setAccountEmail] = useState(currentUser.email || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -697,6 +728,12 @@ export function SettingsPage() {
   // Cash on delivery is always available while the restaurant offers home delivery (customers must always have a way to pay).
   const isCodOn = codEnabled || deliveryEnabled;
 
+  // An online method counts as offered only when it is on AND has account details (same rule as the default-method check).
+  const jazzCashReady = jazzCashEnabled && !!(jazzCashTitle.trim() || jazzCashNumber.trim());
+  const easyPaisaReady = easyPaisaEnabled && !!(easyPaisaTitle.trim() || easyPaisaNumber.trim());
+  const bankReady = bankTransferEnabled && !!bankName.trim() && !!(bankNumber.trim() || bankIban.trim());
+  const anyOnlineMethodReady = jazzCashReady || easyPaisaReady || bankReady;
+
   const handleSavePayments = async () => {
     setIsSaving(true);
     setSaveError(null);
@@ -730,6 +767,7 @@ export function SettingsPage() {
       },
       instructions: paymentInstructions,
       default_payment_method: targetDefault,
+      ...writeWebOnlinePayments(webOnlinePayments),
     };
 
     try {
@@ -826,87 +864,133 @@ export function SettingsPage() {
     }
   };
 
-  return (
-    <div className="space-y-6 max-w-5xl">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Settings
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Manage your store details, WhatsApp connection, and AI preferences.
-          </p>
-        </div>
+  // On phones Settings is a list, then one section with a Back button. A link with ?tab= opens that section directly.
+  const sectionChosen = searchParams.has('tab');
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const sections: Array<{ value: string; label: string; hint: string; keywords: string; show: boolean }> = [
+    { value: 'profile', label: 'Business profile', hint: 'Name, address, hours, delivery and order types', keywords: 'logo opening hours phone city fee minimum order takeaway pickup dine-in', show: true },
+    { value: 'table_ordering', label: 'Table QR ordering', hint: 'Dine-in tables and their QR codes', keywords: 'qr scan table number download print', show: true },
+    { value: 'kitchen_displays', label: 'Kitchen displays', hint: 'Screens in the kitchen that show orders', keywords: 'kds screen tv tablet pair', show: canManageKitchenDisplays },
+    { value: 'whatsapp', label: 'WhatsApp', hint: 'The number customers message and order on', keywords: 'connect reconnect meta facebook business number disconnect', show: true },
+    { value: 'payments', label: 'Payments', hint: 'How customers can pay you', keywords: 'cash easypaisa jazzcash bank transfer receipt account title web menu online payments screenshot', show: true },
+    { value: 'ai', label: 'AI preferences', hint: 'How the assistant replies, and when', keywords: 'assistant bot language urdu english tone style voice note fallback message', show: true },
+    { value: 'account', label: 'Account', hint: 'Your name, email and password', keywords: 'login sign out profile change password', show: true },
+    { value: 'billing_usage', label: 'OrderPilot billing', hint: 'Your OrderPilot plan and usage', keywords: 'wallet plan invoice commission top up usage', show: canViewCommercialBilling && !billingHasOwnPage },
+  ];
+  const visibleSections = sections.filter((section) => section.show);
+  const matchingSections = filterSettingsSections(visibleSections, settingsQuery);
+  const showSectionList = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('tab');
+    setSearchParams(next);
+  };
 
-        {savedSuccess && (
-          <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-xs">
-            <Check className="w-4 h-4 text-[#16A34A]" />
-            <span>Settings Saved</span>
-          </div>
-        )}
-        {saveError && (
-          <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-red-50 border border-red-200/60 text-red-600 text-xs font-semibold shadow-xs">
-            <span>{saveError}</span>
-          </div>
-        )}
+  return (
+    <div className="max-w-6xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-ink sm:text-3xl">Settings</h1>
+        <p className="mt-1 text-sm text-ink-muted">Your store details, WhatsApp connection and assistant preferences.</p>
       </div>
 
       <Tabs
         value={activeTab}
+        orientation="vertical"
         onValueChange={(val) => {
           const next = new URLSearchParams(searchParams);
           next.set('tab', val);
           setSearchParams(next);
+          // A "saved" or "failed" line belongs to the section it was shown in.
+          setSavedSuccess(false);
+          setSaveError(null);
         }}
-        className="w-full"
+        className="w-full lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start lg:gap-8"
       >
-        <TabsList className="bg-slate-100/90 p-1 rounded-xl inline-flex gap-1 border border-slate-200/60 max-w-full overflow-x-auto">
-          <TabsTrigger value="profile">Business Profile</TabsTrigger>
-          <TabsTrigger value="table_ordering">Table QR Ordering</TabsTrigger>
-          {canManageKitchenDisplays && <TabsTrigger value="kitchen_displays">Kitchen Displays</TabsTrigger>}
-          <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
-          <TabsTrigger value="payments">Payments</TabsTrigger>
-          <TabsTrigger value="ai">AI Preferences</TabsTrigger>
-          <TabsTrigger value="account">Account</TabsTrigger>
-          {canViewCommercialBilling && <TabsTrigger value="billing_usage">OrderPilot Billing</TabsTrigger>}
-        </TabsList>
+        <div className={cn('space-y-3 lg:sticky lg:top-4', sectionChosen && 'max-lg:hidden')}>
+          <div className="relative">
+            <label htmlFor="settings-search" className="sr-only">Search settings</label>
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
+            <Input
+              id="settings-search"
+              type="search"
+              value={settingsQuery}
+              onChange={(event) => setSettingsQuery(event.target.value)}
+              placeholder="Search settings, for example password"
+              className="pl-9 [&::-webkit-search-cancel-button]:appearance-none"
+              autoComplete="off"
+              data-testid="settings-search"
+            />
+          </div>
+          {matchingSections.length === 0 && (
+            <p className="rounded-xl border border-line bg-paper p-4 text-sm text-ink-muted" role="status" data-testid="settings-search-empty">
+              No setting matches “{settingsQuery.trim()}”. Try a shorter word, like “hours” or “password”.
+            </p>
+          )}
+          <TabsList
+            aria-label="Settings sections"
+            data-testid="settings-sections"
+            className={cn(
+              'flex h-auto w-full flex-col items-stretch gap-0 divide-y divide-line overflow-hidden rounded-xl border border-line bg-paper p-0 lg:gap-1 lg:divide-y-0 lg:border-0 lg:bg-transparent',
+              matchingSections.length === 0 && 'hidden',
+              sectionChosen && 'max-lg:hidden',
+            )}
+          >
+            {matchingSections.map((section) => (
+              <TabsTrigger
+                key={section.value}
+                value={section.value}
+                aria-label={section.label}
+                className="flex min-h-14 w-full flex-col items-start justify-center gap-0.5 whitespace-normal rounded-none px-4 py-3 text-left text-ink data-[state=active]:bg-counter data-[state=active]:shadow-none lg:min-h-11 lg:rounded-lg lg:px-3 lg:py-2 lg:data-[state=active]:bg-accent-soft lg:data-[state=active]:text-accent-strong"
+              >
+                <span className="text-base font-medium lg:text-sm">{section.label}</span>
+                <span className="text-sm font-normal text-ink-muted lg:hidden">{section.hint}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+
+        <div className={cn('min-w-0', !sectionChosen && 'max-lg:hidden')} data-testid="settings-detail">
+          <button
+            type="button"
+            onClick={showSectionList}
+            className="mb-3 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
+            data-testid="settings-back"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            All settings
+          </button>
 
         {/* 1. BUSINESS PROFILE */}
-        {canManageKitchenDisplays && <TabsContent value="kitchen_displays" className="pt-4"><KitchenDisplaysSection /></TabsContent>}
-        <TabsContent value="profile" className="pt-4">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+        {canManageKitchenDisplays && <TabsContent value="kitchen_displays" className="mt-0"><KitchenDisplaysSection /></TabsContent>}
+        <TabsContent value="profile" className="mt-0">
+          <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-                <Store className="w-4.5 h-4.5 stroke-[2]" />
-              </div>
-              <CardTitle className="text-base font-bold text-slate-900">Business Profile</CardTitle>
+              <CardTitle className="text-base font-bold text-ink">Business profile</CardTitle>
             </div>
 
-            {/* Business Logo Upload Card */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/70 border border-slate-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            {/* Business logo Upload Card */}
+            <div className="p-4 sm:p-5 rounded-xl bg-counter border border-line flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">
                 <div className="relative shrink-0">
                   <BusinessLogoImage
                     src={currentWorkspace.logoUrl}
                     alt={currentWorkspace.name}
-                    className="w-16 h-16 rounded-2xl object-cover border border-emerald-200/80 shadow-xs bg-white"
+                    className="w-16 h-16 rounded-xl object-cover border border-accent/30 bg-paper"
                     fallback={
-                      <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-[#16A34A] shadow-xs">
+                      <div className="w-16 h-16 rounded-xl bg-accent-soft border border-accent/30 flex items-center justify-center text-accent">
                         <Store className="w-8 h-8 stroke-[1.75]" />
                       </div>
                     }
                   />
                 </div>
                 <div className="min-w-0">
-                  <h4 className="text-sm font-bold text-slate-900">
-                    Business Logo
+                  <h4 className="text-sm font-bold text-ink">
+                    Business logo
                   </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-sm text-ink-muted mt-0.5">
                     Displayed in the sidebar, order tickets, and customer communications.
                   </p>
-                  <p className="text-[11px] font-medium text-slate-400 mt-0.5 uppercase tracking-wide">
-                    PNG, JPG, WEBP OR SVG (MAX 2MB)
+                  <p className="text-sm font-medium text-ink-subtle mt-0.5">
+                    PNG, JPG, WebP or SVG, up to 2 MB
                   </p>
                 </div>
               </div>
@@ -926,7 +1010,7 @@ export function SettingsPage() {
                   size="sm"
                   disabled={isUploadingLogo}
                   onClick={() => document.getElementById('business-logo-input')?.click()}
-                  className="text-xs font-semibold gap-2 flex-1 sm:flex-initial border-slate-200 bg-white text-slate-700 hover:bg-slate-50 rounded-xl px-4 py-2 shadow-xs"
+                  className="text-sm font-semibold gap-2 flex-1 sm:flex-initial border-line bg-paper text-ink hover:bg-counter rounded-xl px-4 py-2"
                 >
                   {isUploadingLogo ? (
                     <>
@@ -935,8 +1019,8 @@ export function SettingsPage() {
                     </>
                   ) : (
                     <>
-                      <Upload className="w-3.5 h-3.5 text-[#16A34A]" />
-                      <span>{currentWorkspace.logoUrl ? 'Change Logo' : 'Upload Logo'}</span>
+                      <Upload className="w-3.5 h-3.5 text-accent" />
+                      <span>{currentWorkspace.logoUrl ? 'Change logo' : 'Upload logo'}</span>
                     </>
                   )}
                 </Button>
@@ -947,8 +1031,9 @@ export function SettingsPage() {
                     variant="ghost"
                     size="sm"
                     disabled={isUploadingLogo}
-                    onClick={handleRemoveLogo}
-                    className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2.5 rounded-xl"
+                    onClick={() => setConfirmRemoveLogoOpen(true)}
+                    aria-label="Remove logo"
+                    className="text-sm text-danger hover:text-danger hover:bg-danger-soft px-2.5 rounded-xl"
                     title="Remove Logo"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -958,15 +1043,15 @@ export function SettingsPage() {
             </div>
 
             {logoUploadError && (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+              <div className="p-3.5 rounded-xl bg-danger-soft border border-danger/30 text-danger text-sm flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{logoUploadError}</span>
               </div>
             )}
 
             {logoUploadSuccess && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-[#16A34A]" />
+              <div className="p-3.5 rounded-xl bg-accent-soft border border-accent/30 text-accent-strong text-sm flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-accent" />
                 <span>Business logo updated successfully!</span>
               </div>
             )}
@@ -974,123 +1059,129 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Business Name
+                  <label htmlFor="settings-business-name" className="text-sm font-medium text-ink-muted block">
+                    Business name
                   </label>
                   {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
-                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-ink-subtle" /></span>
                   )}
                 </div>
                 <Input
+                  id="settings-business-name"
+                  maxLength={255}
                   value={businessName}
                   disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
                   onChange={(e) => { setBusinessName(e.target.value); setIsProfileDirty(true); }}
-                  className={`h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs ${
+                  className={`h-11 px-3.5 rounded-xl border border-line text-sm focus:border-accent focus:ring-1 focus:ring-accent ${
                     !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
-                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
-                      : 'bg-white text-slate-900'
+                      ? 'bg-counter text-ink-muted cursor-not-allowed'
+                      : 'bg-paper text-ink'
                   }`}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Phone Number
+                <label htmlFor="settings-phone-number" className="text-sm font-medium text-ink-muted block">
+                  Phone number
                 </label>
-                <Input
+                <Input id="settings-phone-number"
+                  type="tel"
+                  maxLength={30}
                   value={phone}
                   onChange={(e) => { setPhone(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  WhatsApp Number
+                <label htmlFor="settings-whatsapp-number" className="text-sm font-medium text-ink-muted block">
+                  WhatsApp number
                 </label>
-                <Input
+                <Input id="settings-whatsapp-number"
+                  type="tel"
+                  maxLength={30}
                   value={whatsappPhone}
                   onChange={(e) => { setWhatsappPhone(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Email Address
+                <label htmlFor="settings-email-address" className="text-sm font-medium text-ink-muted block">
+                  Email address
                 </label>
-                <Input
+                <Input id="settings-email-address"
                   type="email"
                   value={email}
                   disabled
                   readOnly
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm cursor-not-allowed select-none shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-counter text-ink-muted text-sm cursor-not-allowed select-none"
                 />
-                <span className="text-[11px] text-slate-400 block mt-1">
+                <span className="text-sm text-ink-subtle block mt-1">
                   Account email cannot be modified after registration.
                 </span>
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                <label htmlFor="settings-address" className="text-sm font-medium text-ink-muted block">
                   Address
                 </label>
-                <Input
+                <Input id="settings-address"
                   value={address}
                   onChange={(e) => { setAddress(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                <label htmlFor="settings-city" className="text-sm font-medium text-ink-muted block">
                   City
                 </label>
-                <Input
+                <Input id="settings-city"
                   value={city}
                   onChange={(e) => { setCity(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Area / Neighborhood
+                <label htmlFor="settings-area-neighborhood" className="text-sm font-medium text-ink-muted block">
+                  Area / neighborhood
                 </label>
-                <Input
+                <Input id="settings-area-neighborhood"
                   value={area}
                   onChange={(e) => { setArea(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                <label htmlFor="settings-description" className="text-sm font-medium text-ink-muted block">
                   Description
                 </label>
-                <textarea
+                <textarea id="settings-description"
                   rows={2}
                   value={description}
                   onChange={(e) => { setDescription(e.target.value); setIsProfileDirty(true); }}
-                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="w-full text-sm p-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-2 sm:col-span-2">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                <label className="text-sm font-medium text-ink-muted block">
                   Opening hours
                 </label>
-                <p className="text-[11px] leading-snug text-slate-500">
+                <p className="text-sm leading-snug text-ink-muted">
                   Your assistant tells customers whether you are open from this schedule, and orders are refused while you are closed.
                 </p>
                 {hoursAreDefault && !hoursChanged && (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                  <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
                     These are the starting hours (12:00 PM to 12:00 AM, every day). Set your real opening hours below so your
                     assistant and your orders follow them.
                   </p>
                 )}
                 {!hoursConfigured && !hoursChanged && (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                  <p className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
                     Opening hours are not set yet. Until you save them, customers cannot place new orders.
                   </p>
                 )}
@@ -1101,37 +1192,37 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Delivery Fee (PKR)
+                <label htmlFor="settings-delivery-fee-pkr" className="text-sm font-medium text-ink-muted block">
+                  Delivery fee (PKR)
                 </label>
-                <Input
+                <Input id="settings-delivery-fee-pkr"
                   type="number"
                   value={deliveryFee ?? ''}
                   onChange={(e) => { setDeliveryFee(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Minimum Order Amount (PKR)
+                <label htmlFor="settings-minimum-order-amount-pkr" className="text-sm font-medium text-ink-muted block">
+                  Minimum order amount (PKR)
                 </label>
-                <Input
+                <Input id="settings-minimum-order-amount-pkr"
                   type="number"
                   value={minOrder ?? ''}
                   onChange={(e) => { setMinOrder(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Average Preparation Time
+                <label htmlFor="settings-average-preparation-time" className="text-sm font-medium text-ink-muted block">
+                  Average preparation time
                 </label>
-                <select
+                <select id="settings-average-preparation-time"
                   value={prepTimeMinutes}
                   onChange={(e) => { setPrepTimeMinutes(Number(e.target.value)); setIsProfileDirty(true); }}
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none"
+                  className="w-full h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none"
                 >
                   {Array.from(new Set([15, 20, 30, 45, Number(prepTimeMinutes)])).sort((a, b) => a - b).map((mins) => (
                     <option key={mins} value={mins}>
@@ -1143,21 +1234,21 @@ export function SettingsPage() {
 
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  <label className="text-sm font-medium text-ink-muted block">
                     Timezone
                   </label>
                   {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
-                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-ink-subtle" /></span>
                   )}
                 </div>
                 <select
                   value={timezone}
                   disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
                   onChange={(e) => { setTimezone(e.target.value); setIsProfileDirty(true); }}
-                  className={`w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none ${
+                  className={`w-full h-11 px-3.5 rounded-xl border border-line text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none ${
                     !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
-                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
-                      : 'bg-white text-slate-900'
+                      ? 'bg-counter text-ink-muted cursor-not-allowed'
+                      : 'bg-paper text-ink'
                   }`}
                 >
                   {Array.from(new Set(['Asia/Karachi', 'Asia/Dubai', 'UTC', timezone])).map((tz) => (
@@ -1167,7 +1258,7 @@ export function SettingsPage() {
                   ))}
                 </select>
                 {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
-                  <span className="text-[11px] text-slate-400 block mt-1">
+                  <span className="text-sm text-ink-subtle block mt-1">
                     Only business owners can change timezone settings.
                   </span>
                 )}
@@ -1175,21 +1266,21 @@ export function SettingsPage() {
 
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  <label className="text-sm font-medium text-ink-muted block">
                     Currency
                   </label>
                   {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
-                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-ink-subtle" /></span>
                   )}
                 </div>
                 <select
                   value={currency}
                   disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
                   onChange={(e) => { setCurrency(e.target.value); setIsProfileDirty(true); }}
-                  className={`w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none ${
+                  className={`w-full h-11 px-3.5 rounded-xl border border-line text-sm focus:border-accent focus:ring-1 focus:ring-accent outline-none ${
                     !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
-                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
-                      : 'bg-white text-slate-900'
+                      ? 'bg-counter text-ink-muted cursor-not-allowed'
+                      : 'bg-paper text-ink'
                   }`}
                 >
                   {Array.from(new Set(['PKR', 'AED', 'USD', currency])).map((cur) => (
@@ -1198,44 +1289,47 @@ export function SettingsPage() {
                     </option>
                   ))}
                 </select>
-                <span className="text-[11px] text-slate-400 block mt-1">
+                <span className="text-sm text-ink-subtle block mt-1">
                   Note: Changing currency updates display formatting only. Existing prices and amounts are not automatically converted.
                 </span>
               </div>
 
-              <div className="space-y-2.5 sm:col-span-2 pt-2 border-t border-slate-100">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Fulfillment Service Channels
+              <div className="space-y-2.5 sm:col-span-2 pt-2 border-t border-line">
+                <label className="text-sm font-medium text-ink-muted block">
+                  Fulfillment service channels
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-line bg-paper">
                     <div>
-                      <span className="text-xs font-semibold text-slate-900 block">Delivery</span>
-                      <span className="text-[11px] text-slate-500 block">Accept delivery orders</span>
+                      <span className="text-sm font-semibold text-ink block">Delivery</span>
+                      <span className="text-sm text-ink-muted block">Accept delivery orders</span>
                     </div>
                     <Switch
+                      aria-label="Accept delivery orders"
                       checked={deliveryEnabled}
                       onCheckedChange={(checked) => { setDeliveryEnabled(checked); setIsProfileDirty(true); }}
                     />
                   </div>
 
-                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-line bg-paper">
                     <div>
-                      <span className="text-xs font-semibold text-slate-900 block">Takeaway</span>
-                      <span className="text-[11px] text-slate-500 block">Accept pickup orders</span>
+                      <span className="text-sm font-semibold text-ink block">Takeaway</span>
+                      <span className="text-sm text-ink-muted block">Accept pickup orders</span>
                     </div>
                     <Switch
+                      aria-label="Accept pickup orders"
                       checked={takeawayEnabled}
                       onCheckedChange={(checked) => { setTakeawayEnabled(checked); setIsProfileDirty(true); }}
                     />
                   </div>
 
-                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-line bg-paper">
                     <div>
-                      <span className="text-xs font-semibold text-slate-900 block">Dine-In</span>
-                      <span className="text-[11px] text-slate-500 block">Accept table orders</span>
+                      <span className="text-sm font-semibold text-ink block">Dine-In</span>
+                      <span className="text-sm text-ink-muted block">Accept table orders</span>
                     </div>
                     <Switch
+                      aria-label="Accept table orders"
                       checked={dineInEnabled}
                       onCheckedChange={(checked) => { setDineInEnabled(checked); setIsProfileDirty(true); }}
                     />
@@ -1245,75 +1339,77 @@ export function SettingsPage() {
             </div>
 
             {/* Real-Time Audio Voice Alerts */}
-            <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3.5">
+            <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3.5">
               <div className="flex items-center justify-between gap-4">
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 font-semibold text-xs sm:text-sm text-slate-900">
+                  <div className="flex items-center gap-2 font-semibold text-sm sm:text-sm text-ink">
                     {soundAlertsEnabled ? (
-                      <Volume2 className="w-4.5 h-4.5 text-[#16A34A] shrink-0" />
+                      <Volume2 className="w-4.5 h-4.5 text-accent shrink-0" />
                     ) : (
-                      <VolumeX className="w-4.5 h-4.5 text-slate-400 shrink-0" />
+                      <VolumeX className="w-4.5 h-4.5 text-ink-subtle shrink-0" />
                     )}
                     <span>Real-Time Order & Customer Voice Audio Alerts</span>
                   </div>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-sm text-ink-muted">
                     Play spoken voice alerts when new WhatsApp orders arrive ("New order received!") or when a customer requires human assistance ("Customer needs attention!").
                   </p>
                 </div>
                 <Switch
+                  aria-label="Spoken order and customer alerts"
                   checked={soundAlertsEnabled}
                   onCheckedChange={handleToggleSoundAlerts}
                 />
               </div>
 
               {soundAlertsEnabled && (
-                <div className="pt-3 border-t border-slate-200/60 flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-slate-600 mr-1">Preview Voice Sounds:</span>
+                <div className="pt-3 border-t border-line flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-ink-muted mr-1">Preview voice sounds:</span>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerNewOrderAlert()}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 text-slate-800 flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-accent-soft text-ink flex items-center gap-1.5 transition-colors"
                   >
-                    <span>🔊 Test "New Order" Sound</span>
+                    <span>Play “New order”</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerDineInOrderAlert('5')}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 text-slate-800 flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-accent-soft text-ink flex items-center gap-1.5 transition-colors"
                   >
-                    <span>🪑 Test "Dine-In Order" Sound</span>
+                    <span>Play “Dine-in order”</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerPaymentVerificationAlert()}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-amber-50 text-amber-900 flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-warning-soft text-warning flex items-center gap-1.5 transition-colors"
                   >
-                    <span>💳 Test "Payment Verification" Sound</span>
+                    <span>Play “Payment to verify”</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerCustomerAttentionAlert()}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-amber-50 text-slate-800 flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-warning-soft text-ink flex items-center gap-1.5 transition-colors"
                   >
-                    <span>📢 Test "Attention" Sound</span>
+                    <span>Play “Needs attention”</span>
                   </button>
                 </div>
               )}
             </div>
 
             {/* Bottom Actions */}
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+            <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-paper px-6 py-3 sm:-mx-8 sm:-mb-8 sm:px-8" data-testid="settings-save-bar">
+              <SaveStatus saved={savedSuccess} error={saveError} />
               <button
                 type="button"
                 onClick={handleDiscardProfile}
-                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-xl transition-colors"
               >
                 Discard
               </button>
               <Button
                 onClick={handleSaveProfile}
                 disabled={isSaving}
-                className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2"
+                className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2"
               >
                 {isSaving ? (
                   <>
@@ -1321,7 +1417,7 @@ export function SettingsPage() {
                     <span>Saving...</span>
                   </>
                 ) : (
-                  <span>Save Changes</span>
+                  <span>Save changes</span>
                 )}
               </Button>
             </div>
@@ -1333,50 +1429,41 @@ export function SettingsPage() {
         </TabsContent>
 
         {/* TABLE SELF-ORDERING */}
-        <TabsContent value="table_ordering" className="pt-4 space-y-6">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+        <TabsContent value="table_ordering" className="mt-0 space-y-6">
+          <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0 shadow-2xs">
-                  <QrCode className="w-5 h-5 stroke-[2]" />
-                </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <CardTitle className="text-base font-bold text-slate-900">Table Self-Ordering (QR Menu)</CardTitle>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#16A34A] text-[10px] font-bold uppercase tracking-wider">
+                    <CardTitle className="text-base font-bold text-ink">Table self-ordering (QR menu)</CardTitle>
+                    <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent text-xs font-bold">
                       Live
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-sm text-ink-muted mt-0.5">
                     Allow sitting customers to scan table QR codes and place orders directly from their smartphone.
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 {displayQrList[0]?.url && (
-                  <a href={displayQrList[0].url} target="_blank" rel="noopener noreferrer" className="hidden sm:inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 transition-colors">
+                  <a href={displayQrList[0].url} target="_blank" rel="noopener noreferrer" className="hidden sm:inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-counter border border-line text-ink text-sm font-semibold hover:bg-counter transition-colors">
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Test Customer View</span>
+                    <span>Open the customer view</span>
                   </a>
-                )}
-                {tableSaveSuccess && (
-                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-2xs">
-                    <Check className="w-4 h-4 text-[#16A34A]" />
-                    <span>Table Setup Saved</span>
-                  </div>
                 )}
               </div>
             </div>
 
             {tableSaveError && (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+              <div className="p-3.5 rounded-xl bg-danger-soft border border-danger/30 text-danger text-sm flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{tableSaveError}</span>
               </div>
             )}
 
             {!savedDineInEnabled && (
-              <div role="alert" data-testid="dine-in-off-warning" className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div role="alert" data-testid="dine-in-off-warning" className="p-3.5 rounded-xl bg-warning-soft border border-warning/30 text-warning text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <span className="flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
@@ -1388,7 +1475,7 @@ export function SettingsPage() {
                   type="button"
                   onClick={handleEnableDineIn}
                   disabled={isEnablingDineIn}
-                  className="shrink-0 px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-60"
+                  className="inline-flex min-h-11 shrink-0 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-paper hover:bg-accent-strong disabled:opacity-60 sm:min-h-9"
                 >
                   {isEnablingDineIn ? 'Turning on…' : 'Turn on Dine-In'}
                 </button>
@@ -1396,58 +1483,59 @@ export function SettingsPage() {
             )}
 
             {/* 1. Enable/Disable Switch */}
-            <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-4">
+            <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter flex items-center justify-between gap-4">
               <div className="space-y-0.5">
-                <div className="flex items-center gap-2 font-semibold text-xs sm:text-sm text-slate-900">
-                  <Utensils className="w-4.5 h-4.5 text-[#16A34A] shrink-0" />
-                  <span>Enable Table QR Ordering System</span>
+                <div className="flex items-center gap-2 font-semibold text-sm sm:text-sm text-ink">
+                  <Utensils className="w-4.5 h-4.5 text-accent shrink-0" />
+                  <span>Turn on table QR ordering</span>
                 </div>
-                <p className="text-xs text-slate-500">
+                <p className="text-sm text-ink-muted">
                   When active, table QR codes route customers directly to your storefront menu pre-loaded with their table number.
                 </p>
               </div>
               <Switch
+                aria-label="Table QR ordering"
                 checked={tableOrderingEnabled}
                 onCheckedChange={setTableOrderingEnabled}
               />
             </div>
 
             {/* 2. Visual Table Layout & Management */}
-            <div className="space-y-4 pt-4 border-t border-slate-100">
+            <div className="space-y-4 pt-4 border-t border-line">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-ink flex items-center gap-2">
                     <span>Table Layout & Management</span>
-                    <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+                    <span className="text-xs font-bold text-ink-muted bg-counter px-2 py-0.5 rounded-md">
                       {tablesList.length} Tables Configured
                     </span>
                   </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-sm text-ink-muted mt-0.5">
                     Add, rename, or delete table numbers. Changes take effect when you save setup.
                   </p>
                 </div>
 
                 {/* Presets & Save */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-semibold text-slate-400">Quick Add:</span>
+                  <span className="text-sm font-semibold text-ink-subtle">Quick add:</span>
                   <button
                     type="button"
                     onClick={() => handleAddPresetTables(5)}
-                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                    className="px-2.5 py-1 text-sm font-semibold rounded-lg bg-counter hover:bg-line text-ink transition-colors"
                   >
                     +5 Tables
                   </button>
                   <button
                     type="button"
                     onClick={() => handleAddPresetTables(10)}
-                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                    className="px-2.5 py-1 text-sm font-semibold rounded-lg bg-counter hover:bg-line text-ink transition-colors"
                   >
                     +10 Tables
                   </button>
                   <button
                     type="button"
                     onClick={() => setTablesList([])}
-                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors"
+                    className="px-2.5 py-1 text-sm font-semibold rounded-lg bg-danger-soft hover:bg-danger-soft text-danger transition-colors"
                   >
                     Clear All
                   </button>
@@ -1466,12 +1554,12 @@ export function SettingsPage() {
                     }
                   }}
                   placeholder="Enter table identifier (e.g. 11 or VIP-1)..."
-                  className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs flex-1"
+                  className="h-10 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent flex-1"
                 />
                 <Button
                   type="button"
                   onClick={handleAddSingleTable}
-                  className="h-10 px-4 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
+                  className="shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Table</span>
@@ -1483,28 +1571,29 @@ export function SettingsPage() {
                 {tablesList.map((tableName, index) => (
                   <div
                     key={`${tableName}-${index}`}
-                    className="group relative p-3.5 rounded-2xl border border-slate-200/90 bg-slate-50/60 hover:bg-white hover:border-emerald-300 hover:shadow-md transition-all flex flex-col items-center justify-between text-center gap-2"
+                    className="group relative p-3.5 rounded-xl border border-line bg-counter hover:bg-paper hover:border-accent/30 transition-colors flex flex-col items-center justify-between text-center gap-2"
                   >
                     {/* Delete button on hover */}
                     <button
                       type="button"
                       onClick={() => handleRemoveTableCard(index)}
-                      className="absolute top-2 right-2 p-1 rounded-lg bg-slate-200/60 hover:bg-rose-100 text-slate-500 hover:text-rose-600 opacity-0 group-hover:opacity-100 transition-opacity"
-                      title="Remove Table"
+                      className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-9 sm:w-9"
+                      title="Remove table"
+                      aria-label={`Remove table ${tableName}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
 
-                    <DiningTableSvg className="w-10 h-10 text-emerald-600 group-hover:scale-105 transition-transform" />
+                    <DiningTableSvg className="w-10 h-10 text-accent-strong group-hover:scale-105 transition-transform" />
 
                       <div>
-                        <span className="font-bold text-xs sm:text-sm text-slate-900 block truncate max-w-[120px]">
+                        <span className="font-bold text-sm sm:text-sm text-ink block truncate max-w-[120px]">
                           Table {tableName}
                         </span>
-                           <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-block mt-0.5 ${
+                           <span className={`text-xs font-semibold px-2 py-0.5 rounded-full inline-block mt-0.5 ${
                           isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled)
-                            ? 'text-emerald-700 bg-emerald-50'
-                            : 'text-amber-700 bg-amber-50'
+                            ? 'text-accent-strong bg-accent-soft'
+                            : 'text-warning bg-warning-soft'
                         }`}>
                           {isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled) ? 'Active QR' : 'Unsaved / Preview'}
                         </span>
@@ -1513,28 +1602,29 @@ export function SettingsPage() {
                 ))}
               </div>
               {tablesList.length === 0 && (
-                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-5 py-8 text-center">
-                  <p className="text-sm font-semibold text-slate-700">No tables configured yet.</p>
-                  <p className="mt-1 text-xs text-slate-500">Add a table above, then save the setup to issue its secure QR credential.</p>
+                <div className="rounded-xl border border-dashed border-line-strong bg-counter px-5 py-8 text-center">
+                  <p className="text-sm font-semibold text-ink">No tables configured yet.</p>
+                  <p className="mt-1 text-sm text-ink-muted">Add a table above, then save the setup to issue its secure QR credential.</p>
                 </div>
               )}
 
               {/* Save Tables Button Bar */}
-              <div className="pt-2 flex justify-end">
+              <div className="sticky bottom-0 z-10 -mx-6 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-paper px-6 py-3 sm:-mx-8 sm:px-8" data-testid="settings-save-bar">
+                <SaveStatus saved={tableSaveSuccess} error={null} />
                 <Button
                   onClick={handleSaveTableOrdering}
                   disabled={isSavingTableOrdering}
-                  className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2"
+                  className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2"
                 >
                   {isSavingTableOrdering ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Saving Setup...</span>
+                      <span>Saving</span>
                     </>
                   ) : (
                     <>
                       <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Save & Update Table Setup</span>
+                      <span>Save table setup</span>
                     </>
                   )}
                 </Button>
@@ -1543,16 +1633,16 @@ export function SettingsPage() {
 
             {/* 3. Printable QR Standees Grid */}
             {displayQrList.length > 0 && (
-              <div className="space-y-4 pt-6 border-t border-slate-100">
+              <div className="space-y-4 pt-6 border-t border-line">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                    <h4 className="text-sm font-bold text-ink flex items-center gap-2">
                       <span>Printable Table QR Standees</span>
-                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                      <span className="text-xs font-bold text-accent-strong bg-accent-soft px-2.5 py-0.5 rounded-full">
                         {displayQrList.length} Ready
                       </span>
                     </h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-sm text-ink-muted mt-0.5">
                       Realistic acrylic standee previews with HMAC security tokens. Print or copy links for each table.
                     </p>
                   </div>
@@ -1628,10 +1718,10 @@ export function SettingsPage() {
                       printWin.document.write(html);
                       printWin.document.close();
                     }}
-                    className="px-4 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-xs flex items-center gap-2 self-start sm:self-auto"
+                    className="self-start sm:self-auto"
                   >
-                    <Printer className="w-4 h-4 text-emerald-400" />
-                    <span>Print All Standees</span>
+                    <Printer className="h-4 w-4" aria-hidden="true" />
+                    <span>Print all standees</span>
                   </Button>
                 </div>
 
@@ -1640,44 +1730,44 @@ export function SettingsPage() {
                     return (
                       <div
                         key={table.number}
-                        className="p-5 rounded-3xl border-2 border-slate-200/90 bg-gradient-to-b from-white to-slate-50/80 flex flex-col items-center justify-between text-center gap-4 hover:border-emerald-400 transition-all shadow-sm hover:shadow-md"
+                        className="p-5 rounded-3xl border-2 border-line bg-gradient-to-b from-white to-slate-50/80 flex flex-col items-center justify-between text-center gap-4 hover:border-accent/30 transition-colors"
                       >
                         {/* Acrylic Header */}
-                        <div className="w-full flex items-center justify-between border-b border-slate-200/60 pb-3">
+                        <div className="w-full flex items-center justify-between border-b border-line pb-3">
                           <div className="flex items-center gap-2">
-                            <DiningTableSvg className="w-5 h-5 text-emerald-600" />
-                            <span className="font-extrabold text-sm text-slate-900">
+                            <DiningTableSvg className="w-5 h-5 text-accent-strong" />
+                            <span className="font-extrabold text-sm text-ink">
                               Table {table.number}
                             </span>
                           </div>
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200/70 flex items-center gap-1">
-                            <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                          <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent-strong text-xs font-bold border border-accent/30 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3 text-accent-strong" />
                             HMAC
                           </span>
                         </div>
 
                         {/* Standee Acrylic Frame */}
-                        <div className="w-full p-4 rounded-2xl bg-white border border-slate-200/80 shadow-inner flex flex-col items-center justify-center gap-2">
+                        <div className="w-full p-4 rounded-xl bg-paper border border-line flex flex-col items-center justify-center gap-2">
                           <img
                             src="/brand/logo.png"
                             alt="OrderPilot"
                             className="h-6 w-auto object-contain mx-auto mb-0.5"
                           />
-                          <div className="p-2 bg-white rounded-xl border border-slate-100 shadow-2xs">
+                          <div className="p-2 bg-paper rounded-xl border border-line">
                              <TableQrPreview url={table.url} number={table.number} />
                           </div>
-                          <span className="text-[10px] font-medium text-slate-400">
-                            Scan with Phone Camera to Order
+                          <span className="text-sm font-medium text-ink-subtle">
+                            Scan with phone camera to order
                           </span>
                         </div>
 
                         {/* Action Buttons */}
-                        <div className="w-full grid grid-cols-4 items-center gap-1 pt-3 border-t border-slate-100">
+                        <div className="w-full grid grid-cols-4 items-center gap-1 pt-3 border-t border-line">
                           <a
                             href={table.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-slate-600 hover:bg-slate-50 text-xs font-medium transition-colors"
+                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-ink-muted hover:bg-counter text-sm font-medium transition-colors"
                             title="Test Order Page"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -1689,7 +1779,7 @@ export function SettingsPage() {
                               navigator.clipboard.writeText(table.url);
                               alert(`Copied URL for Table ${table.number}`);
                             }}
-                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-slate-600 hover:bg-slate-50 text-xs font-medium transition-colors"
+                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-ink-muted hover:bg-counter text-sm font-medium transition-colors"
                             title="Copy URL"
                           >
                             <Copy className="w-3.5 h-3.5" />
@@ -1701,7 +1791,7 @@ export function SettingsPage() {
                               type="button"
                               onClick={() => void handleRotateTableQr(table.number)}
                               disabled={rotatingTable !== null}
-                              className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-amber-600 hover:bg-amber-50 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-warning hover:bg-warning-soft text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                               title={`Rotate QR for Table ${table.number}`}
                             >
                               <RotateCcw className={`w-3.5 h-3.5 ${rotatingTable === table.number ? 'animate-spin' : ''}`} />
@@ -1728,30 +1818,27 @@ export function SettingsPage() {
         </TabsContent>
 
         {/* 2. WHATSAPP */}
-        <TabsContent value="whatsapp" className="pt-4 space-y-6">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+        <TabsContent value="whatsapp" className="mt-0 space-y-6">
+          <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
+            <div className="flex items-center justify-between pb-4 border-b border-line">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-                  <MessageSquare className="w-4.5 h-4.5 stroke-[2]" />
-                </div>
-                <CardTitle className="text-base font-bold text-slate-900">WhatsApp Connection</CardTitle>
+                <CardTitle className="text-base font-bold text-ink">WhatsApp connection</CardTitle>
               </div>
               {!isAnyWhatsAppTransportEnabled && (
-                <span className="text-xs font-semibold px-3 py-1 rounded-full border bg-amber-50 text-amber-800 border-amber-200">
-                  Gateway Disabled by Admin
+                <span className="text-sm font-semibold px-3 py-1 rounded-full border bg-warning-soft text-warning border-warning/30">
+                  Gateway disabled by admin
                 </span>
               )}
             </div>
 
             {/* When neither transport is enabled by policy */}
             {!isAnyWhatsAppTransportEnabled ? (
-              <div className="p-5 rounded-2xl border border-amber-200 bg-amber-50/70 text-amber-900 space-y-2">
-                <div className="flex items-center gap-2.5 font-bold text-sm text-amber-950">
-                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+              <div className="p-5 rounded-xl border border-warning/30 bg-warning-soft/70 text-warning space-y-2">
+                <div className="flex items-center gap-2.5 font-bold text-sm text-warning">
+                  <AlertCircle className="w-5 h-5 text-warning shrink-0" />
                   <span>WhatsApp Gateway Access Disabled</span>
                 </div>
-                <p className="text-xs text-amber-800 leading-relaxed">
+                <p className="text-sm text-warning leading-relaxed">
                   WhatsApp connection has been disabled for this workspace by administrator policy. Automated order notifications and chat auto-replies are temporarily unavailable. Please contact support or your administrator to restore access.
                 </p>
               </div>
@@ -1764,31 +1851,31 @@ export function SettingsPage() {
               }`}>
                 {/* Option 1: Official Meta Business Connection */}
                 {isMetaCloudFeatureEnabled && (connection.status !== 'connected' || connection.transport === 'meta_cloud') && (
-                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                  <div className={`p-5 rounded-xl border-2 transition-colors flex flex-col justify-between ${
                     connection.transport === 'meta_cloud' && connection.status === 'connected'
-                      ? 'border-blue-500 bg-blue-50/40 shadow-xs'
-                      : 'border-slate-200/80 bg-white hover:border-blue-400'
+                      ? 'border-accent bg-counter'
+                      : 'border-line bg-paper hover:border-accent'
                   }`}>
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                          <div className="w-8 h-8 rounded-xl bg-accent text-white flex items-center justify-center font-bold text-sm">
                             <ShieldCheck className="w-5 h-5" />
                           </div>
                           <div>
-                            <h4 className="text-sm font-bold text-slate-900">Official Meta Business</h4>
-                            <span className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider block">
-                              Official Meta Onboarding
+                            <h4 className="text-sm font-bold text-ink">Official Meta Business</h4>
+                            <span className="text-sm font-semibold text-ink-muted block">
+                              Official Meta onboarding
                             </span>
                           </div>
                         </div>
                         {connection.transport === 'meta_cloud' && connection.status === 'connected' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold">
-                            Active Connection
+                          <span className="px-2.5 py-0.5 rounded-full bg-counter text-ink text-xs font-bold">
+                            Active connection
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 leading-relaxed">
+                      <p className="text-sm text-ink-muted leading-relaxed">
                         Connect using your official Meta WhatsApp Business account. Perfect for established restaurants with high customer message volume.
                       </p>
                     </div>
@@ -1799,7 +1886,7 @@ export function SettingsPage() {
                           <Button
                             onClick={() => launchMetaSignup()}
                             disabled={isMetaConnecting}
-                            className="w-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
+                            className="w-full text-sm font-bold bg-accent hover:bg-accent text-white flex items-center justify-center gap-2 py-2.5 rounded-xl"
                           >
                             {isMetaConnecting ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1810,14 +1897,14 @@ export function SettingsPage() {
                           </Button>
 
                           {isMetaConnecting && (
-                            <div className="rounded-xl border border-blue-100 bg-blue-50/70 px-3 py-2.5 text-center" data-testid="meta-waiting-note">
-                              <p className="text-[11px] leading-snug text-blue-900">
+                            <div className="rounded-xl border border-line bg-counter px-3 py-2.5 text-center" data-testid="meta-waiting-note">
+                              <p className="text-sm leading-snug text-ink">
                                 Finish all the steps in the Meta window. Take as long as you need; there is no time limit.
                               </p>
                               <button
                                 type="button"
                                 onClick={() => cancelMetaSignup()}
-                                className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline"
+                                className="mt-1 text-sm font-semibold text-ink-muted hover:underline"
                               >
                                 Cancel and start again
                               </button>
@@ -1828,46 +1915,46 @@ export function SettingsPage() {
                             <button
                               type="button"
                               onClick={() => setShowManualMeta(!showManualMeta)}
-                              className="text-[11px] font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
+                              className="text-sm font-semibold text-ink-muted hover:underline inline-flex items-center gap-1"
                             >
                               <span>{showManualMeta ? 'Hide manual credentials' : '⚙️ Enter WABA & Phone ID manually'}</span>
                             </button>
                           </div>
 
                           {showManualMeta && (
-                            <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-3 text-xs">
+                            <div className="p-4 bg-counter border border-line rounded-xl space-y-3 text-sm">
                               <div className="space-y-1">
-                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
+                                <label htmlFor="settings-meta-waba-id" className="text-sm font-medium text-ink-muted block">
                                   Meta WABA ID
                                 </label>
-                                <Input
+                                <Input id="settings-meta-waba-id"
                                   placeholder="e.g. 123456789012345"
                                   value={manualWabaId}
                                   onChange={(e) => setManualWabaId(e.target.value)}
-                                  className="bg-white text-xs h-10 rounded-xl"
+                                  className="bg-paper text-sm h-10 rounded-xl"
                                 />
                               </div>
                               <div className="space-y-1">
-                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
-                                  Phone Number ID
+                                <label htmlFor="settings-phone-number-id" className="text-sm font-medium text-ink-muted block">
+                                  Phone number ID
                                 </label>
-                                <Input
+                                <Input id="settings-phone-number-id"
                                   placeholder="e.g. 901167139757704"
                                   value={manualPhoneId}
                                   onChange={(e) => setManualPhoneId(e.target.value)}
-                                  className="bg-white text-xs h-10 rounded-xl"
+                                  className="bg-paper text-sm h-10 rounded-xl"
                                 />
                               </div>
                               <div className="space-y-1">
-                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
-                                  Meta Access Token <span className="normal-case font-normal text-slate-400">(Optional / Permanent Token)</span>
+                                <label className="text-sm font-medium text-ink-muted block">
+                                  Meta access token <span className="normal-case font-normal text-ink-subtle">(Optional / Permanent Token)</span>
                                 </label>
                                 <Input
                                   type="password"
                                   placeholder="EAA..."
                                   value={manualAccessToken}
                                   onChange={(e) => setManualAccessToken(e.target.value)}
-                                  className="bg-white text-xs h-10 font-mono rounded-xl"
+                                  className="bg-paper text-sm h-10 font-mono rounded-xl"
                                 />
                               </div>
                               <Button
@@ -1882,7 +1969,7 @@ export function SettingsPage() {
                                   }
                                 }}
                                 disabled={isMetaConnecting || !manualWabaId || !manualPhoneId}
-                                className="w-full text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white py-2.5 shadow-xs rounded-xl"
+                                className="w-full text-sm font-bold bg-accent hover:bg-accent-strong text-white py-2.5 rounded-xl"
                               >
                                 {isMetaConnecting ? (
                                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1896,7 +1983,7 @@ export function SettingsPage() {
                       )}
 
                       {metaError && (
-                        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium">
+                        <div className="p-3 bg-danger-soft border border-danger/30 rounded-xl text-sm text-danger font-medium">
                           ⚠️ {metaError}
                         </div>
                       )}
@@ -1906,31 +1993,31 @@ export function SettingsPage() {
 
                 {/* Option 2: Instant Phone QR Code Scan */}
                 {isBaileysFeatureEnabled && (connection.status !== 'connected' || connection.transport === 'baileys') && (
-                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                  <div className={`p-5 rounded-xl border-2 transition-colors flex flex-col justify-between ${
                     connection.transport === 'baileys' && connection.status === 'connected'
-                      ? 'border-[#16A34A] bg-emerald-50/40 shadow-xs'
-                      : 'border-slate-200/80 bg-white hover:border-[#16A34A]'
+                      ? 'border-accent bg-accent-soft/40'
+                      : 'border-line bg-paper hover:border-accent'
                   }`}>
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-[#16A34A] text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                          <div className="w-8 h-8 rounded-xl bg-accent text-white flex items-center justify-center font-bold text-sm">
                             <QrCode className="w-5 h-5" />
                           </div>
                           <div>
-                            <h4 className="text-sm font-bold text-slate-900">Direct QR Scan Pairing</h4>
-                            <span className="text-[10px] font-semibold text-[#16A34A] uppercase tracking-wider block">
-                              Instant Mobile QR Scan
+                            <h4 className="text-sm font-bold text-ink">Direct QR scan pairing</h4>
+                            <span className="text-sm font-semibold text-accent block">
+                              Instant mobile QR scan
                             </span>
                           </div>
                         </div>
                         {connection.transport === 'baileys' && connection.status === 'connected' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#15803D] text-[11px] font-bold">
-                            Active Connection
+                          <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent-strong text-xs font-bold">
+                            Active connection
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 leading-relaxed">
+                      <p className="text-sm text-ink-muted leading-relaxed">
                         Connect instantly by scanning a QR code with WhatsApp on your mobile phone. Quick and simple setup for any mobile phone number.
                       </p>
                     </div>
@@ -1945,7 +2032,7 @@ export function SettingsPage() {
                           }
                         }}
                         disabled={isConnecting}
-                        className="w-full text-xs font-bold bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
+                        className="w-full text-sm font-bold bg-accent hover:bg-accent-strong text-white flex items-center justify-center gap-2 py-2.5 rounded-xl"
                       >
                         {isConnecting ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -1963,25 +2050,25 @@ export function SettingsPage() {
             )}
 
             {/* Active Status Display Box */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-4 border-t border-slate-100">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-4 border-t border-line">
               <div className="md:col-span-7 space-y-4">
-                <div className={`p-4 rounded-2xl border space-y-1.5 ${
+                <div className={`p-4 rounded-xl border space-y-1.5 ${
                   connection.status === 'connected'
-                    ? 'bg-emerald-50 border-emerald-200/80 text-[#15803D]'
+                    ? 'bg-accent-soft border-accent/30 text-accent-strong'
                     : connection.status === 'qr_ready'
-                    ? 'bg-blue-50 border-blue-200 text-blue-900'
+                    ? 'bg-counter border-line text-ink'
                     : connection.status === 'connecting' || connection.status === 'reconnecting'
-                    ? 'bg-amber-50 border-amber-200 text-amber-900'
-                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                    ? 'bg-warning-soft border-warning/30 text-warning'
+                    : 'bg-counter border-line text-ink'
                 }`}>
                   <div className="flex items-center gap-2 font-bold text-sm">
-                    {connection.status === 'connected' && <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />}
+                    {connection.status === 'connected' && <CheckCircle2 className="w-4 h-4 text-accent" />}
                     {(connection.status === 'connecting' || connection.status === 'reconnecting') && (
-                      <Loader2 className="w-4 h-4 animate-spin text-amber-700" />
+                      <Loader2 className="w-4 h-4 animate-spin text-warning" />
                     )}
-                    {connection.status === 'qr_ready' && <QrCode className="w-4 h-4 text-blue-700" />}
+                    {connection.status === 'qr_ready' && <QrCode className="w-4 h-4 text-ink-muted" />}
                     {(connection.status === 'failed' || connection.status === 'logged_out') && (
-                      <AlertCircle className="w-4 h-4 text-red-600" />
+                      <AlertCircle className="w-4 h-4 text-danger" />
                     )}
                     <span>
                       Status:{' '}
@@ -2000,7 +2087,7 @@ export function SettingsPage() {
                         : 'Disconnected / Expired'}
                     </span>
                   </div>
-                  <p className="text-xs opacity-90">
+                  <p className="text-sm opacity-90">
                     {!isAnyWhatsAppTransportEnabled && connection.status !== 'connected'
                       ? 'WhatsApp gateway transport has been turned off by administrator.'
                       : connection.status === 'connected'
@@ -2018,22 +2105,22 @@ export function SettingsPage() {
                 </div>
 
                 {(errorMessage || metaError) && (
-                  <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  <div className="p-3.5 bg-danger-soft border border-danger/30 rounded-xl text-sm text-danger font-medium flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-danger shrink-0" />
                     <span>WhatsApp connection error: {errorMessage || metaError}</span>
                   </div>
                 )}
 
-                <div className="space-y-2 text-xs text-slate-700">
-                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
-                    <span className="text-slate-500">Active Phone:</span>
-                    <span className="font-semibold text-slate-900">
+                <div className="space-y-2 text-sm text-ink">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-line bg-paper">
+                    <span className="text-ink-muted">Active Phone:</span>
+                    <span className="font-semibold text-ink">
                       {connection.status === 'connected' ? (connection.phone || 'Linked') : 'Not linked'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
-                    <span className="text-slate-500">Connection Method:</span>
-                    <span className="font-semibold text-slate-900">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-line bg-paper">
+                    <span className="text-ink-muted">Connection Method:</span>
+                    <span className="font-semibold text-ink">
                       {!isAnyWhatsAppTransportEnabled && connection.status !== 'connected'
                         ? 'Disabled by Policy'
                         : connection.transport === 'meta_cloud'
@@ -2042,17 +2129,17 @@ export function SettingsPage() {
                     </span>
                   </div>
                   {connection.status === 'connected' && connection.metaWabaId && (
-                    <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
-                      <span className="text-slate-500">Meta WABA ID:</span>
-                      <span className="font-mono text-[11px] font-semibold text-slate-900">
+                    <div className="flex items-center justify-between p-3 rounded-xl border border-line bg-paper">
+                      <span className="text-ink-muted">Meta WABA ID:</span>
+                      <span className="font-mono text-xs font-semibold text-ink">
                         {connection.metaWabaId}
                       </span>
                     </div>
                   )}
                   {connection.status === 'connected' && connection.metaPhoneNumberId && (
-                    <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
-                      <span className="text-slate-500">Phone Number ID:</span>
-                      <span className="font-mono text-[11px] font-semibold text-slate-900">
+                    <div className="flex items-center justify-between p-3 rounded-xl border border-line bg-paper">
+                      <span className="text-ink-muted">Phone Number ID:</span>
+                      <span className="font-mono text-xs font-semibold text-ink">
                         {connection.metaPhoneNumberId}
                       </span>
                     </div>
@@ -2063,13 +2150,9 @@ export function SettingsPage() {
                   <div className="pt-2 flex flex-wrap gap-2">
                     <Button
                       variant="outline"
-                      onClick={() => {
-                        // Never revoke the Facebook session here: that removes the app for the signed-in Facebook user and
-                        // used to invalidate tokens that other restaurants were still using.
-                        handleDisconnectWhatsApp();
-                      }}
+                      onClick={() => setConfirmDisconnectOpen(true)}
                       disabled={isDisconnecting}
-                      className="text-xs font-semibold border-red-200 text-red-700 hover:bg-red-50 rounded-xl"
+                      className="text-sm font-semibold border-danger/30 text-danger hover:bg-danger-soft rounded-xl"
                     >
                       {isDisconnecting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                       Disconnect WhatsApp
@@ -2079,14 +2162,14 @@ export function SettingsPage() {
               </div>
 
               {/* QR / Status Display Box */}
-              <div className="md:col-span-5 flex flex-col items-center justify-center p-6 bg-slate-50/70 rounded-2xl border border-slate-200/80 text-center min-h-[220px]">
+              <div className="md:col-span-5 flex flex-col items-center justify-center p-6 bg-counter rounded-xl border border-line text-center min-h-[220px]">
                 {connection.status === 'connected' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
-                    <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[#16A34A] shadow-xs">
+                    <div className="w-16 h-16 rounded-xl bg-accent-soft border border-accent/30 flex items-center justify-center text-accent">
                       <CheckCircle2 className="w-9 h-9" />
                     </div>
-                    <span className="text-sm font-bold text-slate-900">WhatsApp Connected</span>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-sm font-bold text-ink">WhatsApp connected</span>
+                    <span className="text-sm text-ink-muted">
                       {connection.transport === 'meta_cloud'
                         ? 'Connected via Official Meta Business'
                         : 'Connected via Mobile QR Code Scan'}
@@ -2094,40 +2177,40 @@ export function SettingsPage() {
                   </div>
                 ) : !isAnyWhatsAppTransportEnabled ? (
                   <div className="flex flex-col items-center">
-                    <div className="w-20 h-20 bg-amber-100/70 text-amber-700 rounded-2xl border border-amber-200 flex items-center justify-center mb-3 shadow-xs">
+                    <div className="w-20 h-20 bg-warning-soft/70 text-warning rounded-xl border border-warning/30 flex items-center justify-center mb-3">
                       <Lock className="w-9 h-9" />
                     </div>
-                    <span className="text-xs font-bold text-slate-900">Gateway Disabled by Admin</span>
-                    <span className="text-[11px] text-slate-500 mt-0.5 max-w-[220px]">
+                    <span className="text-sm font-bold text-ink">Gateway disabled by admin</span>
+                    <span className="text-sm text-ink-muted mt-0.5 max-w-[220px]">
                       WhatsApp connection options are locked for this workspace
                     </span>
                   </div>
                 ) : connection.status === 'connecting' || connection.status === 'reconnecting' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
-                    <Loader2 className="w-10 h-10 text-[#16A34A] animate-spin" />
-                    <span className="text-sm font-bold text-slate-900">Initializing Connection...</span>
-                    <span className="text-xs text-slate-500">Please wait a moment</span>
+                    <Loader2 className="w-10 h-10 text-accent animate-spin" />
+                    <span className="text-sm font-bold text-ink">Initializing Connection...</span>
+                    <span className="text-sm text-ink-muted">Please wait a moment</span>
                   </div>
                 ) : isBaileysFeatureEnabled && connection.status === 'qr_ready' && connection.qrCode ? (
                   <div className="flex flex-col items-center">
-                    <div className="w-48 h-48 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-center mb-3">
+                    <div className="w-48 h-48 bg-paper p-3 rounded-xl border border-line flex items-center justify-center mb-3">
                       <img
                         src={connection.qrCode}
                         alt="WhatsApp QR Code"
                         className="w-full h-full object-contain"
                       />
                     </div>
-                    <span className="text-xs font-bold text-slate-900">Scan with WhatsApp</span>
-                    <span className="text-[11px] text-slate-500 mt-0.5">
+                    <span className="text-sm font-bold text-ink">Scan with WhatsApp</span>
+                    <span className="text-sm text-ink-muted mt-0.5">
                       Settings &gt; Linked Devices &gt; Link a Device
                     </span>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center">
-                    <div className="w-32 h-32 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-center mb-3">
-                      <ShieldCheck className="w-full h-full text-blue-500/80" />
+                    <div className="w-32 h-32 bg-paper p-3 rounded-xl border border-line flex items-center justify-center mb-3">
+                      <ShieldCheck className="w-full h-full text-ink-muted" />
                     </div>
-                    <span className="text-xs font-bold text-slate-900">
+                    <span className="text-sm font-bold text-ink">
                       {!isAnyWhatsAppTransportEnabled
                         ? 'Transport Unavailable'
                         : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
@@ -2136,7 +2219,7 @@ export function SettingsPage() {
                         ? 'Official Meta Business'
                         : 'Direct QR Code Scan'}
                     </span>
-                    <span className="text-[11px] text-slate-500 mt-0.5">
+                    <span className="text-sm text-ink-muted mt-0.5">
                       {!isAnyWhatsAppTransportEnabled
                         ? 'WhatsApp features disabled by administrator'
                         : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
@@ -2153,32 +2236,30 @@ export function SettingsPage() {
         </TabsContent>
 
         {/* 3. PAYMENTS */}
-        <TabsContent value="payments" className="pt-4">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
-            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-                <CreditCard className="w-4.5 h-4.5 stroke-[2]" />
-              </div>
-              <CardTitle className="text-base font-bold text-slate-900">Payment Methods & Configuration</CardTitle>
+        <TabsContent value="payments" className="mt-0">
+          <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
+            <div className="flex items-center gap-3 pb-4 border-b border-line">
+              <CardTitle className="text-base font-bold text-ink">Payment methods</CardTitle>
             </div>
 
-            <p className="text-xs text-slate-500">
+            <p className="text-sm text-ink-muted">
               Configure accepted payment methods and account details. The WhatsApp AI bot will only mention enabled payment options to customers when discussing payment and order confirmation.
+            </p>
+
+            <p className="text-sm font-semibold text-ink" data-testid="web-menu-summary">
+              {webMenuSummary(webOnlinePayments, { jazzcash: jazzCashReady, easypaisa: easyPaisaReady, bank: bankReady })}
             </p>
 
             <div className="space-y-4">
               {/* 1. Cash on Delivery */}
-              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
+              <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center font-bold text-xs border border-emerald-200 shadow-xs">
-                      <Banknote className="w-4.5 h-4.5" />
-                    </div>
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900">Cash on Delivery (COD)</h4>
-                      <p className="text-[11px] text-slate-500">Accept physical cash payment from customer upon delivery</p>
+                      <h4 className="text-sm font-bold text-ink">Cash on delivery (COD)</h4>
+                      <p className="text-sm text-ink-muted">Accept physical cash payment from customer upon delivery</p>
                       {deliveryEnabled && (
-                        <p className="mt-0.5 text-[11px] font-medium text-emerald-700" data-testid="cod-always-on-note">
+                        <p className="mt-0.5 text-sm font-medium text-accent-strong" data-testid="cod-always-on-note">
                           Always on while Home Delivery is on.
                         </p>
                       )}
@@ -2194,42 +2275,42 @@ export function SettingsPage() {
               </div>
 
               {/* 2. JazzCash */}
-              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
+              <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center font-bold text-xs border border-red-200 shadow-xs">
+                    <div className="w-9 h-9 rounded-xl bg-danger-soft text-danger flex items-center justify-center font-bold text-sm border border-danger/30">
                       <Smartphone className="w-4.5 h-4.5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900">JazzCash</h4>
-                      <p className="text-[11px] text-slate-500">Accept mobile wallet payments via JazzCash</p>
+                      <h4 className="text-sm font-bold text-ink">JazzCash</h4>
+                      <p className="text-sm text-ink-muted">Accept mobile wallet payments via JazzCash</p>
                     </div>
                   </div>
-                  <Switch checked={jazzCashEnabled} onCheckedChange={(val) => { setJazzCashEnabled(val); setIsPaymentsDirty(true); }} />
+                  <Switch aria-label="JazzCash" checked={jazzCashEnabled} onCheckedChange={(val) => { setJazzCashEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {jazzCashEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-line">
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        Account Title
+                      <label htmlFor="settings-account-title" className="text-sm font-medium text-ink-muted block">
+                        Account title
                       </label>
-                      <Input
+                      <Input id="settings-account-title"
                         placeholder="e.g. Muhammad Ali"
                         value={jazzCashTitle}
                         onChange={(e) => { setJazzCashTitle(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        JazzCash Mobile Number
+                      <label htmlFor="settings-jazzcash-mobile-number" className="text-sm font-medium text-ink-muted block">
+                        JazzCash mobile number
                       </label>
-                      <Input
+                      <Input id="settings-jazzcash-mobile-number"
                         placeholder="e.g. 03001234567"
                         value={jazzCashNumber}
                         onChange={(e) => { setJazzCashNumber(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                   </div>
@@ -2237,42 +2318,39 @@ export function SettingsPage() {
               </div>
 
               {/* 3. EasyPaisa */}
-              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
+              <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-green-50 text-green-600 flex items-center justify-center font-bold text-xs border border-green-200 shadow-xs">
-                      <Smartphone className="w-4.5 h-4.5" />
-                    </div>
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900">EasyPaisa</h4>
-                      <p className="text-[11px] text-slate-500">Accept mobile wallet payments via EasyPaisa</p>
+                      <h4 className="text-sm font-bold text-ink">EasyPaisa</h4>
+                      <p className="text-sm text-ink-muted">Accept mobile wallet payments via EasyPaisa</p>
                     </div>
                   </div>
-                  <Switch checked={easyPaisaEnabled} onCheckedChange={(val) => { setEasyPaisaEnabled(val); setIsPaymentsDirty(true); }} />
+                  <Switch aria-label="EasyPaisa" checked={easyPaisaEnabled} onCheckedChange={(val) => { setEasyPaisaEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {easyPaisaEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-line">
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        Account Title
+                      <label htmlFor="settings-account-title-2" className="text-sm font-medium text-ink-muted block">
+                        Account title
                       </label>
-                      <Input
+                      <Input id="settings-account-title-2"
                         placeholder="e.g. Muhammad Ali"
                         value={easyPaisaTitle}
                         onChange={(e) => { setEasyPaisaTitle(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        EasyPaisa Mobile Number
+                      <label htmlFor="settings-easypaisa-mobile-number" className="text-sm font-medium text-ink-muted block">
+                        EasyPaisa mobile number
                       </label>
-                      <Input
+                      <Input id="settings-easypaisa-mobile-number"
                         placeholder="e.g. 03331234567"
                         value={easyPaisaNumber}
                         onChange={(e) => { setEasyPaisaNumber(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                   </div>
@@ -2280,121 +2358,138 @@ export function SettingsPage() {
               </div>
 
               {/* 4. Bank Transfer */}
-              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
+              <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs border border-blue-200 shadow-xs">
+                    <div className="w-9 h-9 rounded-xl bg-counter text-ink-muted flex items-center justify-center font-bold text-sm border border-line">
                       <Building2 className="w-4.5 h-4.5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900">Bank Account Transfer</h4>
-                      <p className="text-[11px] text-slate-500">Direct online IBFT / bank account transfer</p>
+                      <h4 className="text-sm font-bold text-ink">Bank account transfer</h4>
+                      <p className="text-sm text-ink-muted">Direct online IBFT / bank account transfer</p>
                     </div>
                   </div>
-                  <Switch checked={bankTransferEnabled} onCheckedChange={(val) => { setBankTransferEnabled(val); setIsPaymentsDirty(true); }} />
+                  <Switch aria-label="Bank account transfer" checked={bankTransferEnabled} onCheckedChange={(val) => { setBankTransferEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {bankTransferEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-line">
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        Bank Name
+                      <label htmlFor="settings-bank-name" className="text-sm font-medium text-ink-muted block">
+                        Bank name
                       </label>
-                      <Input
+                      <Input id="settings-bank-name"
                         placeholder="e.g. Meezan Bank / HBL"
                         value={bankName}
                         onChange={(e) => { setBankName(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        Account Title
+                      <label htmlFor="settings-account-title-3" className="text-sm font-medium text-ink-muted block">
+                        Account title
                       </label>
-                      <Input
+                      <Input id="settings-account-title-3"
                         placeholder="e.g. The Karachi Spice Grill"
                         value={bankTitle}
                         onChange={(e) => { setBankTitle(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        Account Number
+                      <label htmlFor="settings-account-number" className="text-sm font-medium text-ink-muted block">
+                        Account number
                       </label>
-                      <Input
+                      <Input id="settings-account-number"
                         placeholder="e.g. 01010101010101"
                         value={bankNumber}
                         onChange={(e) => { setBankNumber(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                        IBAN (Optional)
+                      <label htmlFor="settings-iban-optional" className="text-sm font-medium text-ink-muted block">
+                        IBAN (optional)
                       </label>
-                      <Input
+                      <Input id="settings-iban-optional"
                         placeholder="e.g. PK00MEZN0000000101010101"
                         value={bankIban}
                         onChange={(e) => { setBankIban(e.target.value); setIsPaymentsDirty(true); }}
-                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                        className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                       />
                     </div>
                   </div>
                 )}
               </div>
 
+              {/* Web menu switch */}
+              {anyOnlineMethodReady && (
+                <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter" data-testid="web-online-payments-card">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h4 className="text-sm font-bold text-ink">Offer these on my web menu</h4>
+                      <p className="text-sm text-ink-muted">
+                        When on, customers who order on your web menu can choose JazzCash, EasyPaisa or bank transfer and send you a payment screenshot to verify. When off, your web menu offers cash only. WhatsApp orders are not affected.
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label="Offer these on my web menu"
+                      checked={webOnlinePayments}
+                      onCheckedChange={(val) => { setWebOnlinePayments(val); setIsPaymentsDirty(true); }}
+                    />
+                  </div>
+                </div>
+              )}
+
               {/* General Payment Policies */}
               <div className="pt-2 space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase text-slate-500 block">
-                    Payment Instructions for Customers
+                  <label htmlFor="settings-payment-instructions-for-customers" className="text-sm font-medium text-ink-muted block">
+                    Payment instructions for customers
                   </label>
-                  <textarea
+                  <textarea id="settings-payment-instructions-for-customers"
                     rows={2}
                     value={paymentInstructions}
                     onChange={(e) => { setPaymentInstructions(e.target.value); setIsPaymentsDirty(true); }}
                     placeholder="e.g. Payment karne ke baad receipt/screenshot WhatsApp par bhej dein."
-                    className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                    className="w-full text-sm p-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                   />
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-sm text-ink-subtle">
                     This note will be communicated by the bot when providing online payment account details.
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+            <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-paper px-6 py-3 sm:-mx-8 sm:-mb-8 sm:px-8" data-testid="settings-save-bar">
+              <SaveStatus saved={savedSuccess} error={saveError} />
               <button
                 type="button"
                 onClick={handleDiscardPayments}
-                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-xl transition-colors"
               >
                 Discard
               </button>
-              <Button onClick={handleSavePayments} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+              <Button onClick={handleSavePayments} disabled={isSaving} className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
-                Save Payment Settings
+                Save payment settings
               </Button>
             </div>
           </Card>
         </TabsContent>
 
         {/* 4. AI PREFERENCES */}
-        <TabsContent value="ai" className="pt-4">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
-            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-                <Bot className="w-4.5 h-4.5 stroke-[2]" />
-              </div>
-              <CardTitle className="text-base font-bold text-slate-900">AI Preferences</CardTitle>
+        <TabsContent value="ai" className="mt-0">
+          <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
+            <div className="flex items-center gap-3 pb-4 border-b border-line">
+              <CardTitle className="text-base font-bold text-ink">AI preferences</CardTitle>
             </div>
 
             <div className="space-y-5">
               {/* Reply Style */}
               <div className="space-y-2">
-                <label className="text-[11px] font-bold uppercase text-slate-500 block">
-                  Reply Style
+                <label className="text-sm font-medium text-ink-muted block">
+                  Reply style
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {(['professional', 'friendly', 'casual', 'enthusiastic'] as const).map((style) => (
@@ -2402,13 +2497,13 @@ export function SettingsPage() {
                       key={style}
                       type="button"
                       onClick={() => { setAiReplyStyle(style); setIsAiDirty(true); }}
-                      className={`p-3.5 rounded-xl border text-left transition-all ${
+                      className={`p-3.5 rounded-xl border text-left transition-colors ${
                         aiReplyStyle === style
-                          ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          ? 'border-accent bg-accent-soft text-ink font-bold ring-1 ring-accent'
+                          : 'border-line bg-paper text-ink hover:bg-counter'
                       }`}
                     >
-                      <span className="text-xs capitalize block">{style}</span>
+                      <span className="text-sm capitalize block">{style}</span>
                     </button>
                   ))}
                 </div>
@@ -2416,8 +2511,8 @@ export function SettingsPage() {
 
               {/* Response Length */}
               <div className="space-y-2">
-                <label className="text-[11px] font-bold uppercase text-slate-500 block">
-                  Response Length
+                <label className="text-sm font-medium text-ink-muted block">
+                  Response length
                 </label>
                 <div className="grid grid-cols-2 gap-3 max-w-md">
                   {(['short', 'balanced'] as const).map((len) => (
@@ -2425,14 +2520,14 @@ export function SettingsPage() {
                       key={len}
                       type="button"
                       onClick={() => { setAiResponseLength(len); setIsAiDirty(true); }}
-                      className={`p-3.5 rounded-xl border text-left transition-all ${
+                      className={`p-3.5 rounded-xl border text-left transition-colors ${
                         aiResponseLength === len
-                          ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          ? 'border-accent bg-accent-soft text-ink font-bold ring-1 ring-accent'
+                          : 'border-line bg-paper text-ink hover:bg-counter'
                       }`}
                     >
-                      <span className="text-xs capitalize block">{len}</span>
-                      <span className="text-[11px] text-slate-500 font-normal block mt-0.5">
+                      <span className="text-sm capitalize block">{len}</span>
+                      <span className="text-sm text-ink-muted font-normal block mt-0.5">
                         {len === 'short' ? 'Quick, concise answers' : 'Natural, balanced responses'}
                       </span>
                     </button>
@@ -2442,11 +2537,11 @@ export function SettingsPage() {
 
               {/* Language Checkboxes */}
               <div className="space-y-2">
-                <label className="text-[11px] font-bold uppercase text-slate-500 block">
-                  Language Handling
+                <label className="text-sm font-medium text-ink-muted block">
+                  Language handling
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-line bg-paper cursor-pointer hover:bg-counter">
                     <input
                       type="checkbox"
                       checked={aiLanguages.english}
@@ -2454,12 +2549,12 @@ export function SettingsPage() {
                         setAiLanguages({ ...aiLanguages, english: e.target.checked });
                         setIsAiDirty(true);
                       }}
-                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
+                      className="rounded border-line-strong text-accent focus:ring-accent h-4 w-4"
                     />
-                    <span className="text-xs font-semibold text-slate-900">English</span>
+                    <span className="text-sm font-semibold text-ink">English</span>
                   </label>
 
-                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-line bg-paper cursor-pointer hover:bg-counter">
                     <input
                       type="checkbox"
                       checked={aiLanguages.urdu}
@@ -2467,12 +2562,12 @@ export function SettingsPage() {
                         setAiLanguages({ ...aiLanguages, urdu: e.target.checked });
                         setIsAiDirty(true);
                       }}
-                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
+                      className="rounded border-line-strong text-accent focus:ring-accent h-4 w-4"
                     />
-                    <span className="text-xs font-semibold text-slate-900">Urdu (اردو)</span>
+                    <span className="text-sm font-semibold text-ink">Urdu (اردو)</span>
                   </label>
 
-                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-line bg-paper cursor-pointer hover:bg-counter">
                     <input
                       type="checkbox"
                       checked={aiLanguages.romanUrdu}
@@ -2480,12 +2575,12 @@ export function SettingsPage() {
                         setAiLanguages({ ...aiLanguages, romanUrdu: e.target.checked });
                         setIsAiDirty(true);
                       }}
-                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
+                      className="rounded border-line-strong text-accent focus:ring-accent h-4 w-4"
                     />
-                    <span className="text-xs font-semibold text-slate-900">Roman Urdu</span>
+                    <span className="text-sm font-semibold text-ink">Roman urdu</span>
                   </label>
 
-                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-line bg-paper cursor-pointer hover:bg-counter">
                     <input
                       type="checkbox"
                       checked={aiLanguages.sindhi}
@@ -2493,60 +2588,61 @@ export function SettingsPage() {
                         setAiLanguages({ ...aiLanguages, sindhi: e.target.checked });
                         setIsAiDirty(true);
                       }}
-                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
+                      className="rounded border-line-strong text-accent focus:ring-accent h-4 w-4"
                     />
-                    <span className="text-xs font-semibold text-slate-900">Sindhi (سنڌي)</span>
+                    <span className="text-sm font-semibold text-ink">Sindhi (سنڌي)</span>
                   </label>
                 </div>
               </div>
 
               {/* AI Handling & Human Handoff Toggles */}
-              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-4">
+              <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
-                        AI Automation (Requested)
+                      <span className="font-semibold text-sm sm:text-sm text-ink block">
+                        AI automation (requested)
                       </span>
                       {(settings?.aiEffectiveEnabled ?? currentWorkspace.aiEffectiveEnabled) ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-accent-soft text-accent-strong">
                           AI Active &amp; Running
                         </span>
                       ) : (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                          {!(settings?.plan ?? currentWorkspace.plan) ? 'Unavailable — Plan not configured' :
-                           !(settings?.aiEntitled ?? currentWorkspace.aiEntitled) ? 'Unavailable — Feature not entitled' :
-                           !aiActive ? 'Turned Off' :
-                           (settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason) === 'ADMIN_OVERRIDE_DISABLED' ? 'Disabled by Admin Override' :
-                           'Unavailable'}
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-warning-soft text-warning">
+                          {aiStatusLabel(
+                            settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
+                            Boolean(settings?.plan ?? currentWorkspace.plan),
+                            Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
+                            aiActive,
+                          )}
                         </span>
                       )}
                     </div>
-                    <span className="text-xs text-slate-500 block">
+                    <span className="text-sm text-ink-muted block">
                       OrderPilot AI automatically responds to customer inquiries on WhatsApp when enabled and entitled by plan.
                     </span>
                   </div>
-                  <Switch checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
+                  <Switch aria-label="WhatsApp assistant on" checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
+                <div className="flex items-center justify-between pt-3 border-t border-line">
                   <div>
-                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
-                      Allow Human Takeover
+                    <span className="font-semibold text-sm sm:text-sm text-ink block">
+                      Allow human takeover
                     </span>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-sm text-ink-muted">
                       Allows staff operators to take over chats and pause automated AI replies.
                     </span>
                   </div>
-                  <Switch checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
+                  <Switch aria-label="Let staff take over chats" checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
+                <div className="flex items-center justify-between pt-3 border-t border-line">
                   <div>
-                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
+                    <span className="font-semibold text-sm sm:text-sm text-ink block">
                       Reply only during opening hours
                     </span>
-                    <span className="text-xs text-slate-500">
+                    <span className="text-sm text-ink-muted">
                       When your business is closed, the AI stays quiet and customers get the Fallback Message below (once an hour per chat). Off by default; needs opening and closing times in Business Profile.
                     </span>
                   </div>
@@ -2560,21 +2656,21 @@ export function SettingsPage() {
 
               {/* Fallback Message */}
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase text-slate-500 block">
-                  Fallback Message
+                <label htmlFor="settings-fallback-message" className="text-sm font-medium text-ink-muted block">
+                  Fallback message
                 </label>
-                <textarea
+                <textarea id="settings-fallback-message"
                   rows={2}
                   value={fallbackMessage}
                   onChange={(e) => { setFallbackMessage(e.target.value); setIsAiDirty(true); }}
-                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="w-full text-sm p-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                 />
               </div>
 
               {/* Voice note reply */}
               <div className="space-y-1.5">
-                <label htmlFor="voice-note-message" className="text-[11px] font-bold uppercase text-slate-500 block">
-                  Voice Note Reply
+                <label htmlFor="voice-note-message" className="text-sm font-medium text-ink-muted block">
+                  Voice note reply
                 </label>
                 <textarea
                   id="voice-note-message"
@@ -2583,158 +2679,175 @@ export function SettingsPage() {
                   value={voiceNoteMessage}
                   placeholder="Leave empty to use the built-in reply (asks the customer to type instead)."
                   onChange={(e) => { setVoiceNoteMessage(e.target.value); setIsAiDirty(true); }}
-                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className="w-full text-sm p-3.5 rounded-xl border border-line bg-paper text-ink outline-none focus:border-accent focus:ring-1 focus:ring-accent"
                 />
-                <span className="text-xs text-slate-500 block">
+                <span className="text-sm text-ink-muted block">
                   Sent when a customer sends a voice note. The AI cannot listen to voice notes yet.
                 </span>
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+            <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-paper px-6 py-3 sm:-mx-8 sm:-mb-8 sm:px-8" data-testid="settings-save-bar">
+              <SaveStatus saved={savedSuccess} error={saveError} />
               <button
                 type="button"
                 onClick={handleDiscardAi}
-                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-xl transition-colors"
               >
                 Discard
               </button>
-              <Button onClick={handleSaveAi} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+              <Button onClick={handleSaveAi} disabled={isSaving} className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
-                Save AI Preferences
+                Save AI preferences
               </Button>
             </div>
           </Card>
         </TabsContent>
 
         {/* 5. ACCOUNT */}
-        <TabsContent value="account" className="pt-4">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
-            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-                <User className="w-4.5 h-4.5 stroke-[2]" />
-              </div>
-              <CardTitle className="text-base font-bold text-slate-900">Account Details</CardTitle>
+        <TabsContent value="account" className="mt-0">
+          <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
+            <div className="flex items-center gap-3 pb-4 border-b border-line">
+              <CardTitle className="text-base font-bold text-ink">Account details</CardTitle>
             </div>
-
-            {accountSuccess && (
-              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-xs">
-                <Check className="w-4 h-4 text-[#16A34A]" />
-                <span>Account Updated Successfully</span>
-              </div>
-            )}
-
-            {accountError && (
-              <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                <span>{accountError}</span>
-              </div>
-            )}
 
             <form onSubmit={handleSaveAccount} className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Full Name
+                  <label htmlFor="settings-full-name" className="text-sm font-medium text-ink-muted block">
+                    Full name
                   </label>
-                  <Input
+                  <Input id="settings-full-name"
+                    maxLength={255}
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
-                    className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                    className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Email Address
+                  <label htmlFor="settings-email-address-2" className="text-sm font-medium text-ink-muted block">
+                    Email address
                   </label>
-                  <Input
+                  <Input id="settings-email-address-2"
                     type="email"
                     value={accountEmail}
                     disabled
                     readOnly
-                    className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm cursor-not-allowed select-none shadow-xs"
+                    className="h-11 px-3.5 rounded-xl border border-line bg-counter text-ink-muted text-sm cursor-not-allowed select-none"
                   />
-                  <span className="text-[11px] text-slate-400 block mt-1">
+                  <span className="text-sm text-ink-subtle block mt-1">
                     Account email cannot be modified after registration.
                   </span>
                 </div>
 
                 <div className="space-y-1.5 sm:col-span-2">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Role & Permissions
+                  <label htmlFor="settings-role-permissions" className="text-sm font-medium text-ink-muted block">
+                    Role & permissions
                   </label>
-                  <Input
-                    value="Owner / Administrator (Full Access)"
+                  <Input id="settings-role-permissions"
+                    value={accountRoleText}
                     disabled
-                    className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm cursor-not-allowed shadow-xs"
+                    className="h-11 px-3.5 rounded-xl border border-line bg-counter text-ink-muted text-sm cursor-not-allowed"
                   />
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-slate-100 space-y-4">
+              <div className="pt-4 border-t border-line space-y-4">
                 <div className="flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-slate-700" />
-                  <h4 className="text-xs font-bold uppercase text-slate-900 tracking-wider">
-                    Change Password
+                  <KeyRound className="w-4 h-4 text-ink" />
+                  <h4 className="text-sm font-bold text-ink">
+                    Change password
                   </h4>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                      Current Password
+                    <label htmlFor="settings-current-password" className="text-sm font-medium text-ink-muted block">
+                      Current password
                     </label>
-                    <PasswordInput
+                    <PasswordInput id="settings-current-password"
                       autoComplete="current-password"
                       placeholder="••••••••"
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
-                      className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                      className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                      New Password
+                    <label htmlFor="settings-new-password" className="text-sm font-medium text-ink-muted block">
+                      New password
                     </label>
-                    <PasswordInput
+                    <PasswordInput id="settings-new-password"
                       autoComplete="new-password"
                       placeholder="••••••••"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                      className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                      Confirm New Password
+                    <label htmlFor="settings-confirm-new-password" className="text-sm font-medium text-ink-muted block">
+                      Confirm new password
                     </label>
-                    <PasswordInput
+                    <PasswordInput id="settings-confirm-new-password"
                       autoComplete="new-password"
                       placeholder="••••••••"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                      className="h-11 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-slate-100 flex justify-end">
-                <Button type="submit" className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
-                  Update Account
+              <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-paper px-6 py-3 sm:-mx-8 sm:-mb-8 sm:px-8" data-testid="settings-save-bar">
+                <SaveStatus saved={accountSuccess} error={accountError} />
+                <Button type="submit" className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2">
+                  Update account
                 </Button>
               </div>
             </form>
           </Card>
         </TabsContent>
 
-        <TabsContent value="billing_usage" className="pt-4">
-          <BillingModeSwitch />
-        </TabsContent>
+        {!billingHasOwnPage && (
+          <TabsContent value="billing_usage" className="mt-0">
+            <BillingModeSwitch />
+          </TabsContent>
+        )}
+        </div>
       </Tabs>
+      <ConfirmModal
+        isOpen={confirmDisconnectOpen}
+        onClose={() => setConfirmDisconnectOpen(false)}
+        onConfirm={async () => {
+          // Never revoke the Facebook session here: that removes the app for the signed-in Facebook user and
+          // used to invalidate tokens that other restaurants were still using.
+          setConfirmDisconnectOpen(false);
+          await handleDisconnectWhatsApp();
+        }}
+        title="Disconnect WhatsApp?"
+        description="Customers will not reach you or the assistant on WhatsApp, and WhatsApp orders stop, until you connect the number again."
+        confirmText="Disconnect WhatsApp"
+        variant="danger"
+        isLoading={isDisconnecting}
+        loadingText="Disconnecting"
+      />
+      <ConfirmModal
+        isOpen={confirmRemoveLogoOpen}
+        onClose={() => setConfirmRemoveLogoOpen(false)}
+        onConfirm={async () => {
+          setConfirmRemoveLogoOpen(false);
+          await handleRemoveLogo();
+        }}
+        title="Remove your logo?"
+        description="Your sidebar, order tickets and web menu will show the default icon until you upload a logo again."
+        confirmText="Remove logo"
+        variant="danger"
+      />
     </div>
   );
 }
@@ -2742,15 +2855,33 @@ export function SettingsPage() {
 function DiningTableSvg({ className = 'w-10 h-10' }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <rect x="12" y="24" width="40" height="8" rx="2" fill="#16A34A" />
-      <rect x="16" y="32" width="4" height="20" rx="1" fill="#15803D" />
-      <rect x="44" y="32" width="4" height="20" rx="1" fill="#15803D" />
-      <path d="M6 20H10V36H6V20Z" fill="#94A3B8" />
-      <path d="M4 26H10V44H6V30H4V26Z" fill="#64748B" />
-      <path d="M54 20H58V36H54V20Z" fill="#94A3B8" />
-      <path d="M54 26H60V30H58V44H54V26Z" fill="#64748B" />
+      <rect x="12" y="24" width="40" height="8" rx="2" fill="var(--accent)" />
+      <rect x="16" y="32" width="4" height="20" rx="1" fill="var(--accent-strong)" />
+      <rect x="44" y="32" width="4" height="20" rx="1" fill="var(--accent-strong)" />
+      <path d="M6 20H10V36H6V20Z" fill="var(--ink-subtle)" />
+      <path d="M4 26H10V44H6V30H4V26Z" fill="var(--ink-muted)" />
+      <path d="M54 20H58V36H54V20Z" fill="var(--ink-subtle)" />
+      <path d="M54 26H60V30H58V44H54V26Z" fill="var(--ink-muted)" />
     </svg>
   );
 }
 
-
+/** The section's own result line next to its Save button: "Saved" for a moment after success, the reason after a failure. */
+function SaveStatus({ saved, error }: { saved: boolean; error: string | null }) {
+  if (error) {
+    return (
+      <p role="alert" className="mr-auto text-sm text-danger" data-testid="settings-save-error">
+        {error}
+      </p>
+    );
+  }
+  if (saved) {
+    return (
+      <p role="status" className="mr-auto inline-flex items-center gap-1.5 text-sm font-medium text-success" data-testid="settings-saved">
+        <Check className="h-4 w-4" aria-hidden="true" />
+        Saved
+      </p>
+    );
+  }
+  return null;
+}

@@ -1,5 +1,5 @@
-import React from 'react';
-import { Search, X, Filter } from 'lucide-react';
+import React, { useId, useState } from 'react';
+import { Search, X, SlidersHorizontal } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 
 interface FilterBarProps {
@@ -9,61 +9,90 @@ interface FilterBarProps {
   filters?: React.ReactNode;
   onClearFilters?: () => void;
   isFiltered?: boolean;
+  /** One line describing the filters in use, shown while the filter panel is closed (for example "Restaurant · Suspended"). */
+  activeSummary?: string;
   className?: string;
 }
 
+/**
+ * Search is always visible; the filters sit behind one "Filters" control. While they are closed, a one-line summary says which
+ * filters are on and offers to clear them. The filter controls stay mounted when closed, so their state is never lost.
+ */
 export function FilterBar({
   searchQuery,
   onSearchChange,
-  searchPlaceholder = 'Search...',
+  searchPlaceholder = 'Search…',
   filters,
   onClearFilters,
   isFiltered = false,
+  activeSummary,
   className,
 }: FilterBarProps) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+
   return (
-    <div className={cn('bg-white p-3.5 rounded-xl border border-brand-border/80 shadow-xs space-y-3', className)}>
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        {/* Search Input */}
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 text-brand-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+    <div className={cn('space-y-3 rounded-xl border border-line bg-paper p-3', className)} data-testid="admin-filter-bar">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1 basis-60">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={searchPlaceholder}
-            className="w-full pl-9 pr-8 py-1.5 text-xs bg-brand-bg/50 border border-brand-border rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary text-brand-navy placeholder:text-brand-placeholder font-medium transition-all"
+            aria-label={searchPlaceholder.replace(/…|\.\.\.$/, '')}
+            className="min-h-11 w-full rounded-lg border border-line-strong bg-paper pl-9 pr-10 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 sm:min-h-10 sm:text-sm"
           />
           {searchQuery && (
             <button
+              type="button"
               onClick={() => onSearchChange('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-brand-muted hover:text-brand-navy p-0.5"
+              aria-label="Clear search"
+              className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-ink-subtle hover:bg-counter hover:text-ink"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        {/* Clear Filters Button */}
-        {isFiltered && onClearFilters && (
+        {filters && (
           <button
-            onClick={onClearFilters}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg border border-rose-200 transition-colors shrink-0"
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            aria-controls={panelId}
+            className={cn(
+              'inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-medium sm:min-h-10',
+              isFiltered ? 'border-ink bg-ink text-white' : 'border-line-strong bg-paper text-ink hover:bg-counter',
+            )}
           >
-            <X className="w-3.5 h-3.5" />
-            Clear Filters
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            Filters
           </button>
         )}
       </div>
 
-      {/* Filter Selectors Grid */}
+      {!open && isFiltered && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="admin-filter-summary">
+          <span className="text-ink-muted">Showing:</span>
+          <span className="font-medium text-ink">{activeSummary || 'Filtered results'}</span>
+          {onClearFilters && (
+            <button type="button" onClick={onClearFilters} className="min-h-11 px-1 font-medium text-accent hover:underline sm:min-h-0">
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+
       {filters && (
-        <div className="pt-2 border-t border-brand-border/40 flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 text-[11px] font-bold text-brand-muted uppercase tracking-wider mr-1">
-            <Filter className="w-3 h-3 text-brand-primary" />
-            Filters:
-          </div>
-          {filters}
+        <div id={panelId} hidden={!open} className="space-y-3 border-t border-line pt-3">
+          <div className="flex flex-wrap items-center gap-2.5">{filters}</div>
+          {isFiltered && onClearFilters && (
+            <button type="button" onClick={onClearFilters} className="min-h-11 text-sm font-medium text-accent hover:underline sm:min-h-0">
+              Clear filters
+            </button>
+          )}
         </div>
       )}
     </div>

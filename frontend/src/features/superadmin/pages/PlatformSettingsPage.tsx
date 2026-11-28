@@ -126,22 +126,12 @@ export function PlatformSettingsPage() {
     onError: (err: Error) => toast.error(`Managed credential verification failed: ${err.message}`),
   });
 
-  if (settingsQuery.isLoading || modelsQuery.isLoading || !form) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-24 rounded-2xl" />
-        <Skeleton className="h-64 rounded-2xl" />
-        <Skeleton className="h-64 rounded-2xl" />
-      </div>
-    );
-  }
-
   if (settingsQuery.isError || modelsQuery.isError) {
     return (
-      <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-8 text-center">
-        <AlertCircle className="mx-auto h-7 w-7 text-rose-600" />
-        <h3 className="mt-2 text-sm font-bold text-rose-800">Unable to load platform settings</h3>
-        <p className="mt-1 text-xs text-rose-600">Please verify connection and retry.</p>
+      <div className="rounded-2xl border border-danger/30 bg-danger-soft/60 p-8 text-center">
+        <AlertCircle className="mx-auto h-7 w-7 text-danger" />
+        <h3 className="mt-2 text-sm font-bold text-danger">Unable to load platform settings</h3>
+        <p className="mt-1 text-xs text-danger">Please verify connection and retry.</p>
         <Button
           type="button"
           variant="outline"
@@ -150,10 +140,20 @@ export function PlatformSettingsPage() {
             settingsQuery.refetch();
             modelsQuery.refetch();
           }}
-          className="mt-3 rounded-xl border-rose-300 text-rose-700 text-xs"
+          className="mt-3 rounded-xl border-danger/30 text-danger text-xs"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
         </Button>
+      </div>
+    );
+  }
+
+  if (settingsQuery.isLoading || modelsQuery.isLoading || !form) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-24 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
       </div>
     );
   }
@@ -180,7 +180,7 @@ export function PlatformSettingsPage() {
             type="button"
             disabled={saveSettingsMutation.isPending}
             onClick={() => saveSettingsMutation.mutate()}
-            className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs font-semibold h-9 px-4"
+            className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs font-semibold h-9 px-4"
           >
             <Save className="mr-1.5 h-3.5 w-3.5" />
             {saveSettingsMutation.isPending ? 'Saving…' : 'Save Settings'}
@@ -191,12 +191,12 @@ export function PlatformSettingsPage() {
 
       {/* Navigation tabs */}
       <div className="overflow-x-auto mb-6">
-        <div className="flex min-w-max items-center gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs">
+        <div className="flex min-w-max items-center gap-1 rounded-xl border border-line bg-paper p-1">
           <button
             type="button"
             onClick={() => setSection('general')}
             className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-              activeSection === 'general' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+              activeSection === 'general' ? 'bg-accent text-white' : 'text-ink-muted hover:bg-counter hover:text-ink'
             }`}
           >
             General Defaults
@@ -205,7 +205,7 @@ export function PlatformSettingsPage() {
             type="button"
             onClick={() => setSection('ai-runtime')}
             className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-              activeSection === 'ai-runtime' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+              activeSection === 'ai-runtime' ? 'bg-accent text-white' : 'text-ink-muted hover:bg-counter hover:text-ink'
             }`}
           >
             AI Runtime
@@ -214,7 +214,7 @@ export function PlatformSettingsPage() {
             type="button"
             onClick={() => setSection('whatsapp')}
             className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-              activeSection === 'whatsapp' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+              activeSection === 'whatsapp' ? 'bg-accent text-white' : 'text-ink-muted hover:bg-counter hover:text-ink'
             }`}
           >
             WhatsApp Gateway
@@ -225,11 +225,11 @@ export function PlatformSettingsPage() {
       {/* 1. General Platform Settings */}
       {activeSection === 'general' && (
       <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
-        <h2 className="text-sm font-bold text-slate-900">General Platform Defaults</h2>
+      <section className="rounded-2xl border border-line bg-paper p-6 space-y-4">
+        <h2 className="text-sm font-bold text-ink">General Platform Defaults</h2>
         <div className="grid gap-4 md:grid-cols-2 text-xs">
           <div>
-            <label htmlFor="settings-platform-name" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-platform-name" className="font-semibold text-ink block mb-1">
               Platform Name
             </label>
             <input
@@ -239,12 +239,12 @@ export function PlatformSettingsPage() {
               onChange={(e) =>
                 setForm({ ...form, general: { ...form.general, platformName: e.target.value } })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="settings-support-email" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-support-email" className="font-semibold text-ink block mb-1">
               Support Email
             </label>
             <input
@@ -254,12 +254,12 @@ export function PlatformSettingsPage() {
               onChange={(e) =>
                 setForm({ ...form, general: { ...form.general, supportEmail: e.target.value } })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="settings-support-whatsapp" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-support-whatsapp" className="font-semibold text-ink block mb-1">
               Support WhatsApp Number
             </label>
             <input
@@ -270,15 +270,15 @@ export function PlatformSettingsPage() {
               onChange={(e) =>
                 setForm({ ...form, general: { ...form.general, supportWhatsapp: e.target.value } })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-xs text-ink-muted">
               Shown as a &quot;Contact us on WhatsApp&quot; button on the web menu of a restaurant whose free trial has ended.
             </p>
           </div>
 
           <div>
-            <label htmlFor="settings-default-currency" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-default-currency" className="font-semibold text-ink block mb-1">
               Default Currency
             </label>
             <input
@@ -288,12 +288,12 @@ export function PlatformSettingsPage() {
               onChange={(e) =>
                 setForm({ ...form, general: { ...form.general, defaultCurrency: e.target.value } })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="settings-default-timezone" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-default-timezone" className="font-semibold text-ink block mb-1">
               Default Timezone
             </label>
             <input
@@ -303,12 +303,12 @@ export function PlatformSettingsPage() {
               onChange={(e) =>
                 setForm({ ...form, general: { ...form.general, defaultTimezone: e.target.value } })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
         </div>
 
-        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pt-2">
+        <label className="flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer pt-2">
           <input
             type="checkbox"
             checked={form.general.allowPublicSignups}
@@ -318,18 +318,18 @@ export function PlatformSettingsPage() {
                 general: { ...form.general, allowPublicSignups: e.target.checked },
               })
             }
-            className="rounded text-[#16A34A] focus:ring-[#16A34A]"
+            className="rounded text-accent focus:ring-accent"
           />
           Allow Public Self-Signups (creates pending business approval)
         </label>
       </section>
 
       {/* 2. Onboarding Defaults */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
-        <h2 className="text-sm font-bold text-slate-900">Onboarding &amp; Trial Parameters</h2>
+      <section className="rounded-2xl border border-line bg-paper p-6 space-y-4">
+        <h2 className="text-sm font-bold text-ink">Onboarding &amp; Trial Parameters</h2>
         <div className="grid gap-4 md:grid-cols-2 text-xs">
           <div>
-            <label htmlFor="settings-default-plan" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-default-plan" className="font-semibold text-ink block mb-1">
               Default Subscription Plan
             </label>
             <select
@@ -341,7 +341,7 @@ export function PlatformSettingsPage() {
                   defaults: { ...form.defaults, defaultPlan: e.target.value || null },
                 })
               }
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             >
               <option value="">No automatic plan (Manual approval)</option>
               <option value="Starter">Starter</option>
@@ -351,7 +351,7 @@ export function PlatformSettingsPage() {
           </div>
 
           <div>
-            <label htmlFor="settings-trial-days" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-trial-days" className="font-semibold text-ink block mb-1">
               Trial Duration (Days)
             </label>
             <input
@@ -366,7 +366,7 @@ export function PlatformSettingsPage() {
                   defaults: { ...form.defaults, trialDays: Math.max(0, Number(e.target.value)) },
                 })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
         </div>
@@ -378,14 +378,14 @@ export function PlatformSettingsPage() {
       {/* 3. AI Runtime & Global Model Policy */}
       {activeSection === 'ai-runtime' && (
       <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+      <section className="rounded-2xl border border-line bg-paper p-6 space-y-5">
+        <div className="flex items-center gap-2.5 border-b border-line pb-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <Settings2 className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-slate-900">AI Runtime Model Authority</h2>
-            <p className="text-xs text-slate-500">
+            <h2 className="text-sm font-bold text-ink">AI Runtime Model Authority</h2>
+            <p className="text-xs text-ink-muted">
               Platform global default model inherited by all businesses without an explicit override.
             </p>
           </div>
@@ -393,14 +393,14 @@ export function PlatformSettingsPage() {
 
         <div className="grid gap-4 md:grid-cols-2 text-xs">
           <div>
-            <label htmlFor="settings-global-model-select" className="font-semibold text-slate-700 block mb-1">
-              Global Default Model <span className="text-rose-500">*</span>
+            <label htmlFor="settings-global-model-select" className="font-semibold text-ink block mb-1">
+              Global Default Model <span className="text-danger">*</span>
             </label>
             <select
               id="settings-global-model-select"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line bg-paper px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             >
               {eligibleModels.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -411,8 +411,8 @@ export function PlatformSettingsPage() {
           </div>
 
           <div>
-            <label htmlFor="settings-model-reason" className="font-semibold text-slate-700 block mb-1">
-              Reason for Global Model Change <span className="text-rose-500">*</span>
+            <label htmlFor="settings-model-reason" className="font-semibold text-ink block mb-1">
+              Reason for Global Model Change <span className="text-danger">*</span>
             </label>
             <input
               id="settings-model-reason"
@@ -421,7 +421,7 @@ export function PlatformSettingsPage() {
               onChange={(e) => setModelReason(e.target.value)}
               placeholder="e.g. Upgrading platform baseline to Gemini 1.5 Pro"
               maxLength={500}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
             />
           </div>
         </div>
@@ -430,65 +430,65 @@ export function PlatformSettingsPage() {
           type="button"
           disabled={!selectedModel || !modelReason.trim() || setDefaultMutation.isPending}
           onClick={() => setDefaultMutation.mutate()}
-          className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs font-semibold h-9 px-4"
+          className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs font-semibold h-9 px-4"
         >
           {setDefaultMutation.isPending ? 'Updating Global Model…' : 'Apply Global Model Change'}
         </Button>
 
         {/* Fallback Policy Banner */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-1.5">
+        <div className="rounded-xl border border-line bg-counter p-4 text-xs space-y-1.5">
           <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-[#16A34A]" />
-            <span className="font-bold text-slate-900">Runtime Failover Order (Read-Only)</span>
+            <Layers className="h-4 w-4 text-accent" />
+            <span className="font-bold text-ink">Runtime Failover Order (Read-Only)</span>
           </div>
-          <p className="text-slate-600 font-mono text-[11px]">
+          <p className="text-ink-muted font-mono text-xs">
             {form.aiRuntime.fallbackModels.length > 0
               ? form.aiRuntime.fallbackModels.join(' → ')
               : 'Configured via config/ai.php'}
           </p>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-xs text-ink-subtle">
             If the primary model returns rate-limiting or provider downtime, execution automatically cascades through this failover sequence.
           </p>
         </div>
       </section>
 
       {/* 4. Managed Gemini Credential */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
+      <section className="rounded-2xl border border-line bg-paper p-6 space-y-4">
+        <div className="flex items-center gap-2.5 border-b border-line pb-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <KeyRound className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-slate-900">Managed Gemini API Infrastructure</h2>
-            <p className="text-xs text-slate-500">Platform-wide Gemini credential injected into runtime workers.</p>
+            <h2 className="text-sm font-bold text-ink">Managed Gemini API Infrastructure</h2>
+            <p className="text-xs text-ink-muted">Platform-wide Gemini credential injected into runtime workers.</p>
           </div>
         </div>
 
         <div className="grid gap-3 text-xs sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
-            <div className="text-[10px] uppercase font-semibold text-slate-400">Secret Status</div>
-            <div className="mt-1 font-bold text-slate-900 flex items-center gap-1.5">
+          <div className="rounded-xl border border-line bg-counter p-3.5">
+            <div className="text-xs font-semibold text-ink-subtle">Secret Status</div>
+            <div className="mt-1 font-bold text-ink flex items-center gap-1.5">
               {form.aiRuntime.managedCredential.configured ? (
                 <>
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <span className="text-emerald-700 capitalize">
+                  <CheckCircle2 className="h-4 w-4 text-accent-strong" />
+                  <span className="text-accent-strong capitalize">
                     {form.aiRuntime.managedCredential.status || 'Configured'}
                   </span>
                 </>
               ) : (
-                <span className="text-rose-600">Missing</span>
+                <span className="text-danger">Missing</span>
               )}
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
-            <div className="text-[10px] uppercase font-semibold text-slate-400">Credential Source</div>
-            <div className="mt-1 font-bold text-slate-900">AWS Secrets Manager</div>
+          <div className="rounded-xl border border-line bg-counter p-3.5">
+            <div className="text-xs font-semibold text-ink-subtle">Credential Source</div>
+            <div className="mt-1 font-bold text-ink">AWS Secrets Manager</div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
-            <div className="text-[10px] uppercase font-semibold text-slate-400">Last Verified</div>
-            <div className="mt-1 font-semibold text-slate-700">
+          <div className="rounded-xl border border-line bg-counter p-3.5">
+            <div className="text-xs font-semibold text-ink-subtle">Last Verified</div>
+            <div className="mt-1 font-semibold text-ink">
               {form.aiRuntime.managedCredential.last_verified_at
                 ? new Date(form.aiRuntime.managedCredential.last_verified_at).toLocaleString()
                 : 'Not verified'}
@@ -502,7 +502,7 @@ export function PlatformSettingsPage() {
             variant="outline"
             disabled={!form.aiRuntime.managedCredential.configured || testManagedMutation.isPending}
             onClick={() => testManagedMutation.mutate()}
-            className="rounded-xl border-slate-200 text-xs font-semibold h-9 px-4 hover:bg-slate-50"
+            className="rounded-xl border-line text-xs font-semibold h-9 px-4 hover:bg-counter"
           >
             <RefreshCw
               className={`mr-1.5 h-3.5 w-3.5 ${testManagedMutation.isPending ? 'animate-spin' : ''}`}
@@ -511,7 +511,7 @@ export function PlatformSettingsPage() {
           </Button>
         </div>
 
-        <p className="text-[11px] text-slate-400 leading-relaxed">
+        <p className="text-xs text-ink-subtle leading-relaxed">
           Rotation is managed through AWS Secrets Manager; the application never stores or returns the managed key.
         </p>
       </section>
@@ -523,11 +523,11 @@ export function PlatformSettingsPage() {
       {/* 5. WhatsApp Infrastructure */}
       {activeSection === 'whatsapp' && (
       <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
-        <h2 className="text-sm font-bold text-slate-900">WhatsApp Gateway Infrastructure</h2>
+      <section className="rounded-2xl border border-line bg-paper p-6 space-y-4">
+        <h2 className="text-sm font-bold text-ink">WhatsApp Gateway Infrastructure</h2>
         <div className="grid gap-4 md:grid-cols-2 text-xs">
           <div>
-            <label htmlFor="settings-baileys-url" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-baileys-url" className="font-semibold text-ink block mb-1">
               Baileys Gateway Server URL
             </label>
             <input
@@ -537,12 +537,12 @@ export function PlatformSettingsPage() {
               onChange={(e) =>
                 setForm({ ...form, gateway: { ...form.gateway, baileysServerUrl: e.target.value } })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="settings-meta-webhook" className="font-semibold text-slate-700 block mb-1">
+            <label htmlFor="settings-meta-webhook" className="font-semibold text-ink block mb-1">
               Meta Cloud Webhook URL
             </label>
             <input
@@ -555,14 +555,14 @@ export function PlatformSettingsPage() {
                   gateway: { ...form.gateway, metaCloudWebhookUrl: e.target.value },
                 })
               }
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none"
+              className="w-full rounded-xl border border-line px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
         </div>
 
-        <p className="text-[11px] text-slate-400">
+        <p className="text-xs text-ink-subtle">
           Gateway session secret:{' '}
-          <span className="font-semibold text-slate-600">
+          <span className="font-semibold text-ink-muted">
             {form.gateway.session_secret_configured
               ? 'Configured via environment / secret injection'
               : 'Missing'}

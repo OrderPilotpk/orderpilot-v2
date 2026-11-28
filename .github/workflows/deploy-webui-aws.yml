@@ -1,0 +1,254 @@
+name: Deploy WebUI (Storefront) to AWS S3 + CloudFront (Production)
+
+# PRODUCTION storefront deploy. Manual only. It has NOT been run yet: the first run must be a dry run.
+# See docs/launch/WEBUI_PRODUCTION_DEPLOY.md for the one-time AWS setup and the full list of settings.
+#
+# REQUIRED GITHUB SECRET (Settings -> Secrets and variables -> Actions -> Secrets):
+#   - AWS_PROD_WEBUI_ROLE_ARN        : IAM role (GitHub OIDC) allowed to write the production storefront bucket
+#
+# REQUIRED GITHUB VARIABLES (Settings -> Secrets and variables -> Actions -> Variables):
+#   - PROD_WEBUI_AWS_REGION          : region of the production storefront bucket
+#   - PROD_WEBUI_S3_BUCKET           : production storefront bucket name, must match ^orderpilot-webui-prod- (and differ from staging)
+#   - PROD_WEBUI_CF_DISTRIBUTION_ID  : production storefront CloudFront distribution ID (must differ from the staging one)
+#   - PROD_WEBUI_API_URL             : must be exactly https://api.orderpilot.pk/api/v1/storefront
+#   - PROD_WEBUI_AWS_ACCOUNT_ID      : 12-digit production AWS account ID (checked against the assumed identity; it MAY equal the
+#                                      staging account: isolation is enforced on bucket, role and distribution instead)
+#
+# RUN IT FIRST WITH dry_run = true: it checks the settings, lints and builds, and checks the build output, but does not
+# touch AWS at all (no login, no upload, no invalidation).
+
+on:
+  # Run by hand, after the production backend release: a new storefront must never reach production by itself
+  # (it would meet an older backend).
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Check, lint and build only. Do not upload to S3 or invalidate CloudFront'
+        type: boolean
+        default: true
+      ref:
+        description: 'Optional, for a rollback: the commit SHA, tag or branch to build and deploy. Empty = the commit this run was started from'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  id-token: write
+  contents: read
+
+# Two production storefront deploys must never write to the bucket at the same time.
+concurrency:
+  group: orderpilot-webui-prod
+  cancel-in-progress: false
+
+env:
+  PROD_API_URL: https://api.orderpilot.pk/api/v1/storefront
+
+jobs:
+  deploy-prod-webui:
+    name: Build and deploy storefront (Production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Empty means the commit this run was started from.
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Validate required production storefront configuration and safety
+        env:
+          AWS_PROD_WEBUI_ROLE_ARN: ${{ secrets.AWS_PROD_WEBUI_ROLE_ARN }}
+          PROD_WEBUI_AWS_REGION: ${{ vars.PROD_WEBUI_AWS_REGION }}
+          PROD_WEBUI_S3_BUCKET: ${{ vars.PROD_WEBUI_S3_BUCKET }}
+          PROD_WEBUI_CF_DISTRIBUTION_ID: ${{ vars.PROD_WEBUI_CF_DISTRIBUTION_ID }}
+          PROD_WEBUI_API_URL: ${{ vars.PROD_WEBUI_API_URL }}
+          PROD_WEBUI_AWS_ACCOUNT_ID: ${{ vars.PROD_WEBUI_AWS_ACCOUNT_ID }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          echo "== CHECKING THAT THE REQUIRED SECRET AND VARIABLES EXIST =="
+          test -n "$AWS_PROD_WEBUI_ROLE_ARN" || { echo "::error::AWS_PROD_WEBUI_ROLE_ARN secret is missing"; exit 1; }
+          test -n "$PROD_WEBUI_AWS_REGION" || { echo "::error::PROD_WEBUI_AWS_REGION variable is missing"; exit 1; }
+          test -n "$PROD_WEBUI_S3_BUCKET" || { echo "::error::PROD_WEBUI_S3_BUCKET variable is missing"; exit 1; }
+          test -n "$PROD_WEBUI_CF_DISTRIBUTION_ID" || { echo "::error::PROD_WEBUI_CF_DISTRIBUTION_ID variable is missing"; exit 1; }
+          test -n "$PROD_WEBUI_API_URL" || { echo "::error::PROD_WEBUI_API_URL variable is missing"; exit 1; }
+          test -n "$PROD_WEBUI_AWS_ACCOUNT_ID" || { echo "::error::PROD_WEBUI_AWS_ACCOUNT_ID variable is missing"; exit 1; }
+
+          echo "== CHECKING THE SHAPE OF THE VALUES =="
+          [[ "$PROD_WEBUI_AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::PROD_WEBUI_AWS_ACCOUNT_ID must be 12 digits"; exit 1; }
+          [[ "$AWS_PROD_WEBUI_ROLE_ARN" =~ ^arn:aws:iam::${PROD_WEBUI_AWS_ACCOUNT_ID}:role/.+ ]] || { echo "::error::AWS_PROD_WEBUI_ROLE_ARN must be a role in account $PROD_WEBUI_AWS_ACCOUNT_ID"; exit 1; }
+          [[ "$PROD_WEBUI_CF_DISTRIBUTION_ID" =~ ^E[A-Z0-9]+$ ]] || { echo "::error::PROD_WEBUI_CF_DISTRIBUTION_ID does not look like a CloudFront distribution ID"; exit 1; }
+
+          echo "== RUNNING STAGING ISOLATION ASSERTIONS =="
+          if [ "$PROD_WEBUI_API_URL" != "$PROD_API_URL" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: PROD_WEBUI_API_URL must be exactly $PROD_API_URL"; exit 1
+          fi
+          if [[ "${PROD_WEBUI_S3_BUCKET,,}" =~ staging ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the bucket name contains 'staging'!"; exit 1
+          fi
+          if [[ "${AWS_PROD_WEBUI_ROLE_ARN,,}" =~ staging ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the role ARN contains 'staging'!"; exit 1
+          fi
+          # Production and staging may share one AWS account (the dashboard bucket already lives in 074494041605), so
+          # isolation is enforced on the resources themselves, not on the account id: a production-named bucket, an
+          # explicit role and distribution, nothing that says "staging", and nothing equal to the staging values that
+          # are hard-coded in deploy-webui-staging.yml.
+          STAGING_BUCKET="orderpilot-webui-staging-074494041605"
+          STAGING_DISTRIBUTION="E4VIOQFU5KE7F"
+          STAGING_ROLE="arn:aws:iam::074494041605:role/GitHubActionsStagingWebUIDeployRole"
+          if [[ ! "$PROD_WEBUI_S3_BUCKET" =~ ^orderpilot-webui-prod- ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production storefront bucket must be named orderpilot-webui-prod-<something> (got '$PROD_WEBUI_S3_BUCKET')."; exit 1
+          fi
+          if [[ "${PROD_WEBUI_CF_DISTRIBUTION_ID,,}" =~ staging ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the distribution id contains 'staging'!"; exit 1
+          fi
+          if [ "$PROD_WEBUI_S3_BUCKET" = "$STAGING_BUCKET" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production bucket equals the staging storefront bucket!"; exit 1
+          fi
+          if [ "$PROD_WEBUI_CF_DISTRIBUTION_ID" = "$STAGING_DISTRIBUTION" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production distribution equals the staging storefront distribution!"; exit 1
+          fi
+          if [ "$AWS_PROD_WEBUI_ROLE_ARN" = "$STAGING_ROLE" ]; then
+            echo "::error::CRITICAL SAFETY FAILURE: the production role equals the staging storefront deploy role!"; exit 1
+          fi
+
+          echo "== CHECKING WHICH BRANCH THIS RUNS FROM =="
+          if [ "$DRY_RUN" != "true" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::A real production deploy must run from the main branch (this run is $GITHUB_REF). Use dry_run for other branches."; exit 1
+          fi
+          echo "All production storefront static safety checks passed."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Install dependencies
+        working-directory: webui
+        run: npm ci
+
+      - name: Lint storefront
+        working-directory: webui
+        run: npm run lint
+
+      - name: Run storefront tests
+        working-directory: webui
+        run: npm test
+
+      - name: Build storefront
+        working-directory: webui
+        env:
+          VITE_API_URL: ${{ vars.PROD_WEBUI_API_URL }}
+        run: npm run build
+
+      - name: Validate built storefront output
+        run: |
+          echo "== VALIDATING LOCAL BUILD OUTPUT =="
+          test -f webui/dist/index.html || { echo "::error::webui/dist/index.html does not exist"; exit 1; }
+          test -s webui/dist/index.html || { echo "::error::webui/dist/index.html is empty"; exit 1; }
+
+          if ! grep -q "$PROD_API_URL" webui/dist/assets/*.js 2>/dev/null; then
+            echo "::error::BUILD ASSERTION FAILED: the built JavaScript does not contain the production API URL $PROD_API_URL"
+            exit 1
+          fi
+          if grep -q "staging-api.orderpilot.pk" webui/dist/assets/*.js 2>/dev/null; then
+            echo "::error::CRITICAL BUILD ASSERTION FAILED: the built JavaScript contains the staging API host"
+            exit 1
+          fi
+          if grep -Eq "127\.0\.0\.1:8000|localhost:8000" webui/dist/assets/*.js 2>/dev/null; then
+            echo "::error::CRITICAL BUILD ASSERTION FAILED: the built JavaScript contains the local development API address"
+            exit 1
+          fi
+          echo "Local build validation passed."
+
+      - name: Dry run finished
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "Dry run: configuration, lint, tests and build all passed. Nothing was uploaded and CloudFront was not touched."
+
+      - name: Configure AWS credentials using GitHub OIDC
+        if: ${{ !inputs.dry_run }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_PROD_WEBUI_ROLE_ARN }}
+          aws-region: ${{ vars.PROD_WEBUI_AWS_REGION }}
+          audience: sts.amazonaws.com
+
+      - name: Verify AWS identity
+        if: ${{ !inputs.dry_run }}
+        env:
+          EXPECTED_ACCOUNT: ${{ vars.PROD_WEBUI_AWS_ACCOUNT_ID }}
+        run: |
+          IDENTITY=$(aws sts get-caller-identity)
+          ACCOUNT=$(echo "$IDENTITY" | jq -r '.Account')
+          ARN=$(echo "$IDENTITY" | jq -r '.Arn')
+          if [ "$ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
+            echo "::error::IDENTITY ASSERTION FAILED: AWS account must be '$EXPECTED_ACCOUNT', got '$ACCOUNT'."
+            exit 1
+          fi
+          if [[ "${ARN,,}" =~ staging ]]; then
+            echo "::error::IDENTITY ASSERTION FAILED: the assumed role looks like a staging role ($ARN)."
+            exit 1
+          fi
+          echo "AWS production storefront identity verified: account $ACCOUNT, $ARN"
+
+      - name: Upload hashed assets to S3
+        if: ${{ !inputs.dry_run }}
+        env:
+          S3_BUCKET: ${{ vars.PROD_WEBUI_S3_BUCKET }}
+        run: |
+          # Hashed files are never deleted: a tab opened before this deploy still asks for the old file names.
+          aws s3 sync webui/dist/assets "s3://${S3_BUCKET}/assets" \
+            --cache-control "public,max-age=31536000,immutable"
+
+      - name: Upload other static files to S3
+        if: ${{ !inputs.dry_run }}
+        env:
+          S3_BUCKET: ${{ vars.PROD_WEBUI_S3_BUCKET }}
+        run: |
+          aws s3 sync webui/dist "s3://${S3_BUCKET}" \
+            --delete \
+            --exclude "assets/*" \
+            --exclude "index.html" \
+            --cache-control "public,max-age=300"
+
+      - name: Upload index.html without cache (last, so it only points at files that already exist)
+        if: ${{ !inputs.dry_run }}
+        env:
+          S3_BUCKET: ${{ vars.PROD_WEBUI_S3_BUCKET }}
+        run: |
+          aws s3 cp webui/dist/index.html "s3://${S3_BUCKET}/index.html" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "no-cache,no-store,must-revalidate"
+
+      - name: Invalidate production CloudFront
+        if: ${{ !inputs.dry_run }}
+        id: invalidate-cf
+        env:
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.PROD_WEBUI_CF_DISTRIBUTION_ID }}
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
+            --paths "/*" \
+            --query 'Invalidation.Id' --output text)
+          echo "invalidation_id=${INVALIDATION_ID}" >> "$GITHUB_OUTPUT"
+          echo "Created CloudFront invalidation: ${INVALIDATION_ID}"
+
+      - name: Wait for CloudFront invalidation
+        if: ${{ !inputs.dry_run }}
+        env:
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.PROD_WEBUI_CF_DISTRIBUTION_ID }}
+          INVALIDATION_ID: ${{ steps.invalidate-cf.outputs.invalidation_id }}
+        run: |
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "${CLOUDFRONT_DISTRIBUTION_ID}" \
+            --id "${INVALIDATION_ID}"
+
+      - name: Deployment summary
+        if: ${{ !inputs.dry_run }}
+        run: |
+          echo "Storefront deployed to S3 bucket: ${{ vars.PROD_WEBUI_S3_BUCKET }}"
+          echo "CloudFront distribution: ${{ vars.PROD_WEBUI_CF_DISTRIBUTION_ID }}"

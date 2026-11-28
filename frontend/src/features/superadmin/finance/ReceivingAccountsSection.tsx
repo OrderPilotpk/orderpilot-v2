@@ -368,18 +368,18 @@ export function ReceivingAccountsSection() {
   const accounts = accountsQuery.data ?? [];
 
   return (
-    <Card className="border-slate-200/80 shadow-xs" data-testid="receiving-accounts-section">
+    <Card className="border-line shadow-xs" data-testid="receiving-accounts-section">
       <CardHeader className="pb-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
-            <Wallet className="h-5 w-5 text-slate-700" />
+            <Wallet className="h-5 w-5 text-ink" />
             <div>
-              <CardTitle className="text-base font-semibold text-slate-900">
+              <CardTitle className="text-base font-semibold text-ink">
                 OrderPilot Receiving Accounts
               </CardTitle>
-              <CardDescription className="text-xs text-slate-500 mt-0.5">
-                These are the payment destinations restaurants use when paying OrderPilot weekly bills.
-                Only active accounts are shown to restaurants and snapshotted onto future finalized weekly bills.
+              <CardDescription className="text-xs text-ink-muted mt-0.5">
+                These are the payment destinations restaurants use when topping up a prepaid wallet.
+                Only active accounts are shown to restaurants; a wallet top-up method is offered only while it has an active account.
               </CardDescription>
             </div>
           </div>
@@ -402,10 +402,10 @@ export function ReceivingAccountsSection() {
           </div>
         ) : accountsQuery.isError ? (
           <div
-            className="flex flex-col items-center justify-center rounded-lg border border-rose-200 bg-rose-50/50 p-6 text-center"
+            className="flex flex-col items-center justify-center rounded-lg border border-danger/30 bg-danger-soft/50 p-6 text-center"
             data-testid="receiving-accounts-error"
           >
-            <AlertCircle className="h-6 w-6 text-rose-600 mb-2" />
+            <AlertCircle className="h-6 w-6 text-danger mb-2" />
             <p className="text-sm font-medium text-rose-900">Failed to load receiving accounts</p>
             <Button
               variant="outline"
@@ -419,19 +419,19 @@ export function ReceivingAccountsSection() {
           </div>
         ) : accounts.length === 0 ? (
           <div
-            className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center"
+            className="flex flex-col items-center justify-center rounded-lg border border-dashed border-line bg-counter p-8 text-center"
             data-testid="receiving-accounts-empty"
           >
-            <Building2 className="h-8 w-8 text-slate-400 mb-2" />
-            <p className="text-sm font-medium text-slate-800">No receiving accounts configured yet.</p>
-            <p className="text-xs text-slate-500 mt-1 max-w-md">
+            <Building2 className="h-8 w-8 text-ink-subtle mb-2" />
+            <p className="text-sm font-medium text-ink">No receiving accounts configured yet.</p>
+            <p className="text-xs text-ink-muted mt-1 max-w-md">
               Restaurants will not have an OrderPilot payment destination until one is added.
             </p>
             <Button
               size="sm"
               variant="outline"
               onClick={handleOpenAdd}
-              className="mt-4 text-xs font-semibold bg-white"
+              className="mt-4 text-xs font-semibold bg-paper"
             >
               <Plus className="mr-1.5 h-3.5 w-3.5" />
               Add First Account
@@ -447,50 +447,50 @@ export function ReceivingAccountsSection() {
                   data-testid={`receiving-account-card-${account.id}`}
                   className={`flex flex-col gap-3 rounded-lg border p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                     account.is_active
-                      ? 'border-slate-200 bg-white shadow-2xs'
-                      : 'border-slate-200/60 bg-slate-50/70 opacity-80'
+                      ? 'border-line bg-paper shadow-2xs'
+                      : 'border-line bg-counter opacity-80'
                   }`}
                 >
                   <div className="flex items-start gap-3.5">
                     <div className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                      account.is_active ? 'bg-slate-100 text-slate-800' : 'bg-slate-200/70 text-slate-500'
+                      account.is_active ? 'bg-counter text-ink' : 'bg-slate-200/70 text-ink-muted'
                     }`}>
                       <MethodIcon className="h-4 w-4" />
                     </div>
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900">{account.label}</span>
-                        <Badge variant="outline" className="text-[11px] font-medium text-slate-600 bg-slate-50">
+                        <span className="text-sm font-semibold text-ink">{account.label}</span>
+                        <Badge variant="outline" className="text-xs font-medium text-ink-muted bg-counter">
                           {getMethodLabel(account.method)}
                         </Badge>
                         {account.is_active ? (
-                          <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[11px] font-medium">
+                          <Badge className="bg-accent-soft text-accent-strong border-accent/30 text-xs font-medium">
                             Active
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="border-slate-300 text-slate-500 text-[11px] font-medium">
+                          <Badge variant="outline" className="border-line-strong text-ink-muted text-xs font-medium">
                             Inactive
                           </Badge>
                         )}
-                        <span className="text-[11px] font-mono text-slate-400">
+                        <span className="text-xs font-mono text-ink-subtle">
                           Order: {account.display_order}
                         </span>
                       </div>
 
-                      <div className="text-xs text-slate-600 space-y-0.5">
+                      <div className="text-xs text-ink-muted space-y-0.5">
                         <div>
-                          <span className="font-medium text-slate-700">Title: </span>
+                          <span className="font-medium text-ink">Title: </span>
                           <span className="font-mono">{account.account_title}</span>
                         </div>
                         {account.provider_name && (
                           <div>
-                            <span className="font-medium text-slate-700">Provider / Bank: </span>
+                            <span className="font-medium text-ink">Provider / Bank: </span>
                             <span>{account.provider_name}</span>
                           </div>
                         )}
                         {account.account_number && (
                           <div>
-                            <span className="font-medium text-slate-700">
+                            <span className="font-medium text-ink">
                               {account.method === 'bank_transfer' ? 'Account Number: ' : 'Wallet Number: '}
                             </span>
                             <span className="font-mono font-medium">{account.account_number}</span>
@@ -498,18 +498,18 @@ export function ReceivingAccountsSection() {
                         )}
                         {account.iban && (
                           <div>
-                            <span className="font-medium text-slate-700">IBAN: </span>
+                            <span className="font-medium text-ink">IBAN: </span>
                             <span className="font-mono">{account.iban}</span>
                           </div>
                         )}
                         {account.raast_id && (
                           <div>
-                            <span className="font-medium text-slate-700">Raast ID: </span>
+                            <span className="font-medium text-ink">Raast ID: </span>
                             <span className="font-mono font-medium">{account.raast_id}</span>
                           </div>
                         )}
                         {account.instructions && (
-                          <p className="text-[11px] italic text-slate-500 pt-0.5">
+                          <p className="text-xs italic text-ink-muted pt-0.5">
                             "{account.instructions}"
                           </p>
                         )}
@@ -522,7 +522,7 @@ export function ReceivingAccountsSection() {
                       variant="outline"
                       size="sm"
                       onClick={() => handleOpenEdit(account)}
-                      className="h-8 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50"
+                      className="min-h-11 sm:min-h-0 sm:h-8 text-xs font-medium text-ink bg-paper hover:bg-counter"
                     >
                       <Edit2 className="mr-1.5 h-3 w-3" />
                       Edit
@@ -534,10 +534,10 @@ export function ReceivingAccountsSection() {
                         setStatusTargetAccount(account);
                         setStatusReason('');
                       }}
-                      className={`h-8 text-xs font-medium ${
+                      className={`min-h-11 sm:min-h-0 sm:h-8 text-xs font-medium ${
                         account.is_active
-                          ? 'text-rose-700 hover:bg-rose-50 hover:border-rose-300'
-                          : 'text-emerald-700 hover:bg-emerald-50 hover:border-emerald-300'
+                          ? 'text-danger hover:bg-danger-soft hover:border-danger/30'
+                          : 'text-accent-strong hover:bg-accent-soft hover:border-accent/30'
                       }`}
                     >
                       <Power className="mr-1.5 h-3 w-3" />
@@ -574,7 +574,7 @@ export function ReceivingAccountsSection() {
           <div className="space-y-4 py-2">
             {/* Method selection */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-800">Settlement Method</label>
+              <label className="text-xs font-semibold text-ink">Settlement Method</label>
               <div className="grid grid-cols-2 gap-2">
                 {METHOD_OPTIONS.map((m) => {
                   const Icon = m.icon;
@@ -587,7 +587,7 @@ export function ReceivingAccountsSection() {
                       className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
                         isSelected
                           ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
-                          : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                          : 'border-line bg-paper hover:bg-counter text-ink'
                       }`}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
@@ -602,8 +602,8 @@ export function ReceivingAccountsSection() {
 
             {/* Label */}
             <div className="space-y-1">
-              <label htmlFor="receiving-account-label" className="text-xs font-semibold text-slate-800">
-                Account Label <span className="text-rose-500">*</span>
+              <label htmlFor="receiving-account-label" className="text-xs font-semibold text-ink">
+                Account Label <span className="text-danger">*</span>
               </label>
               <Input
                 id="receiving-account-label"
@@ -617,8 +617,8 @@ export function ReceivingAccountsSection() {
 
             {/* Account Title */}
             <div className="space-y-1">
-              <label htmlFor="receiving-account-title" className="text-xs font-semibold text-slate-800">
-                Account Title (Beneficiary Name) <span className="text-rose-500">*</span>
+              <label htmlFor="receiving-account-title" className="text-xs font-semibold text-ink">
+                Account Title (Beneficiary Name) <span className="text-danger">*</span>
               </label>
               <Input
                 id="receiving-account-title"
@@ -632,10 +632,10 @@ export function ReceivingAccountsSection() {
 
             {/* Method-specific fields */}
             {formState.method === 'bank_transfer' && (
-              <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+              <div className="space-y-3 rounded-lg border border-line bg-counter p-3">
                 <div className="space-y-1">
-                  <label htmlFor="receiving-account-provider" className="text-xs font-semibold text-slate-800">
-                    Bank / Provider Name <span className="text-rose-500">*</span>
+                  <label htmlFor="receiving-account-provider" className="text-xs font-semibold text-ink">
+                    Bank / Provider Name <span className="text-danger">*</span>
                   </label>
                   <Input
                     id="receiving-account-provider"
@@ -643,13 +643,13 @@ export function ReceivingAccountsSection() {
                     onChange={(e) => setFormState({ ...formState, provider_name: e.target.value })}
                     placeholder="e.g. Meezan Bank, HBL, Bank Alfalah"
                     maxLength={100}
-                    className="text-xs bg-white"
+                    className="text-xs bg-paper"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label htmlFor="receiving-account-number" className="text-xs font-semibold text-slate-800">
+                    <label htmlFor="receiving-account-number" className="text-xs font-semibold text-ink">
                       Account Number
                     </label>
                     <Input
@@ -658,12 +658,12 @@ export function ReceivingAccountsSection() {
                       onChange={(e) => setFormState({ ...formState, account_number: e.target.value })}
                       placeholder="e.g. 01020304050607"
                       maxLength={50}
-                      className="text-xs bg-white font-mono"
+                      className="text-xs bg-paper font-mono"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label htmlFor="receiving-account-iban" className="text-xs font-semibold text-slate-800">
+                    <label htmlFor="receiving-account-iban" className="text-xs font-semibold text-ink">
                       IBAN
                     </label>
                     <Input
@@ -672,21 +672,21 @@ export function ReceivingAccountsSection() {
                       onChange={(e) => setFormState({ ...formState, iban: e.target.value })}
                       placeholder="e.g. PK64MEZN0001020304050607"
                       maxLength={50}
-                      className="text-xs bg-white font-mono"
+                      className="text-xs bg-paper font-mono"
                     />
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-500 italic">
+                <p className="text-xs text-ink-muted italic">
                   * At least an Account Number or IBAN must be provided for Bank Transfer.
                 </p>
               </div>
             )}
 
             {formState.method === 'raast' && (
-              <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+              <div className="space-y-3 rounded-lg border border-line bg-counter p-3">
                 <div className="space-y-1">
-                  <label htmlFor="receiving-account-raast-id" className="text-xs font-semibold text-slate-800">
-                    Raast ID (Mobile Number / IBAN alias) <span className="text-rose-500">*</span>
+                  <label htmlFor="receiving-account-raast-id" className="text-xs font-semibold text-ink">
+                    Raast ID (Mobile Number / IBAN alias) <span className="text-danger">*</span>
                   </label>
                   <Input
                     id="receiving-account-raast-id"
@@ -694,17 +694,17 @@ export function ReceivingAccountsSection() {
                     onChange={(e) => setFormState({ ...formState, raast_id: e.target.value })}
                     placeholder="e.g. 03001234567 or orderpilot@raast"
                     maxLength={50}
-                    className="text-xs bg-white font-mono"
+                    className="text-xs bg-paper font-mono"
                   />
                 </div>
               </div>
             )}
 
             {(formState.method === 'easypaisa' || formState.method === 'jazzcash') && (
-              <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+              <div className="space-y-3 rounded-lg border border-line bg-counter p-3">
                 <div className="space-y-1">
-                  <label htmlFor="receiving-account-number" className="text-xs font-semibold text-slate-800">
-                    Wallet / Mobile Number <span className="text-rose-500">*</span>
+                  <label htmlFor="receiving-account-number" className="text-xs font-semibold text-ink">
+                    Wallet / Mobile Number <span className="text-danger">*</span>
                   </label>
                   <Input
                     id="receiving-account-number"
@@ -712,12 +712,12 @@ export function ReceivingAccountsSection() {
                     onChange={(e) => setFormState({ ...formState, account_number: e.target.value })}
                     placeholder="e.g. 03001234567"
                     maxLength={50}
-                    className="text-xs bg-white font-mono"
+                    className="text-xs bg-paper font-mono"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="receiving-account-provider" className="text-xs font-semibold text-slate-800">
+                  <label htmlFor="receiving-account-provider" className="text-xs font-semibold text-ink">
                     Provider Name (Optional)
                   </label>
                   <Input
@@ -726,7 +726,7 @@ export function ReceivingAccountsSection() {
                     onChange={(e) => setFormState({ ...formState, provider_name: e.target.value })}
                     placeholder={formState.method === 'easypaisa' ? 'Easypaisa / Telenor Bank' : 'JazzCash / Mobilink Bank'}
                     maxLength={100}
-                    className="text-xs bg-white"
+                    className="text-xs bg-paper"
                   />
                 </div>
               </div>
@@ -735,7 +735,7 @@ export function ReceivingAccountsSection() {
             {/* Display Order & Active status (Active status in ADD mode only) */}
             <div className={`grid ${!editingAccount ? 'grid-cols-2' : 'grid-cols-1'} gap-3 items-center`}>
               <div className="space-y-1">
-                <label htmlFor="receiving-account-display-order" className="text-xs font-semibold text-slate-800">
+                <label htmlFor="receiving-account-display-order" className="text-xs font-semibold text-ink">
                   Display Order
                 </label>
                 <Input
@@ -750,7 +750,7 @@ export function ReceivingAccountsSection() {
 
               {!editingAccount && (
                 <div className="flex items-center justify-between gap-2 pt-5">
-                  <label htmlFor="receiving-account-is-active" className="text-xs font-semibold text-slate-800 cursor-pointer">
+                  <label htmlFor="receiving-account-is-active" className="text-xs font-semibold text-ink cursor-pointer">
                     Active Status
                   </label>
                   <Switch
@@ -764,7 +764,7 @@ export function ReceivingAccountsSection() {
 
             {/* Instructions */}
             <div className="space-y-1">
-              <label htmlFor="receiving-account-instructions" className="text-xs font-semibold text-slate-800">
+              <label htmlFor="receiving-account-instructions" className="text-xs font-semibold text-ink">
                 Payment Instructions (Optional)
               </label>
               <Input
@@ -778,9 +778,9 @@ export function ReceivingAccountsSection() {
             </div>
 
             {/* Change Reason (Required) */}
-            <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+            <div className="space-y-1 rounded-lg border border-warning/30 bg-warning-soft/50 p-3">
               <label htmlFor="receiving-account-reason" className="text-xs font-semibold text-amber-950">
-                Reason for Change <span className="text-rose-500">*</span>
+                Reason for Change <span className="text-danger">*</span>
               </label>
               <Input
                 id="receiving-account-reason"
@@ -789,9 +789,9 @@ export function ReceivingAccountsSection() {
                 placeholder="Explain why this account is being created or modified (3-500 chars)"
                 minLength={3}
                 maxLength={500}
-                className="text-xs bg-white border-amber-200"
+                className="text-xs bg-paper border-warning/30"
               />
-              <p className="text-[11px] text-amber-800">
+              <p className="text-xs text-warning">
                 This reason will be permanently recorded in the Platform Policy Audit log.
               </p>
             </div>
@@ -841,7 +841,7 @@ export function ReceivingAccountsSection() {
             <DialogTitle>
               {statusTargetAccount?.is_active ? 'Disable Receiving Account' : 'Enable Receiving Account'}
             </DialogTitle>
-            <DialogDescription className="text-xs mt-1 text-slate-600">
+            <DialogDescription className="text-xs mt-1 text-ink-muted">
               {statusTargetAccount?.is_active
                 ? 'Disabling this account prevents it from appearing on future finalized weekly bills. Existing finalized bill snapshots are unchanged.'
                 : 'Enabled accounts can appear on future finalized weekly bills.'}
@@ -849,14 +849,14 @@ export function ReceivingAccountsSection() {
           </DialogHeader>
 
           <div className="space-y-3 py-2">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-              <span className="font-semibold text-slate-900">{statusTargetAccount?.label}</span>
-              <div className="text-slate-500 mt-0.5">{statusTargetAccount?.account_title}</div>
+            <div className="rounded-lg border border-line bg-counter p-3 text-xs">
+              <span className="font-semibold text-ink">{statusTargetAccount?.label}</span>
+              <div className="text-ink-muted mt-0.5">{statusTargetAccount?.account_title}</div>
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="receiving-account-status-reason" className="text-xs font-semibold text-slate-800">
-                Reason for Status Change <span className="text-rose-500">*</span>
+              <label htmlFor="receiving-account-status-reason" className="text-xs font-semibold text-ink">
+                Reason for Status Change <span className="text-danger">*</span>
               </label>
               <Input
                 id="receiving-account-status-reason"
@@ -892,8 +892,8 @@ export function ReceivingAccountsSection() {
               onClick={handleStatusToggleSubmit}
               className={`text-xs font-semibold ${
                 statusTargetAccount?.is_active
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  ? 'bg-danger hover:bg-danger text-white'
+                  : 'bg-accent hover:bg-accent-strong text-white'
               }`}
             >
               {statusTargetAccount?.is_active ? 'Disable Account' : 'Enable Account'}

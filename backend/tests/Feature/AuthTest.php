@@ -7,14 +7,18 @@ use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Plan;
 use App\Models\User;
+use App\Services\BusinessOperatingHoursService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Tests\Support\ConfiguresCommercialPricingTemplate;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
 {
+    use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
     public function test_user_can_signup_and_receives_pending_approval_notice(): void
@@ -540,8 +544,8 @@ class AuthTest extends TestCase
         $sunHour = $business->hours()->where('day_of_week', 0)->firstOrFail();
         $this->assertTrue((bool) $sunHour->is_closed);
 
-        $service = new \App\Services\BusinessOperatingHoursService();
-        $sunResolution = $service->resolve($business, \Carbon\Carbon::parse('2026-09-13 14:00:00', 'Asia/Karachi'));
+        $service = new BusinessOperatingHoursService;
+        $sunResolution = $service->resolve($business, Carbon::parse('2026-09-13 14:00:00', 'Asia/Karachi'));
         $this->assertFalse($sunResolution['is_open']);
         $this->assertTrue($sunResolution['is_closed_today']);
 
@@ -560,7 +564,7 @@ class AuthTest extends TestCase
             'open_time' => '18:00:00',
             'close_time' => '02:00:00',
         ]);
-        $tueOvernightRes = $service->resolve($business, \Carbon\Carbon::parse('2026-09-16 01:00:00', 'Asia/Karachi'));
+        $tueOvernightRes = $service->resolve($business, Carbon::parse('2026-09-16 01:00:00', 'Asia/Karachi'));
         $this->assertTrue($tueOvernightRes['is_open']);
 
         // 4. Midnight vs Noon distinguished
@@ -570,7 +574,7 @@ class AuthTest extends TestCase
         $this->assertEquals('00:00:00', $thuHour->open_time);
 
         // 5. Equal opening/closing retains 24-hour operation semantics in resolver
-        $friResolution = $service->resolve($business, \Carbon\Carbon::parse('2026-09-18 04:00:00', 'Asia/Karachi'));
+        $friResolution = $service->resolve($business, Carbon::parse('2026-09-18 04:00:00', 'Asia/Karachi'));
         $this->assertTrue($friResolution['is_open']);
     }
 
@@ -1150,6 +1154,7 @@ class AuthTest extends TestCase
         ]);
 
         $admin = User::factory()->create(['is_superadmin' => true]);
+        config(['commercial_billing.prepaid_enabled' => true]); // a directly created restaurant is onboarded on PAYG only
         $adminCreateResponse = $this->actingAs($admin)
             ->postJson('/api/v1/superadmin/businesses', [
                 'name' => 'Admin Created Owner',
@@ -1166,5 +1171,3 @@ class AuthTest extends TestCase
         $this->assertDatabaseHas('businesses', ['name' => 'Admin Created Biz']);
     }
 }
-
-

@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Domain\CommercialBilling;
+use App\Support\LikeSearch;
 
 use App\Models\BillingAdjustment;
 use App\Models\Business;
@@ -9,10 +10,14 @@ use App\Models\BusinessBillingStatement;
 use App\Models\CommercialAuditRecord;
 use App\Models\CommercialBillingCollection;
 use App\Models\OrderBillingEntry;
+use App\Models\BusinessWallet;
 use App\Models\User;
+use App\Models\WalletTransaction;
+use App\Domain\CommercialBilling\Wallet\WalletService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 final class CommercialAdminReadService
 {
@@ -53,7 +58,11 @@ final class CommercialAdminReadService
             // ORDER-LEDGER ACCRUAL
             'billable_orders' => (int) (clone $chargedEntries)->count(),
             'eligible_order_value' => $this->money((int) (clone $chargedEntries)->sum('eligible_value_minor')),
-            'accrued_gross_fee' => $this->money((int) (clone $chargedEntries)->sum('fee_amount_minor')),
+            'accrued_gross_fee' => $this->money($grossFee = (int) (clone $chargedEntries)->sum('fee_amount_minor')),
+            // Order billing entries are immutable, so a refunded wallet commission stays in the gross. Refunds posted in the
+            // period (SuperAdmin commission refunds, D6) are reported here and deducted for the net.
+            'refunded_fee' => $this->money($refundedFee = $this->walletLedgerNets($start, $end)['commission_refunds_minor']),
+            'accrued_net_fee' => $this->money($grossFee - $refundedFee),
 
             // STATEMENT/COLLECTION ACCOUNTING
             'statemented_payable' => $this->money((int) (clone $statements)->sum('final_payable_minor')),
@@ -69,7 +78,103 @@ final class CommercialAdminReadService
                 'outstanding_statement_count' => $outstandingCount,
                 'overdue_statement_count' => $overdueCount,
             ],
+            'prepaid_wallet' => $this->prepaidWalletSummary($start, $end),
             'currency' => 'PKR',
+        ];
+    }
+
+    /**
+     * Read-only prepaid wallet summary, kept separate from the weekly-statement figures above (never added to them).
+     *
+     * Period amounts come from the append-only wallet ledger, dated by the moment each row was posted, over the same
+     * UTC [start,end) window as the rest of the overview. A reversal counts in the period it was posted, not the period
+     * of the row it undoes, so a later reversal shows as a negative in its own period. Nothing is clamped to zero.
+     *  - net_topups_received: verified top-up credits minus reversed credits (restaurant money received, NOT revenue).
+     *  - net_commissions_collected: completed-order wallet debits minus reversed debits (PAYG commission collected).
+     * Reservations, releases and reservation adjustments move held funds only and are never counted.
+     * The balance figures are the current state of all wallets and ignore the period.
+     *
+     * @return array<string, mixed>
+     */
+    private function prepaidWalletSummary(Carbon $start, Carbon $end): array
+    {
+        ['net_topups_minor' => $netTopUps, 'net_commissions_minor' => $netCommissions, 'commission_refunds_minor' => $refunds] = $this->walletLedgerNets($start, $end);
+
+        $totals = BusinessWallet::withoutGlobalScopes()
+            ->selectRaw('COUNT(*) as wallets, COALESCE(SUM(balance_minor), 0) as balance, COALESCE(SUM(reserved_minor), 0) as reserved')
+            ->first();
+        $balance = (int) ($totals->balance ?? 0);
+        $reserved = (int) ($totals->reserved ?? 0);
+
+        return [
+            'net_topups_received' => $this->money($netTopUps),
+            'net_commissions_collected' => $this->money($netCommissions),
+            'commissions_refunded' => $this->money($refunds), // already deducted from net_commissions_collected
+            'current_balance' => $this->money($balance),
+            'current_reserved' => $this->money($reserved),
+            'current_available' => $this->money($balance - $reserved),
+            'wallet_count' => (int) ($totals->wallets ?? 0),
+        ];
+    }
+
+    /**
+     * Read-only prepaid wallet period totals for ONE restaurant, with exactly the ledger rules of the platform summary
+     * (see prepaidWalletSummary): UTC [start,end) by posting time, reversals in the period they were posted, pending and
+     * rejected top-ups never counted (they never reach the ledger). Top-ups are restaurant funds, not revenue; commissions
+     * are fees already included in accrued fees, so neither is to be added to accrual figures. Default period: this month.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function restaurantWalletPeriodSummary(Business $business, array $filters = []): array
+    {
+        $timezone = config('app.timezone', 'UTC');
+        $start = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'])->utc() : Carbon::now($timezone)->startOfMonth()->utc();
+        $end = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'])->utc() : $start->copy()->addMonth();
+        ['net_topups_minor' => $netTopUps, 'net_commissions_minor' => $netCommissions] = $this->walletLedgerNets($start, $end, (string) $business->id);
+
+        return [
+            'business_id' => (string) $business->id,
+            'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
+            'currency' => WalletService::CURRENCY,
+            'net_topups_received' => $this->money($netTopUps, WalletService::CURRENCY),
+            // Net of commission refunds (D6): a refund posted in the period is deducted here, in that period.
+            'net_commissions_collected' => $this->money($netCommissions, WalletService::CURRENCY),
+        ];
+    }
+
+    /**
+     * Net wallet ledger flows posted in [start,end), for every wallet or only one restaurant's.
+     *  - net top-ups: top-up credits minus reversals of top-up credits.
+     *  - net commissions: order debits minus reversals of order debits.
+     * A reversal row is dated by its own posting time; the row it undoes tells which flow it belongs to.
+     *
+     *  - commission refunds: the reversals of order debits on their own (SuperAdmin commission refunds, D6).
+     *
+     * @return array{net_topups_minor: int, net_commissions_minor: int, commission_refunds_minor: int}
+     */
+    private function walletLedgerNets(Carbon $start, Carbon $end, ?string $businessId = null): array
+    {
+        $inPeriod = fn (string $column) => fn ($query) => $query->where($column, '>=', $start)->where($column, '<', $end);
+
+        $sumLedger = fn (string $type, string $sourceType): int => (int) WalletTransaction::withoutGlobalScopes()
+            ->when($businessId !== null, fn ($query) => $query->where('business_id', $businessId))
+            ->where('type', $type)->where('source_type', $sourceType)
+            ->where($inPeriod('created_at'))->sum('amount_minor');
+
+        $sumReversals = fn (string $originalType, string $sourceType): int => (int) DB::table('wallet_transactions as r')
+            ->join('wallet_transactions as o', 'o.id', '=', 'r.reverses_transaction_id')
+            ->when($businessId !== null, fn ($query) => $query->where('r.business_id', $businessId)->where('o.business_id', $businessId))
+            ->where('r.type', WalletTransaction::TYPE_REVERSAL)->where('o.type', $originalType)->where('o.source_type', $sourceType)
+            ->where($inPeriod('r.created_at'))->sum('r.amount_minor');
+
+        $commissionRefunds = $sumReversals(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER);
+
+        return [
+            'net_topups_minor' => $sumLedger(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP)
+                - $sumReversals(WalletTransaction::TYPE_CREDIT, WalletService::SOURCE_TOPUP),
+            'net_commissions_minor' => $sumLedger(WalletTransaction::TYPE_DEBIT, WalletService::SOURCE_ORDER) - $commissionRefunds,
+            'commission_refunds_minor' => $commissionRefunds,
         ];
     }
 
@@ -126,8 +231,8 @@ final class CommercialAdminReadService
                     ->where('due_at', '<', now());
             }]);
         if (! empty($filters['search'])) {
-            $term = '%'.strtolower($filters['search']).'%';
-            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(slug) LIKE ?', [$term])->orWhereRaw('LOWER(phone) LIKE ?', [$term]));
+            $term = LikeSearch::contains(strtolower($filters['search']));
+            $query->where(fn ($q) => $q->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$term])->orWhereRaw("LOWER(slug) LIKE ? ESCAPE '!'", [$term])->orWhereRaw("LOWER(phone) LIKE ? ESCAPE '!'", [$term]));
         }
         if (! empty($filters['billing_status'])) {
             $query->where('commercial_billing_status', $filters['billing_status']);
@@ -179,7 +284,15 @@ final class CommercialAdminReadService
             'eligible_value' => 'eligible_value_sum',
         ];
         $sort = $sortMap[$filters['sort'] ?? 'name'] ?? 'name';
-        $query->orderBy($sort, $filters['direction'] ?? 'asc');
+        $direction = strtolower((string) ($filters['direction'] ?? 'asc')) === 'desc' ? 'desc' : 'asc';
+        if ($sort === 'name') {
+            $query->orderBy('name', $direction);
+        } else {
+            // A business with no matching rows has a NULL sum, which means zero. PostgreSQL sorts NULL as the LARGEST value
+            // (SQLite as the smallest), so say it explicitly: NULL (zero) is the smallest, on both. $sort comes from the map above.
+            $query->orderByRaw($query->getQuery()->getGrammar()->wrap($sort).' '.$direction.' nulls '.($direction === 'desc' ? 'last' : 'first'))
+                ->orderBy('name');
+        }
         $paginator = $query->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
         $paginator->setCollection($paginator->getCollection()->map(fn (Business $business): array => $this->businessSummary($business)));
 
@@ -386,7 +499,7 @@ final class CommercialAdminReadService
     private function applyStatementFilters($query, array $filters): void
     {
         if (! empty($filters['search'])) {
-            $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
+            $query->whereRaw("LOWER(statement_number) LIKE ? ESCAPE '!'", [LikeSearch::contains(strtolower($filters['search']))]);
         }
         if (! empty($filters['status'])) {
             $query->where('statement_status', $filters['status']);

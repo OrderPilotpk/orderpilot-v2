@@ -41,6 +41,15 @@ Schedule::command('whatsapp:prune-gateway-events')
     ->onOneServer()
     ->name('whatsapp-gateway-event-pruning');
 
+// Phase 5: captured Meta billing facts are kept for a bounded period (services.meta.billing_capture_retention_days, default
+// 400), never indefinitely. Only rows older than that are deleted.
+Schedule::command('whatsapp:prune-billing-events')
+    ->dailyAt('02:30')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->name('whatsapp-billing-event-pruning');
+
 Schedule::command('messages:scrub-old')
     ->dailyAt('03:00')
     ->timezone(config('app.timezone'))
@@ -69,6 +78,15 @@ Schedule::command('commercial:recover-statement-pdfs')
     ->onOneServer()
     ->name('commercial-statement-pdf-recovery');
 
+// Phase 7: records PAYG commercial access transitions caused by time (trial end without funds, grace elapsed) and repairs
+// missed evaluations. Idempotent; a no-op while COMMERCIAL_ACCESS_LIFECYCLE_MODE is off. Enforcement never waits for it.
+Schedule::command('commercial:reconcile-access-lifecycle')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-access-lifecycle-reconciliation');
+
 Schedule::command('commercial:process-billing-reminders')
     ->hourly()
     ->timezone(config('app.timezone'))
@@ -76,9 +94,33 @@ Schedule::command('commercial:process-billing-reminders')
     ->onOneServer()
     ->name('commercial-billing-process-reminders');
 
+// B2: PAYG billing notices (trial D-4/D-2/ended). A no-op while COMMERCIAL_PAYG_NOTIFICATIONS_MODE is off (the default); read-only
+// detectors, idempotent events, leased delivery. Never touches wallets, orders or the AI.
+Schedule::command('commercial:process-payg-notifications')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-payg-notifications');
+
 Schedule::command('bot:alert')
     ->everyFiveMinutes()
     ->timezone(config('app.timezone'))
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('bot-alert');
+
+// FIN-002 / MON-004: re-derive every wallet from its ledger once a day and alert on any difference. Read-only.
+Schedule::command('wallet:verify-integrity')
+    ->dailyAt('04:00')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(60)
+    ->onOneServer()
+    ->name('wallet-integrity-verification');
+
+// MON-003: failed_jobs rows are kept for a week, then pruned (the bot alert reports fresh failures long before that).
+Schedule::command('queue:prune-failed --hours=168')
+    ->dailyAt('03:30')
+    ->timezone(config('app.timezone'))
+    ->onOneServer()
+    ->name('failed-jobs-pruning');

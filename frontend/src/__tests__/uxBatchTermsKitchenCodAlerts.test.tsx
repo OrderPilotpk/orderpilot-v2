@@ -226,7 +226,7 @@ describe('Payments settings: Cash on Delivery is always on while home delivery i
     renderSettings(true, false);
     await openPayments();
 
-    fireEvent.change(screen.getByDisplayValue('') as HTMLElement, { target: { value: 'Pay on arrival' } });
+    fireEvent.change(screen.getByPlaceholderText(/receipt\/screenshot/i) as HTMLElement, { target: { value: 'Pay on arrival' } });
     fireEvent.click(screen.getByRole('button', { name: /Save Payment Settings/i }));
 
     await waitFor(() => expect(workspaceApi.updateWorkspace).toHaveBeenCalled());
