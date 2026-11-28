@@ -171,7 +171,7 @@ jobs:
 
       - name: Configure AWS credentials using GitHub OIDC
         if: ${{ !inputs.dry_run }}
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ secrets.AWS_PROD_WEBUI_ROLE_ARN }}
           aws-region: ${{ vars.PROD_WEBUI_AWS_REGION }}

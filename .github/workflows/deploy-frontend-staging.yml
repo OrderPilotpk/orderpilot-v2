@@ -117,7 +117,7 @@ jobs:
           echo "✅ Local build validation passed. Output contains staging API endpoint."
 
       - name: Configure AWS Credentials using GitHub OIDC
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ secrets.AWS_STAGING_FRONTEND_ROLE_ARN }}
           aws-region: ${{ vars.STAGING_FRONTEND_AWS_REGION }}
