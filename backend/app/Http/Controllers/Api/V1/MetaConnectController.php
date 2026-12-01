@@ -29,6 +29,9 @@ class MetaConnectController extends Controller
             // worked out from the sign-in code below, so a lost message does not lose the whole setup.
             'waba_id' => 'nullable|string',
             'phone_number_id' => 'nullable|string',
+            // The owner agreed to MOVE a number that is connected to another OrderPilot workspace to this one. Honoured only
+            // when Meta itself confirms that the signed-in person controls that WhatsApp account (see tokenGrantsWaba).
+            'confirm_transfer' => 'nullable|boolean',
         ]);
 
         $business = CurrentBusinessResolver::get();
@@ -134,17 +137,24 @@ class MetaConnectController extends Controller
             );
         }
 
+        // Moving a number from another OrderPilot workspace: allowed only for the signed-in person's own token, only after the
+        // owner agreed, and only when Meta says that token was granted this WhatsApp account.
+        $canTransfer = $tokenIsFromSignIn && ! $usesPlatformToken;
+        $transferConfirmed = $canTransfer && ! empty($validated['confirm_transfer'])
+            && $this->tokenGrantsWaba($accessToken, $appId, $appSecret, $graphApiVersion, (string) $validated['waba_id']);
+
         // Fast-path Cross-Tenant Active Asset Ownership Check
         $activeWabaOwner = WhatsAppConnection::withoutGlobalScopes()
             ->where('meta_waba_id', $validated['waba_id'])
             ->where('business_id', '!=', $business->id)
             ->where('status', 'connected')
             ->first();
-        if ($activeWabaOwner) {
+        if ($activeWabaOwner && ! $transferConfirmed) {
             return ApiResponse::error(
                 'META_ASSET_ALREADY_LINKED',
                 'This Meta WABA ID is already connected to another business workspace.',
-                422
+                422,
+                ['can_transfer' => $canTransfer]
             );
         }
 
@@ -154,11 +164,12 @@ class MetaConnectController extends Controller
                 ->where('business_id', '!=', $business->id)
                 ->where('status', 'connected')
                 ->first();
-            if ($activePhoneOwner) {
+            if ($activePhoneOwner && ! $transferConfirmed) {
                 return ApiResponse::error(
                     'META_ASSET_ALREADY_LINKED',
                     'This Meta Phone Number ID is already connected to another business workspace.',
-                    422
+                    422,
+                    ['can_transfer' => $canTransfer]
                 );
             }
         }
@@ -237,8 +248,9 @@ class MetaConnectController extends Controller
         }
 
         // 3. Concurrency-Safe Asset Ownership Verification & Connection Persistence
+        $movedAway = [];
         try {
-            $connection = DB::transaction(function () use ($business, $validated, $phoneNumberId, $accessToken, $displayPhoneNumber, $usesPlatformToken) {
+            $connection = DB::transaction(function () use ($business, $validated, $phoneNumberId, $accessToken, $displayPhoneNumber, $usesPlatformToken, $transferConfirmed, &$movedAway) {
                 // Lock rows for this WABA or Phone ID across other business workspaces
                 $otherConnections = WhatsAppConnection::withoutGlobalScopes()
                     ->where('business_id', '!=', $business->id)
@@ -251,6 +263,30 @@ class MetaConnectController extends Controller
 
                 // Reject if any OTHER business has an ACTIVE connection for this WABA or Phone Number ID
                 foreach ($otherConnections as $other) {
+                    if ($other->status === 'connected' && $transferConfirmed) {
+                        // The owner agreed and Meta confirmed they control this WhatsApp account: release it from the other workspace.
+                        $other->update([
+                            'status' => 'disconnected',
+                            'meta_waba_id' => null,
+                            'meta_phone_number_id' => null,
+                            'phone_number_id' => null,
+                            'meta_access_token' => null,
+                            'coex_enabled' => false,
+                            'coex_status' => null,
+                            'qr_code' => null,
+                            'disconnected_at' => now(),
+                            'last_error' => 'This WhatsApp number was moved to another workspace by its owner.',
+                        ]);
+                        $movedAway[] = $other;
+                        Log::warning('WhatsApp number moved between workspaces (owner confirmed, Meta confirmed control)', [
+                            'waba_id' => $validated['waba_id'],
+                            'from_business_id' => $other->business_id,
+                            'to_business_id' => $business->id,
+                            'user_id' => auth()->id(),
+                        ]);
+
+                        continue;
+                    }
                     if ($other->status === 'connected') {
                         if ($other->meta_waba_id === $validated['waba_id']) {
                             throw new \RuntimeException('META_WABA_ALREADY_LINKED');
@@ -340,6 +376,9 @@ class MetaConnectController extends Controller
         }
 
         event(new WhatsAppConnectionUpdated($connection));
+        foreach ($movedAway as $released) {
+            event(new WhatsAppConnectionUpdated($released));
+        }
 
         return response()->json([
             'message' => 'Meta Cloud API Coexistence connected successfully',
@@ -353,6 +392,38 @@ class MetaConnectController extends Controller
                 'meta_phone_number_id' => $connection->meta_phone_number_id,
             ],
         ]);
+    }
+
+    /**
+     * Does Meta itself say that this token was granted that WhatsApp Business Account (debug_token, granular scopes)? Proof of
+     * control for moving a number between workspaces: the browser's claim alone is never enough.
+     */
+    private function tokenGrantsWaba(string $accessToken, ?string $appId, ?string $appSecret, string $graphApiVersion, string $wabaId): bool
+    {
+        if (empty($appId) || empty($appSecret) || $wabaId === '') {
+            return false;
+        }
+
+        try {
+            $res = Http::connectTimeout(10)->timeout(20)->get("https://graph.facebook.com/{$graphApiVersion}/debug_token", [
+                'input_token' => $accessToken,
+                'access_token' => "{$appId}|{$appSecret}",
+            ]);
+            if (! $res->successful() || $res->json('data.is_valid') === false) {
+                return false;
+            }
+
+            foreach ((array) ($res->json('data.granular_scopes') ?? []) as $scope) {
+                if (in_array($scope['scope'] ?? '', ['whatsapp_business_management', 'whatsapp_business_messaging'], true)
+                    && in_array($wabaId, array_map('strval', (array) ($scope['target_ids'] ?? [])), true)) {
+                    return true;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Meta debug_token exception while checking control of a WABA', ['error' => SensitiveDataRedactor::forLog($e->getMessage())]);
+        }
+
+        return false;
     }
 
     /**

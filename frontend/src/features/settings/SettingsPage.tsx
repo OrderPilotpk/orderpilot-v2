@@ -116,6 +116,9 @@ export function SettingsPage() {
     launchSignup: launchMetaSignup,
     cancelSignup: cancelMetaSignup,
     switchToBaileys,
+    transferOffer: metaTransferOffer,
+    confirmTransfer: confirmMetaTransfer,
+    dismissTransfer: dismissMetaTransfer,
   } = useMetaEmbeddedSignup();
 
   const { data: settings } = useQuery({
@@ -2835,6 +2838,16 @@ export function SettingsPage() {
         variant="danger"
         isLoading={isDisconnecting}
         loadingText="Disconnecting"
+      />
+      <ConfirmModal
+        isOpen={metaTransferOffer}
+        onClose={dismissMetaTransfer}
+        onConfirm={confirmMetaTransfer}
+        title="Move this WhatsApp number here?"
+        description="This WhatsApp number is already connected to another OrderPilot restaurant (it may be an old test restaurant of yours). If you move it, that restaurant stops receiving WhatsApp messages and this one starts. Meta's window will open once more to confirm that the number is yours."
+        confirmText="Move the number here"
+        cancelText="Keep it where it is"
+        variant="warning"
       />
       <ConfirmModal
         isOpen={confirmRemoveLogoOpen}
