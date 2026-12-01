@@ -620,19 +620,18 @@ describe('WhatsApp usage', () => {
     return screen.findByTestId('billing-whatsapp-usage');
   };
 
-  it('shows the free allowance, billable messages, the estimate as an estimate and who Meta bills; never a wallet charge', async () => {
+  it('shows the free allowance used and left, billed messages, the estimate as an estimate and who Meta bills; never a wallet charge', async () => {
     await open();
     const number = await screen.findByTestId('usage-number');
-    expect(within(number).getByTestId('allowance').textContent).toBe('840');                 // counted so far, not an authoritative "used / 1,000"
-    expect(number.textContent).not.toMatch(/free left|\/ 1,000|remaining/i);               // and never a remaining allowance
+    expect(within(number).getByTestId('allowance').textContent).toBe('840');
+    expect(within(number).getByTestId('allowance-remaining').textContent).toBe('160 of 1,000 left');      // straight from the server
+    expect(within(number).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('840');
+    expect(within(number).getByTestId('count-caption').textContent).toContain('The limit is set by Meta');
     expect(screen.getByText('(UTC calendar month)')).toBeTruthy();                           // the period is labelled for what it is
     expect(within(number).getByTestId('delivered-by-category').textContent).toContain('20');
     expect(within(number).getByTestId('billable').textContent).toBe('20');
-    expect(within(number).getByTestId('estimate').textContent).toBe('≈ USD 0.16');
-    expect(number.textContent).toContain('Estimate');
-    expect(within(number).getByTestId('meta-bills').textContent).toBe('Recorded as billed to you (not verified)');
-    expect(number.textContent).toContain('OrderPilot does not charge you for these messages');
-    expect(number.textContent).toContain('not verified against your Meta account');
+    expect(within(number).getByTestId('estimate').textContent).toBe('≈ USD 0.16 (estimate)');
+    expect(within(number).getByTestId('meta-bills').textContent).toBe('Meta bills your own Messaging account for this number.');
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain("Meta's own invoice is the final amount");
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain('separate from OrderPilot commission');
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain('nothing here is charged to your OrderPilot wallet');
@@ -693,9 +692,9 @@ describe('WhatsApp usage', () => {
       numbers: [{ ...usage().numbers[0], estimated_meta_charges: {}, estimated_complete: false, meta_bills: 'not_confirmed', unknown_pricing: 3 }],
     }));
     await open();
-    expect((await screen.findByTestId('usage-coverage')).textContent).toContain('still in progress');
-    expect(screen.getByTestId('estimate').textContent).toBe('Not priced yet');
-    expect(screen.getByText('Estimate — incomplete')).toBeTruthy();
+    await screen.findByTestId('usage-number');
+    expect(screen.queryByTestId('usage-coverage')).toBeNull();          // the running month needs no warning banner
+    expect(screen.getByTestId('estimate').textContent).toBe('Not priced yet');   // billed but unpriced: never shown as zero
     expect(screen.getByText(/3 delivered messages without clear pricing/)).toBeTruthy();
     cleanup();
     usageApi.get.mockResolvedValue(usage({ numbers: [] }));
@@ -712,7 +711,8 @@ describe('WhatsApp usage', () => {
     await open();
     expect((await screen.findByTestId('usage-unavailable')).textContent).toContain('Usage unavailable');
     expect(screen.queryByTestId('usage-empty')).toBeNull();
-    expect(screen.getByTestId('usage-coverage').textContent).toContain('capture is off');
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('not counting WhatsApp messages right now');
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('this is not a zero');
     cleanup();
     usageApi.get.mockRejectedValue(new Error('down'));
     await open();
