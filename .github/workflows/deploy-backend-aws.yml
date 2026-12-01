@@ -35,6 +35,9 @@ name: Deploy Backend to AWS ECS Fargate
 #   - PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK  : filesystem disk name  (no default: unset)
 #   - PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE     : off | observe | on  (default off)
 #   - PROD_SUPERADMIN_2FA_REQUIRED                : true | false  (default true; do not set false in production)
+#   - PROD_REGISTRATION_AUTO_APPROVE              : true | false  (default false). true approves a new restaurant by itself when its
+#                                                   owner verifies the e-mail address (same approval and trial as a SuperAdmin gives).
+#                                                   Temporary launch switch: set it back to false and redeploy to restore manual approval
 #   - PROD_STOREFRONT_BASE_DOMAIN                 : host name  (default orderpilot.pk)
 #   - PROD_STOREFRONT_DOMAIN_PROVIDER             : configured_target | standard_cloudfront  (default configured_target)
 #   - PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID : required for standard_cloudfront  (no default)
@@ -309,6 +312,7 @@ jobs:
           PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK: ${{ vars.PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK || '' }}
           PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE: ${{ vars.PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE || 'off' }}
           PROD_SUPERADMIN_2FA_REQUIRED: ${{ vars.PROD_SUPERADMIN_2FA_REQUIRED || 'true' }}
+          PROD_REGISTRATION_AUTO_APPROVE: ${{ vars.PROD_REGISTRATION_AUTO_APPROVE || 'false' }}
           PROD_STOREFRONT_BASE_DOMAIN: ${{ vars.PROD_STOREFRONT_BASE_DOMAIN || 'orderpilot.pk' }}
           PROD_STOREFRONT_DOMAIN_PROVIDER: ${{ vars.PROD_STOREFRONT_DOMAIN_PROVIDER || 'configured_target' }}
           PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID: ${{ vars.PROD_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}
@@ -340,6 +344,7 @@ jobs:
           require_enum PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN "$PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN" true false
           require_enum PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE" off observe on
           require_enum PROD_SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED" true false
+          require_enum PROD_REGISTRATION_AUTO_APPROVE "$PROD_REGISTRATION_AUTO_APPROVE" true false
           require_enum PROD_META_BILLING_CAPTURE_ENABLED "$PROD_META_BILLING_CAPTURE_ENABLED" true false
           if [ -n "$PROD_META_BILLING_CAPTURE_RETENTION_DAYS" ]; then require_digits PROD_META_BILLING_CAPTURE_RETENTION_DAYS "$PROD_META_BILLING_CAPTURE_RETENTION_DAYS" 30 3650; fi
           if [ -n "$PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH" ]; then require_digits PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH "$PROD_META_FREE_SERVICE_MESSAGES_PER_NUMBER_MONTH" 0 1000000; fi
@@ -357,6 +362,9 @@ jobs:
           require_match PROD_STOREFRONT_ACM_REGION "$PROD_STOREFRONT_ACM_REGION" '^[a-z]{2}-[a-z]+-[0-9]+$' "an AWS region such as us-east-1"
           require_match PROD_META_GRAPH_API_VERSION "$PROD_META_GRAPH_API_VERSION" '^v[0-9]+\.[0-9]+$' "a Graph API version such as v21.0"
 
+          if [ "$PROD_REGISTRATION_AUTO_APPROVE" = "true" ]; then
+            echo "::warning::PROD_REGISTRATION_AUTO_APPROVE=true: every new restaurant is approved automatically after e-mail verification (no SuperAdmin approval). Temporary."
+          fi
           if [ "$PROD_SUPERADMIN_2FA_REQUIRED" = "false" ]; then
             echo "::warning::PROD_SUPERADMIN_2FA_REQUIRED=false: SuperAdmin sign-in will NOT ask for a second step. Intended only for a short recovery."
           fi
@@ -375,6 +383,7 @@ jobs:
           add WALLET_MINIMUM_TOPUP_MINOR "$PROD_WALLET_MINIMUM_TOPUP_MINOR"
           add COMMERCIAL_PAYG_NOTIFICATIONS_MODE "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE"
           add SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED"
+          add REGISTRATION_AUTO_APPROVE "$PROD_REGISTRATION_AUTO_APPROVE"
           add STOREFRONT_BASE_DOMAIN "$PROD_STOREFRONT_BASE_DOMAIN"
           add STOREFRONT_DOMAIN_PROVIDER "$PROD_STOREFRONT_DOMAIN_PROVIDER"
           add STOREFRONT_ACM_REGION "$PROD_STOREFRONT_ACM_REGION"

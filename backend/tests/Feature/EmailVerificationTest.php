@@ -160,6 +160,66 @@ class EmailVerificationTest extends TestCase
         $this->assertNotNull($user->email_verified_at);
     }
 
+    private function signUpAndVerify(string $email): \Illuminate\Testing\TestResponse
+    {
+        Mail::fake();
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Auto Owner', 'email' => $email, 'password' => 'Secret123!', 'phone' => '+923007654321',
+            'business_name' => 'Auto Cafe', 'business_type' => 'restaurant', 'address' => 'Main Road, Lahore',
+        ])->assertStatus(201);
+
+        $user = User::where('email', $email)->firstOrFail();
+        $signedUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), ['id' => $user->id, 'hash' => sha1($user->email)]);
+        parse_str(parse_url($signedUrl)['query'] ?? '', $query);
+
+        return $this->postJson("/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$query['expires']}&signature={$query['signature']}");
+    }
+
+    public function test_without_the_auto_approve_switch_a_verified_restaurant_still_waits_for_a_superadmin(): void
+    {
+        config(['registration.auto_approve' => false]);
+
+        $this->signUpAndVerify('manual@example.com')->assertOk()->assertJsonPath('data.auto_approved', false);
+
+        $this->assertSame('pending', Business::where('name', 'Auto Cafe')->value('approval_status'));
+        $this->postJson('/api/v1/auth/login', ['email' => 'manual@example.com', 'password' => 'Secret123!'])->assertStatus(403);
+    }
+
+    public function test_with_the_auto_approve_switch_verifying_the_email_approves_the_restaurant_and_starts_the_trial(): void
+    {
+        config(['registration.auto_approve' => true, 'commercial_billing.prepaid_enabled' => true]);
+
+        $this->signUpAndVerify('auto@example.com')->assertOk()->assertJsonPath('data.verified', true)->assertJsonPath('data.auto_approved', true);
+
+        $business = Business::where('name', 'Auto Cafe')->firstOrFail();
+        $this->assertSame('approved', $business->approval_status);
+        $this->assertTrue((bool) $business->is_active);
+        $this->assertNotNull($business->trial_ends_at);
+
+        $login = $this->postJson('/api/v1/auth/login', ['email' => 'auto@example.com', 'password' => 'Secret123!']);
+        $login->assertOk();
+        $this->assertNotEmpty($login->json('data.token'));
+    }
+
+    public function test_auto_approval_never_touches_a_rejected_restaurant(): void
+    {
+        config(['registration.auto_approve' => true]);
+        Mail::fake();
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Rej Owner', 'email' => 'rej@example.com', 'password' => 'Secret123!', 'phone' => '+923007654321',
+            'business_name' => 'Rej Cafe', 'business_type' => 'restaurant', 'address' => 'Main Road, Lahore',
+        ])->assertStatus(201);
+        Business::where('name', 'Rej Cafe')->update(['approval_status' => 'rejected']);
+
+        $user = User::where('email', 'rej@example.com')->firstOrFail();
+        $signedUrl = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), ['id' => $user->id, 'hash' => sha1($user->email)]);
+        parse_str(parse_url($signedUrl)['query'] ?? '', $query);
+        $this->postJson("/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$query['expires']}&signature={$query['signature']}")
+            ->assertOk()->assertJsonPath('data.auto_approved', false);
+
+        $this->assertSame('rejected', Business::where('name', 'Rej Cafe')->value('approval_status'));
+    }
+
     public function test_verification_rejected_when_link_is_expired(): void
     {
         $user = User::factory()->create([

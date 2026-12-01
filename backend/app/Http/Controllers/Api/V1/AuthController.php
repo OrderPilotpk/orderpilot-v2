@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
+use App\Models\BusinessMember;
 use App\Models\User;
 use App\Services\AuthService;
 use App\Services\PlatformSettingsService;
@@ -599,6 +601,32 @@ class AuthController extends Controller
         return ApiResponse::success(['message' => 'Password reset successfully. You can now log in with your new password.']);
     }
 
+    /**
+     * REGISTRATION_AUTO_APPROVE: approve the (pending) restaurants this user owns, through the same service a SuperAdmin uses.
+     * Never throws: a business that cannot be approved stays pending for a SuperAdmin, and the failure is logged.
+     */
+    private function autoApprovePendingBusinesses(User $user): bool
+    {
+        $approved = false;
+        $pending = Business::withoutGlobalScopes()
+            ->where('approval_status', 'pending')
+            ->whereIn('id', BusinessMember::withoutGlobalScopes()->where('user_id', $user->id)->where('role', 'owner')->select('business_id'))
+            ->get();
+
+        foreach ($pending as $business) {
+            try {
+                app(BusinessApprovalService::class)->approve((string) $business->id, [], null);
+                $approved = true;
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Auto-approval after e-mail verification did not approve the business', [
+                    'business_id' => $business->id, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $approved;
+    }
+
     public function verifyEmail(Request $request, string $id, string $hash): JsonResponse
     {
         if ($request->has('expires') && ! $request->query->has('expires')) {
@@ -645,9 +673,14 @@ class AuthController extends Controller
         $user->email_verified_at = now();
         $user->save();
 
+        $autoApproved = config('registration.auto_approve') ? $this->autoApprovePendingBusinesses($user) : false;
+
         return ApiResponse::success([
             'verified' => true,
-            'message' => 'Email verified successfully! You can now log in once your account is approved.',
+            'auto_approved' => $autoApproved,
+            'message' => $autoApproved
+                ? 'Email verified successfully! Your account is approved and your free trial has started: you can log in now.'
+                : 'Email verified successfully! You can now log in once your account is approved.',
         ]);
     }
 
