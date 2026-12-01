@@ -224,7 +224,7 @@ describe('WhatsApp usage: never an invented allowance, never zero for unknown', 
     const cards = await screen.findAllByTestId('usage-number');
     expect(cards.map((c) => within(c).getByTestId('allowance').textContent)).toEqual(['840', '30']);
     expect(within(cards[0]).getByTestId('number-label').textContent).toBe('+92 300 1234567');
-    expect(cards[0].textContent).toContain('Meta number ID pn-1');
+    expect(within(cards[0]).getByTestId('number-label').getAttribute('title')).toBe('Meta number ID pn-1');   // kept, but out of the way
   });
 
   it('the dashboard says what it can and cannot know, and never calls the UTC month Meta\'s billing month', async () => {
@@ -232,7 +232,7 @@ describe('WhatsApp usage: never an invented allowance, never zero for unknown', 
     mount();
     await waitFor(() => expect(screen.getByTestId('whatsapp-usage-summary').textContent).toContain('December 2026 (UTC)'));
     fireEvent.click(screen.getByTestId('open-whatsapp-usage'));
-    expect(await screen.findByText('(UTC calendar month)')).toBeTruthy();
+    expect((await screen.findByTestId('usage-disclaimer')).textContent).toContain('UTC calendar months');
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain('it is not a limit on how many messages you can send');
     expect(screen.getByTestId('billing-whatsapp-usage').textContent).not.toMatch(/Meta's billing month|messaging tier|buy more/i);
   });
@@ -254,6 +254,26 @@ describe('WhatsApp usage: never an invented allowance, never zero for unknown', 
     expect(text).toContain('never takes these charges from your OrderPilot wallet');
     expect(text).toContain('OrderPilot never sees your card');
     expect(text).not.toMatch(/card is attached|payment method is attached|verified owner/i);
+  });
+
+  it('shows Meta\'s four message types with what is billed, and the banner warns when 20% or less of the free messages are left', async () => {
+    open();
+    mount('/billing?section=whatsapp');
+    const card = await screen.findByTestId('usage-number');
+    expect(within(card).getByTestId('type-marketing').textContent).toContain('0');
+    expect(within(card).getByTestId('type-utility').textContent).toContain('20');
+    expect(within(card).getByTestId('type-utility').textContent).toContain('20 billed');
+    expect(within(card).getByTestId('type-authentication').textContent).toContain('0');
+    expect(within(card).getByTestId('allowance').textContent).toBe('840');                // the service tile
+    expect(within(card).getByTestId('delivered').textContent).toBe('860');                // the total
+    expect(screen.getByTestId('meta-billing-card').getAttribute('data-urgency')).toBe('low');   // 160 of 1,000 left
+    expect(screen.getByTestId('meta-billing-title').textContent).toContain('running out');
+    cleanup();
+    usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1', { free_service_allowance: { '2026-12': { allowance_limit: 1000, service_delivered: 10, allowance_used: 10, allowance_remaining: 990, evidence_complete: true } } })] }));
+    mount('/billing?section=whatsapp');
+    await screen.findByTestId('usage-number');
+    expect(screen.getByTestId('meta-billing-card').getAttribute('data-urgency')).toBe('calm');
+    expect(screen.getByTestId('meta-billing-title').textContent).toBe('Add a payment method to your WhatsApp account on Meta');
   });
 
   it('a number Meta bills to OrderPilot gets no payment action: the restaurant has nothing to add', async () => {

@@ -11,10 +11,36 @@ import {
 import { META_BILLING_HUB_URL, clockOffsetMs, formatEstimate } from '../../../lib/billingDisplay';
 import { useWhatsAppConnection } from '../../../hooks/useWhatsAppConnection';
 
-const CATEGORY: Record<string, string> = {
-  service: 'Service (replies while a customer chats)', utility: 'Utility templates', marketing: 'Marketing templates',
-  authentication: 'Authentication templates', authentication_international: 'Authentication (international)', unknown: 'Not reported by Meta',
-};
+/** Meta's four message types, in Meta's order, with what each one is in a restaurant's words. */
+const MESSAGE_TYPES: { key: 'marketing' | 'utility' | 'authentication' | 'service'; label: string; hint: string; dot: string }[] = [
+  { key: 'marketing', label: 'Marketing', hint: 'Offers and promotions: broadcasts and marketing templates.', dot: 'bg-warning' },
+  { key: 'utility', label: 'Utility', hint: 'Templates about an order or an account, like order updates.', dot: 'bg-accent' },
+  { key: 'authentication', label: 'Authentication', hint: 'One-time login codes sent to customers.', dot: 'bg-ink-muted' },
+  { key: 'service', label: 'Service', hint: 'Replies while a customer is chatting with you.', dot: 'bg-accent-strong' },
+];
+
+/** Delivered messages per Meta type ("authentication_international" counts as authentication; anything else is not reported). */
+function countsByType(byCategory: Record<string, number>): { counts: Record<string, number>; unreported: number } {
+  const counts: Record<string, number> = { marketing: 0, utility: 0, authentication: 0, service: 0 };
+  let unreported = 0;
+  for (const [category, count] of Object.entries(byCategory ?? {})) {
+    const key = category === 'authentication_international' ? 'authentication' : category;
+    if (key in counts) counts[key] += count; else unreported += count;
+  }
+  return { counts, unreported };
+}
+
+/**
+ * "At this pace about N by the end of the month": the month so far, scaled to the whole month. Only for the running month, only when the
+ * whole month so far was counted, and only after the first day (too little to go on before that). The month's bounds come from the
+ * server; the device clock is used only for how far into it we are.
+ */
+export function monthProjection(used: number, period: { start: string; end: string }, nowMs: number): number | null {
+  const start = Date.parse(period.start);
+  const end = Date.parse(period.end);
+  if (!(end > start) || nowMs <= start + 86_400_000 || nowMs >= end) return null;
+  return Math.round(used / ((nowMs - start) / (end - start)));
+}
 
 /** Re-renders every `intervalMs`; only used to notice that the SERVER clock passed a month end. */
 function useTick(intervalMs: number): number {
@@ -106,9 +132,26 @@ function resetDayLabel(periodEnd: string | null): string | null {
   return new Intl.DateTimeFormat('en-PK', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(periodEnd));
 }
 
+/** How urgent the payment banner is, from the free messages left on the number that has the fewest: plenty, low (20% or less), none. */
+export type PaymentUrgency = 'calm' | 'low' | 'out';
+
+export function paymentUrgency(allowances: { allowance_limit: number; allowance_remaining: number }[]): PaymentUrgency {
+  const known = allowances.filter((a) => a.allowance_limit > 0);
+  if (known.some((a) => a.allowance_remaining <= 0)) return 'out';
+  if (known.some((a) => a.allowance_remaining / a.allowance_limit <= 0.2)) return 'low';
+  return 'calm';
+}
+
+const URGENCY_STYLE: Record<PaymentUrgency, { card: string; icon: string; title: string }> = {
+  calm: { card: 'border-line', icon: 'bg-accent-soft text-accent border-accent/30', title: 'Add a payment method to your WhatsApp account on Meta' },
+  low: { card: 'border-warning/40 bg-warning-soft/40', icon: 'bg-warning-soft text-warning border-warning/30', title: 'Your free WhatsApp messages are running out: add a payment method on Meta' },
+  out: { card: 'border-danger/40 bg-danger-soft/40', icon: 'bg-danger-soft text-danger border-danger/30', title: 'Your free WhatsApp messages are used up: add a payment method on Meta' },
+};
+
 /** The Meta payment-method banner: shown unless every number is billed by Meta to OrderPilot (then the restaurant has nothing to add). */
-function MetaPaymentCard({ numbers, freeLimit }: { numbers: WhatsAppNumberUsage[]; freeLimit: number | null }) {
+function MetaPaymentCard({ numbers, freeLimit, urgency }: { numbers: WhatsAppNumberUsage[]; freeLimit: number | null; urgency: PaymentUrgency }) {
   const allOrderPilotBilled = numbers.length > 0 && numbers.every((n) => n.meta_bills === 'orderpilot');
+  const style = URGENCY_STYLE[urgency];
   if (allOrderPilotBilled) {
     return (
       <Card className="p-4 sm:p-5" data-testid="meta-billing-card">
@@ -119,12 +162,12 @@ function MetaPaymentCard({ numbers, freeLimit }: { numbers: WhatsAppNumberUsage[
     );
   }
   return (
-    <Card className="p-4 sm:p-5 border-warning/40 bg-warning-soft/40" data-testid="meta-billing-card">
+    <Card className={`p-4 sm:p-5 ${style.card}`} data-testid="meta-billing-card" data-urgency={urgency}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex gap-3 min-w-0 flex-1 basis-full sm:basis-0">
-          <span className="rounded-xl bg-warning-soft text-warning border border-warning/30 p-2 h-fit" aria-hidden="true"><CreditCard className="w-4 h-4" /></span>
+          <span className={`rounded-xl border p-2 h-fit ${style.icon}`} aria-hidden="true"><CreditCard className="w-4 h-4" /></span>
           <div className="min-w-0 space-y-1">
-            <h3 className="text-sm font-semibold text-ink">Add a payment method to your WhatsApp account on Meta</h3>
+            <h3 className="text-sm font-semibold text-ink" data-testid="meta-billing-title">{style.title}</h3>
             <p className="text-sm leading-5 text-ink" data-testid="meta-billing-why">
               {freeLimit !== null ? `${freeLimit.toLocaleString('en-PK')} service messages per number are free each month.` : 'Only a limited number of service messages are free each month.'}
               {' '}After that Meta charges for each message, and Meta can stop delivering your replies and order updates if no payment method is on file.
@@ -187,7 +230,7 @@ export function BillingWhatsAppUsage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-base font-semibold text-ink flex items-center gap-2">
             <span className="rounded-xl bg-accent-soft text-accent border border-accent/30 p-2" aria-hidden="true"><MessageSquare className="w-4 h-4" /></span>
-            {label} <span className="text-xs font-medium text-ink-muted">(UTC calendar month)</span>
+            {label}
           </p>
           <div className="inline-flex rounded-full border border-line p-0.5 bg-counter" role="group" aria-label="Choose month">
             <Button variant={pinned === null ? 'default' : 'ghost'} size="sm" className="rounded-full min-h-9" aria-pressed={pinned === null} onClick={() => setPinned(null)}>This month</Button>
@@ -222,8 +265,6 @@ export function BillingWhatsAppUsage() {
         )}
       </Card>
 
-      {data && isCurrentMonth && <MetaPaymentCard numbers={data.numbers} freeLimit={freeLimit} />}
-
       {data?.numbers.map((n) => {
         const allowance = monthKey ? n.free_service_allowance[monthKey] : undefined;
         const estimate = formatEstimate(n.estimated_meta_charges);
@@ -231,17 +272,25 @@ export function BillingWhatsAppUsage() {
         const who = numberLabel(n.phone_number_id);
         const unavailable = <span className="text-base font-semibold text-warning" data-testid="metric-unavailable">Unavailable</span>;
         const pct = allowance && allowance.allowance_limit > 0 ? Math.min(100, Math.round((allowance.allowance_used / allowance.allowance_limit) * 100)) : 0;
+        const { counts, unreported } = countsByType(n.delivered_by_category);
+        const projection = isCurrentMonth && data && allowance && (mode === 'provisional' || mode === 'complete')
+          ? monthProjection(allowance.allowance_used, data.period, Date.now()) : null;
         const charge = !usable
           ? 'Unavailable'
           : estimate
-            ? (estimate.startsWith('<') ? estimate : `≈ ${estimate}`)
+            ? `${estimate.startsWith('<') ? estimate : `≈ ${estimate}`} (estimate)`
             : n.billable > 0 ? 'Not priced yet' : 'No charge';
         return (
           <Card key={n.phone_number_id} className="p-4 sm:p-5 space-y-4" data-testid="usage-number" data-number={n.phone_number_id}>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-semibold text-ink break-all" data-testid="number-label">{who.primary}</p>
-              {who.connected && <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">Connected</span>}
-              {who.secondary && <p className="basis-full text-xs text-ink-muted font-mono break-all">{who.secondary}</p>}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <p className="text-sm font-semibold text-ink break-all" data-testid="number-label" title={who.secondary ?? undefined}>{who.primary}</p>
+                {who.connected && <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">Connected</span>}
+              </div>
+              <div className="text-right">
+                <p className="text-2xl font-bold text-ink tabular-nums leading-none" data-testid="delivered">{usable ? n.delivered.toLocaleString('en-PK') : unavailable}</p>
+                <p className="text-xs text-ink-muted mt-1">messages delivered</p>
+              </div>
             </div>
 
             {usable && allowance && (
@@ -253,63 +302,58 @@ export function BillingWhatsAppUsage() {
                   </p>
                 </div>
                 <div className="h-2 rounded-full bg-counter overflow-hidden" role="progressbar" aria-label="Free service messages used" aria-valuemin={0} aria-valuemax={allowance.allowance_limit} aria-valuenow={allowance.allowance_used}>
-                  <div className={`h-full rounded-full ${pct >= 90 ? 'bg-danger' : pct >= 75 ? 'bg-warning' : 'bg-accent'}`} style={{ width: `${Math.max(pct, allowance.allowance_used > 0 ? 2 : 0)}%` }} />
+                  <div className={`h-full rounded-full ${pct >= 90 ? 'bg-danger' : pct >= 80 ? 'bg-warning' : 'bg-accent'}`} style={{ width: `${Math.max(pct, allowance.allowance_used > 0 ? 2 : 0)}%` }} />
                 </div>
-                <p className="text-xs text-ink-muted" data-testid="count-caption">
-                  {allowance.allowance_used.toLocaleString('en-PK')} used{resetsOn ? ` · resets on ${resetsOn}` : ''}
-                  {mode === 'incomplete' ? ' · earlier messages not included' : ''}. The limit is set by Meta, and Meta&apos;s own count is final.
+                <p className="text-xs text-ink" data-testid="count-caption">
+                  {allowance.allowance_used.toLocaleString('en-PK')} used{resetsOn ? ` · resets on ${resetsOn}` : ''}{mode === 'incomplete' ? ' · earlier messages not included' : ''}
+                  {projection !== null && <span data-testid="allowance-projection"> · at this pace about {projection.toLocaleString('en-PK')} by the end of the month</span>}
                 </p>
+                <p className="text-[11px] text-ink-muted">The limit is set by Meta, and Meta&apos;s own count is final.</p>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="rounded-xl bg-counter p-3">
-                <p className="text-ink-muted">Service messages</p>
-                <p className="text-lg font-bold text-ink tabular-nums" data-testid="allowance">{!usable ? unavailable : allowance ? allowance.service_delivered.toLocaleString('en-PK') : '—'}</p>
-                <p className="text-ink-muted">Replies while a customer is chatting</p>
-              </div>
-              <div className="rounded-xl bg-counter p-3">
-                <p className="text-ink-muted">All messages delivered</p>
-                <p className="text-lg font-bold text-ink tabular-nums" data-testid="delivered">{usable ? n.delivered.toLocaleString('en-PK') : unavailable}</p>
-                <p className="text-ink-muted">Every kind, failed ones excluded</p>
-              </div>
-              <div className="rounded-xl bg-counter p-3">
-                <p className="text-ink-muted">Billed by Meta</p>
-                <p className="text-lg font-bold text-ink tabular-nums" data-testid="billable">{usable ? n.billable.toLocaleString('en-PK') : unavailable}</p>
-                <p className="text-ink-muted" data-testid="estimate">{charge}{usable && estimate ? ' (estimate)' : ''}</p>
-              </div>
-            </div>
-            {usable && undetermined > 0 && <p className="text-xs text-warning">{undetermined} delivered message{undetermined === 1 ? '' : 's'} without clear pricing from Meta (not counted as free or billed).</p>}
-
-            {usable && (Object.keys(n.delivered_by_category ?? {}).length > 0 || n.meta_bills !== 'not_confirmed') && (
-              <details className="rounded-xl border border-line p-3 text-xs text-ink">
-                <summary className="cursor-pointer text-sm font-semibold text-ink">By type</summary>
-                <div className="space-y-2 pt-2">
-                  {Object.keys(n.delivered_by_category ?? {}).length > 0 && (
-                    <ul className="space-y-0.5" aria-label="Delivered messages by category" data-testid="delivered-by-category">
-                      {Object.entries(n.delivered_by_category).map(([category, count]) => (
-                        <li key={category}>
-                          {CATEGORY[category] ?? category}: {count.toLocaleString('en-PK')}
-                          {n.billable_by_category[category] ? ` (${n.billable_by_category[category].toLocaleString('en-PK')} billed)` : ''}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {n.meta_bills === 'orderpilot' && <p className="text-[11px] text-ink-muted" data-testid="meta-bills">Meta bills OrderPilot for this number.</p>}
-                  {n.meta_bills === 'you_directly' && <p className="text-[11px] text-ink-muted" data-testid="meta-bills">Meta bills your own Messaging account for this number.</p>}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs" data-testid="delivered-by-category" aria-label="Delivered messages by type">
+              {MESSAGE_TYPES.map((t) => (
+                <div key={t.key} className="rounded-xl bg-counter p-3" data-testid={`type-${t.key}`}>
+                  <p className="text-ink-muted flex items-center gap-1.5"><span className={`w-2 h-2 rounded-sm ${t.dot}`} aria-hidden="true" />{t.label}</p>
+                  <p className="text-lg font-bold text-ink tabular-nums" data-testid={t.key === 'service' ? 'allowance' : undefined}>
+                    {!usable ? unavailable : t.key === 'service' && allowance ? allowance.service_delivered.toLocaleString('en-PK') : counts[t.key].toLocaleString('en-PK')}
+                  </p>
+                  <p className="text-ink-muted leading-4">{t.hint}</p>
+                  {usable && n.billable_by_category[t.key] ? <p className="text-ink mt-1">{n.billable_by_category[t.key].toLocaleString('en-PK')} billed</p> : null}
                 </div>
-              </details>
-            )}
+              ))}
+            </div>
+
+            <p className="text-sm text-ink flex flex-wrap gap-x-1">
+              <span className="text-ink-muted">Billed by Meta:</span>
+              <strong className="tabular-nums" data-testid="billable">{usable ? n.billable.toLocaleString('en-PK') : 'Unavailable'}</strong>
+              <span className="text-ink-muted">·</span>
+              <span data-testid="estimate">{charge}</span>
+            </p>
+            {usable && unreported > 0 && <p className="text-xs text-ink-muted">{unreported.toLocaleString('en-PK')} delivered message{unreported === 1 ? '' : 's'} without a type from Meta.</p>}
+            {usable && undetermined > 0 && <p className="text-xs text-warning">{undetermined} delivered message{undetermined === 1 ? '' : 's'} without clear pricing from Meta (not counted as free or billed).</p>}
+            {usable && n.meta_bills === 'orderpilot' && <p className="text-[11px] text-ink-muted" data-testid="meta-bills">Meta bills OrderPilot for this number.</p>}
+            {usable && n.meta_bills === 'you_directly' && <p className="text-[11px] text-ink-muted" data-testid="meta-bills">Meta bills your own Messaging account for this number.</p>}
           </Card>
         );
       })}
+
+      {data && isCurrentMonth && (
+        <MetaPaymentCard
+          numbers={data.numbers}
+          freeLimit={freeLimit}
+          urgency={paymentUrgency(data.numbers.map((n) => (monthKey ? n.free_service_allowance[monthKey] : undefined)).filter((a): a is NonNullable<typeof a> => Boolean(a)))}
+        />
+      )}
 
       <details className="rounded-xl border border-line bg-paper p-4 text-xs leading-5 text-ink" data-testid="usage-disclaimer">
         <summary className="cursor-pointer text-sm font-semibold text-ink">How this is counted</summary>
         <div className="space-y-2 pt-2">
           <p>OrderPilot counts your WhatsApp messages from the delivery reports Meta sends. Meta&apos;s own invoice is the final amount, and charges shown here are estimates from Meta&apos;s published rates.</p>
           <p>These charges are separate from OrderPilot commission: nothing here is charged to your OrderPilot wallet.</p>
-          <p>The monthly free allowance is for <strong>service</strong> messages only (replies while a customer is chatting with you); it is not a limit on how many messages you can send. Months here are UTC calendar months.</p>
+          <p>The monthly free allowance is for <strong>service</strong> messages only (replies while a customer is chatting with you); it is not a limit on how many messages you can send.</p>
+          <p>Months here are UTC calendar months (they start at 5:00 am Pakistan time). Meta may count its own month in your Messaging account&apos;s timezone, so its numbers can differ slightly.</p>
         </div>
       </details>
     </div>

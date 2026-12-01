@@ -45,6 +45,14 @@ export function WhatsAppUsageSummary({ onOpen }: { onOpen: () => void }) {
                     : `${n.delivered.toLocaleString('en-PK')} messages delivered`}
                   {n.billable > 0 ? `, ${n.billable.toLocaleString('en-PK')} billed by Meta` : ''}
                   {mode === 'incomplete' ? ' (counting started this month)' : ''}
+                  {allowance && allowance.allowance_limit > 0 && (
+                    <span className="block h-1.5 mt-1.5 rounded-full bg-counter overflow-hidden max-w-md" aria-hidden="true">
+                      <span
+                        className={`block h-full rounded-full ${allowance.allowance_remaining / allowance.allowance_limit <= 0.1 ? 'bg-danger' : allowance.allowance_remaining / allowance.allowance_limit <= 0.2 ? 'bg-warning' : 'bg-accent'}`}
+                        style={{ width: `${Math.max(Math.min(100, Math.round((allowance.allowance_used / allowance.allowance_limit) * 100)), allowance.allowance_used > 0 ? 2 : 0)}%` }}
+                      />
+                    </span>
+                  )}
                 </li>
               );
             })}
