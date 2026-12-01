@@ -25,6 +25,7 @@ function countsByType(byCategory: Record<string, number>): { counts: Record<stri
   let unreported = 0;
   for (const [category, count] of Object.entries(byCategory ?? {})) {
     const key = category === 'authentication_international' ? 'authentication' : category;
+    if (category === 'free_entry_point') continue;   // shown on its own line (messages from an ad or a page button)
     if (key in counts) counts[key] += count; else unreported += count;
   }
   return { counts, unreported };
@@ -101,6 +102,31 @@ export function usageMode(coverage: { status: string }): UsageMode {
     case 'no_evidence': return 'none_recorded';
     default: return 'unavailable';      // capture_disabled, and any status this screen does not know: fail closed
   }
+}
+
+/**
+ * What the screen may present once Meta's own counts are merged in: when Meta's figures cover the whole period for every number,
+ * messages from before delivery-report capture started are included, so an "incomplete" period reads as the running month (or a
+ * complete one, for an earlier month). Every other state is unchanged.
+ */
+export function effectiveUsageMode(mode: UsageMode, numbers: { meta?: { covered: boolean } | null }[], isCurrentMonth: boolean): UsageMode {
+  const metaCovers = numbers.length > 0 && numbers.every((n) => n.meta?.covered === true);
+  if (mode === 'incomplete' && metaCovers) return isCurrentMonth ? 'provisional' : 'complete';
+  return mode;
+}
+
+/** "5 minutes ago", "3 hours ago", "2 days ago" from an ISO time; null when the time cannot be read. */
+export function timeAgo(iso: string | null | undefined, nowMs: number): string | null {
+  if (!iso) return null;
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return null;
+  const minutes = Math.max(0, Math.round((nowMs - then) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
 /** Whether counted messages may be shown at all. */
@@ -215,9 +241,9 @@ export function BillingWhatsAppUsage() {
   const chooseLastMonth = () => {
     if (current.data) setPinned(utcMonthBefore(current.data.period.start, 1));
   };
-  const mode: UsageMode = data ? usageMode(data.evidence_coverage) : 'unavailable';
-  const usable = data ? usageEvidenceUsable(data.evidence_coverage) : false;
   const isCurrentMonth = pinned === null;
+  const mode: UsageMode = data ? effectiveUsageMode(usageMode(data.evidence_coverage), data.numbers, isCurrentMonth) : 'unavailable';
+  const usable = data ? usageEvidenceUsable(data.evidence_coverage) : false;
   const resetsOn = isCurrentMonth ? resetDayLabel(data?.period.end ?? null) : null;
   const freeLimit = (() => {
     const limits = (data?.numbers ?? []).map((n) => (monthKey ? n.free_service_allowance[monthKey]?.allowance_limit : undefined)).filter((v): v is number => typeof v === 'number');
@@ -278,8 +304,10 @@ export function BillingWhatsAppUsage() {
         const charge = !usable
           ? 'Unavailable'
           : estimate
-            ? `${estimate.startsWith('<') ? estimate : `≈ ${estimate}`} (estimate)`
+            ? `${estimate.startsWith('<') ? estimate : `≈ ${estimate}`} ${n.meta?.cost_reported ? '(from Meta)' : '(estimate)'}`
             : n.billable > 0 ? 'Not priced yet' : 'No charge';
+        const updated = timeAgo(n.meta?.synced_at, Date.now());
+        const entryPoint = Number(n.delivered_by_category?.free_entry_point ?? 0);
         return (
           <Card key={n.phone_number_id} className="p-4 sm:p-5 space-y-4" data-testid="usage-number" data-number={n.phone_number_id}>
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -331,6 +359,13 @@ export function BillingWhatsAppUsage() {
               <span className="text-ink-muted">·</span>
               <span data-testid="estimate">{charge}</span>
             </p>
+            {usable && entryPoint > 0 && <p className="text-xs text-ink-muted" data-testid="free-entry-point">{entryPoint.toLocaleString('en-PK')} message{entryPoint === 1 ? '' : 's'} sent in a free window opened by an ad or a page button (free).</p>}
+            {usable && n.meta && !n.meta.failing && updated && (
+              <p className="text-[11px] text-ink-muted" data-testid="meta-updated">Updated from Meta {updated}. Meta can take a few hours to include the newest messages; delivery reports fill that gap.</p>
+            )}
+            {usable && n.meta?.failing && (
+              <p className="text-[11px] text-warning" data-testid="meta-failing">Meta&apos;s own counts could not be read just now, so these figures come from delivery reports only. OrderPilot tries again every hour.</p>
+            )}
             {usable && unreported > 0 && <p className="text-xs text-ink-muted">{unreported.toLocaleString('en-PK')} delivered message{unreported === 1 ? '' : 's'} without a type from Meta.</p>}
             {usable && undetermined > 0 && <p className="text-xs text-warning">{undetermined} delivered message{undetermined === 1 ? '' : 's'} without clear pricing from Meta (not counted as free or billed).</p>}
             {usable && n.meta_bills === 'orderpilot' && <p className="text-[11px] text-ink-muted" data-testid="meta-bills">Meta bills OrderPilot for this number.</p>}
@@ -350,7 +385,8 @@ export function BillingWhatsAppUsage() {
       <details className="rounded-xl border border-line bg-paper p-4 text-xs leading-5 text-ink" data-testid="usage-disclaimer">
         <summary className="cursor-pointer text-sm font-semibold text-ink">How this is counted</summary>
         <div className="space-y-2 pt-2">
-          <p>OrderPilot counts your WhatsApp messages from the delivery reports Meta sends. Meta&apos;s own invoice is the final amount, and charges shown here are estimates from Meta&apos;s published rates.</p>
+          <p>OrderPilot reads Meta&apos;s own message counts every hour, and also counts the delivery reports Meta sends as each message arrives. For each type the larger of the two is shown, so the newest messages appear straight away and nothing is counted twice.</p>
+          <p>Meta&apos;s own invoice is the final amount. Charges marked &quot;from Meta&quot; are Meta&apos;s approximate figures; others are estimates from Meta&apos;s published rates.</p>
           <p>These charges are separate from OrderPilot commission: nothing here is charged to your OrderPilot wallet.</p>
           <p>The monthly free allowance is for <strong>service</strong> messages only (replies while a customer is chatting with you); it is not a limit on how many messages you can send.</p>
           <p>Months here are UTC calendar months (they start at 5:00 am Pakistan time). Meta may count its own month in your Messaging account&apos;s timezone, so its numbers can differ slightly.</p>

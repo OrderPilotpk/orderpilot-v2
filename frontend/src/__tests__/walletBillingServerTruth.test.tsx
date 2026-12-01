@@ -276,6 +276,32 @@ describe('WhatsApp usage: never an invented allowance, never zero for unknown', 
     expect(screen.getByTestId('meta-billing-title').textContent).toBe('Add a payment method to your WhatsApp account on Meta');
   });
 
+  it('when Meta\'s own counts cover the month, the "counting started partway" notice goes, and the figures say they come from Meta', async () => {
+    open();
+    const meta = { covered: true, synced_at: new Date(Date.now() - 20 * 60_000).toISOString(), data_until: null, cost_reported: true, failing: false, free_tier_service: 840, free_entry_point: 0 };
+    usageApi.get.mockResolvedValue(usage({ evidence_coverage: { status: 'before_first_retained_evidence', complete: false, note: null }, numbers: [number('pn-1', { meta })] }));
+    mount();
+    expect((await screen.findByTestId('usage-summary-number')).textContent).not.toContain('counting started');
+    cleanup();
+    mount('/billing?section=whatsapp');
+    const card = await screen.findByTestId('usage-number');
+    expect(screen.queryByTestId('usage-coverage')).toBeNull();
+    expect(within(card).getByTestId('count-caption').textContent).not.toContain('earlier messages not included');
+    expect(within(card).getByTestId('meta-updated').textContent).toContain('Updated from Meta 20 minutes ago');
+    expect(within(card).getByTestId('estimate').textContent).toBe('≈ USD 0.16 (from Meta)');
+    cleanup();
+    // Meta not covering every number keeps the honest notice; a failed read says the figures are from delivery reports only.
+    usageApi.get.mockResolvedValue(usage({
+      evidence_coverage: { status: 'before_first_retained_evidence', complete: false, note: null },
+      numbers: [number('pn-1', { meta }), number('pn-2', { meta: { ...meta, covered: false, failing: true, cost_reported: false } })],
+    }));
+    mount('/billing?section=whatsapp');
+    const cards = await screen.findAllByTestId('usage-number');
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('Counting started partway');
+    expect(within(cards[1]).getByTestId('meta-failing').textContent).toContain('delivery reports only');
+    expect(within(cards[1]).getByTestId('estimate').textContent).toBe('≈ USD 0.16 (estimate)');
+  });
+
   it('a number Meta bills to OrderPilot gets no payment action: the restaurant has nothing to add', async () => {
     open();
     usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1', { ownership_verified: true, meta_bills: 'orderpilot' })] }));

@@ -2,7 +2,7 @@ import { MessageSquare } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { useWorkspaceStore } from '../../../store/workspace.store';
-import { useCurrentWhatsAppUsage, useNumberLabel, usageMode, usageModeNotice } from './BillingWhatsAppUsage';
+import { effectiveUsageMode, useCurrentWhatsAppUsage, useNumberLabel, usageMode, usageModeNotice } from './BillingWhatsAppUsage';
 import { utcMonthKey } from '../api/whatsappUsageApi';
 
 /**
@@ -14,7 +14,7 @@ export function WhatsAppUsageSummary({ onOpen }: { onOpen: () => void }) {
   const usage = useCurrentWhatsAppUsage(workspaceId);
   const numberLabel = useNumberLabel();
   const data = usage.data;
-  const mode = data ? usageMode(data.evidence_coverage) : 'unavailable';
+  const mode = data ? effectiveUsageMode(usageMode(data.evidence_coverage), data.numbers, true) : 'unavailable';
   const key = data ? utcMonthKey(data.period.start) : null;
   const month = data ? new Intl.DateTimeFormat('en-PK', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(data.period.start)) : '';
 
