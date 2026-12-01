@@ -626,8 +626,8 @@ describe('WhatsApp usage', () => {
     expect(within(number).getByTestId('allowance').textContent).toBe('840');
     expect(within(number).getByTestId('allowance-remaining').textContent).toBe('160 of 1,000 left');      // straight from the server
     expect(within(number).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('840');
-    expect(within(number).getByTestId('count-caption').textContent).toContain('The limit is set by Meta');
-    expect(screen.getByText('(UTC calendar month)')).toBeTruthy();                           // the period is labelled for what it is
+    expect(number.textContent).toContain('The limit is set by Meta');
+    expect(screen.getByTestId('usage-disclaimer').textContent).toContain('UTC calendar months');   // the period is labelled for what it is
     expect(within(number).getByTestId('delivered-by-category').textContent).toContain('20');
     expect(within(number).getByTestId('billable').textContent).toBe('20');
     expect(within(number).getByTestId('estimate').textContent).toBe('≈ USD 0.16 (estimate)');
@@ -833,9 +833,12 @@ describe('commission channels and discount basis', () => {
     wrap(<WalletBillingSettings />);
 
     const card = await screen.findByTestId('commission-card');
-    expect(screen.getByTestId('commission-channels-sentence').textContent).toBe('Commission applies to: WhatsApp, Dine-in (table QR). Not charged: Web menu.');
-    expect(screen.getByTestId('commission-discount-basis').textContent).toContain('before deals and discounts');
-    expect(screen.getByTestId('commission-channel-whatsapp_ai').textContent).toBe('WhatsApp: charged, open');
+    // The per-channel list says which channels are charged, so the server's sentence is not repeated next to it.
+    expect(screen.queryByTestId('commission-channels-sentence')).toBeNull();
+    // The discount basis is stated once, and it is the restaurant's own (before discounts here), never a fixed "after any discount".
+    expect(screen.getByTestId('commission-basis').textContent).toContain('before any discount');
+    expect(screen.getByTestId('commission-basis').textContent).not.toContain('after any discount');
+    expect(screen.getByTestId('commission-channel-whatsapp_ai').textContent).toBe('WhatsApp: charged');
     expect(screen.getByTestId('commission-channel-web').textContent).toBe('Web menu: free');
     expect(screen.getByTestId('commission-channel-table_qr').textContent).toBe('Dine-in (table QR): charged, paused: add funds to take orders again');
     expect(card.textContent).not.toMatch(/PREPAID_TOP_UP_REQUIRED|table_qr|whatsapp_ai/);
@@ -864,6 +867,8 @@ describe('commission channels and discount basis', () => {
   });
 
   it('the how-charges sentence no longer claims WhatsApp only when channels are known', () => {
-    expect(commissionSentence(channelTerms(), (m: number) => `Rs. ${m / 100}`)).toBe('You pay 5% on the value of the menu items after any discount (delivery is not charged), on completed orders. AI costs are included.');
+    // channelTerms() charges before discounts, so the sentence must say so (it used to say "after any discount" regardless).
+    expect(commissionSentence(channelTerms(), (m: number) => `Rs. ${m / 100}`)).toBe('You pay 5% on the value of the menu items before any discount (delivery is not charged), on completed orders. AI costs are included.');
+    expect(commissionSentence({ ...channelTerms(), discount_basis: 'after_discount' }, (m: number) => `Rs. ${m / 100}`)).toBe('You pay 5% on the value of the menu items after any discount (delivery is not charged), on completed orders. AI costs are included.');
   });
 });

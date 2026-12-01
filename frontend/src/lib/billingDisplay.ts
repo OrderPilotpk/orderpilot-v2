@@ -228,8 +228,10 @@ export function formatRate(basisPoints: number): string {
 /** What the rate is charged on, from the terms' own components (never assumed). */
 export function commissionBasis(terms: CommissionTerms): string {
   const parts = [...terms.eligible_value_components].sort().join('+');
-  if (parts === 'items') return 'on the value of the menu items after any discount (delivery is not charged)';
-  if (parts === 'delivery+items') return 'on the value of the items and delivery after any discount';
+  // The restaurant's discount basis decides the wording: never say "after any discount" for terms charged before discounts.
+  const discount = terms.discount_basis === 'before_discount' ? 'before any discount' : 'after any discount';
+  if (parts === 'items') return `on the value of the menu items ${discount} (delivery is not charged)`;
+  if (parts === 'delivery+items') return `on the value of the items and delivery ${discount}`;
   return 'on the order value set in your terms';
 }
 
