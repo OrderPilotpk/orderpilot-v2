@@ -28,6 +28,9 @@ export function useMetaEmbeddedSignup() {
   const [isSdkLoaded, setIsSdkLoaded] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // True when the number the owner just set up in Meta is connected to ANOTHER OrderPilot workspace and the server says it
+  // may be moved here if the owner agrees (the server still checks with Meta that the owner controls that WhatsApp account).
+  const [transferOffer, setTransferOffer] = useState(false);
   const queryClient = useQueryClient();
   // The sign-in that is in progress, if any, so it can be cancelled or replaced without leaving listeners behind.
   const activeAttempt = useRef<{ cancel: () => void } | null>(null);
@@ -90,12 +93,17 @@ export function useMetaEmbeddedSignup() {
     setIsConnecting(false);
   }, []);
 
-  const launchSignup = useCallback(async (manualDetails?: { waba_id: string; phone_number_id: string; access_token?: string }) => {
+  const launchSignup = useCallback(async (
+    manualDetails?: { waba_id: string; phone_number_id: string; access_token?: string },
+    options?: { confirmTransfer?: boolean },
+  ) => {
     // Starting again always replaces an earlier attempt, so nothing stale can answer for it.
     activeAttempt.current?.cancel();
 
     setIsConnecting(true);
     setError(null);
+    setTransferOffer(false);
+    const confirmTransfer = options?.confirmTransfer === true;
 
     // If manual details provided (for testing or direct setup)
     if (manualDetails?.waba_id && manualDetails?.phone_number_id) {
@@ -171,6 +179,7 @@ export function useMetaEmbeddedSignup() {
             code,
             waba_id: wabaId || undefined,
             phone_number_id: phoneNumberId || undefined,
+            confirm_transfer: confirmTransfer || undefined,
           });
           queryClient.setQueryData(['whatsapp-connection'], (old: any) => ({
             ...old,
@@ -192,6 +201,9 @@ export function useMetaEmbeddedSignup() {
           }
           // The server may have connected before the answer was lost: refresh so the screen shows the truth.
           queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+          if (e?.code === 'META_ASSET_ALREADY_LINKED' && (e?.details as { can_transfer?: boolean } | undefined)?.can_transfer === true && !confirmTransfer) {
+            setTransferOffer(true);
+          }
           fail(
             isNetworkFailure(e)
               ? 'The connection to our server was lost while finishing the Meta setup. Check your internet and click Connect again.'
@@ -297,6 +309,14 @@ export function useMetaEmbeddedSignup() {
     }
   }, [queryClient]);
 
+  /** The owner agreed to move the number here: Meta's window opens again (a fresh code proves control) and the server moves it. */
+  const confirmTransfer = useCallback(() => {
+    setTransferOffer(false);
+    void launchSignup(undefined, { confirmTransfer: true });
+  }, [launchSignup]);
+
+  const dismissTransfer = useCallback(() => setTransferOffer(false), []);
+
   return {
     isSdkLoaded,
     isConnecting,
@@ -304,5 +324,8 @@ export function useMetaEmbeddedSignup() {
     launchSignup,
     cancelSignup,
     switchToBaileys,
+    transferOffer,
+    confirmTransfer,
+    dismissTransfer,
   };
 }

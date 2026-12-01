@@ -56,7 +56,13 @@ class MetaAssetOwnershipTest extends TestCase
             'is_active' => true,
         ]);
 
+        config(['services.meta.app_id' => 'APP_TEST', 'services.meta.app_secret' => 'SECRET_TEST']);
+
         Http::fake([
+            // Meta's answer about what the signed-in person was granted: only WABA_100 (the first matching stub wins).
+            'https://graph.facebook.com/*/debug_token*' => Http::response([
+                'data' => ['is_valid' => true, 'granular_scopes' => [['scope' => 'whatsapp_business_management', 'target_ids' => ['WABA_100']]]],
+            ], 200),
             'https://graph.facebook.com/*' => Http::response([
                 'display_phone_number' => '+15552009065',
                 'verified_name' => 'Test Meta Store',
@@ -96,6 +102,47 @@ class MetaAssetOwnershipTest extends TestCase
             'meta_waba_id' => 'WABA_100',
             'status' => 'connected',
         ]);
+    }
+
+    private function connect(User $user, Business $business, array $payload)
+    {
+        return $this->actingAs($user)->withHeaders(['X-Business-Id' => $business->id])
+            ->postJson('/api/v1/whatsapp/meta-connect', $payload + ['access_token' => 'token_'.$business->slug]);
+    }
+
+    public function test_a_number_can_be_moved_to_another_workspace_when_the_owner_agrees_and_meta_confirms_control(): void
+    {
+        $this->connect($this->userA, $this->businessA, ['waba_id' => 'WABA_100', 'phone_number_id' => 'PHONE_100'])->assertStatus(200);
+
+        // Without agreeing, the move is refused and the screen is told it may offer one.
+        $this->connect($this->userB, $this->businessB, ['waba_id' => 'WABA_100', 'phone_number_id' => 'PHONE_100'])
+            ->assertStatus(422)->assertJsonPath('error.code', 'META_ASSET_ALREADY_LINKED')->assertJsonPath('error.details.can_transfer', true);
+        $this->assertSame('connected', WhatsAppConnection::withoutGlobalScopes()->where('business_id', $this->businessA->id)->value('status'));
+
+        // After agreeing, with Meta confirming control of WABA_100, it moves.
+        $this->connect($this->userB, $this->businessB, ['waba_id' => 'WABA_100', 'phone_number_id' => 'PHONE_100', 'confirm_transfer' => true])
+            ->assertStatus(200);
+
+        $old = WhatsAppConnection::withoutGlobalScopes()->where('business_id', $this->businessA->id)->first();
+        $this->assertSame('disconnected', $old->status);
+        $this->assertNull($old->meta_waba_id);
+        $this->assertNull($old->meta_phone_number_id);
+        $this->assertNull($old->meta_access_token);
+        $this->assertDatabaseHas('whatsapp_connections', [
+            'business_id' => $this->businessB->id, 'meta_waba_id' => 'WABA_100', 'meta_phone_number_id' => 'PHONE_100', 'status' => 'connected',
+        ]);
+    }
+
+    public function test_agreeing_is_not_enough_when_meta_does_not_say_the_person_controls_that_whatsapp_account(): void
+    {
+        // debug_token only grants WABA_100, so a claim on WABA_777 cannot be proven.
+        $this->connect($this->userA, $this->businessA, ['waba_id' => 'WABA_777', 'phone_number_id' => 'PHONE_777'])->assertStatus(200);
+
+        $this->connect($this->userB, $this->businessB, ['waba_id' => 'WABA_777', 'phone_number_id' => 'PHONE_777', 'confirm_transfer' => true])
+            ->assertStatus(422)->assertJsonPath('error.code', 'META_ASSET_ALREADY_LINKED');
+
+        $this->assertDatabaseHas('whatsapp_connections', ['business_id' => $this->businessA->id, 'meta_waba_id' => 'WABA_777', 'status' => 'connected']);
+        $this->assertDatabaseMissing('whatsapp_connections', ['business_id' => $this->businessB->id, 'meta_waba_id' => 'WABA_777']);
     }
 
     public function test_active_cross_tenant_phone_number_protection_rejects_second_business(): void
