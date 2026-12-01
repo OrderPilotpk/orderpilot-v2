@@ -332,8 +332,11 @@ describe('Finance Costs Workspace UI', () => {
 
     // Diagnostics date_from and date_to match the selected period
     const calls = mockedAiApi.getDiagnostics.mock.calls[0][0];
-    expect(calls?.date_from).toMatch(/^2026-/);
-    expect(calls?.date_to).toMatch(/^2026-/);
+    // Not a fixed year: the selected period is the current month, and in December its end is the first day of next year.
+    expect(calls?.date_from).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    expect(calls?.date_to).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    expect(String(calls?.date_from).slice(0, 4)).toBe(String(new Date().getFullYear()));
+    expect(new Date(String(calls?.date_from)).getTime()).toBeLessThan(new Date(String(calls?.date_to)).getTime());
   });
 
   it('15. null monetary value renders fallback dash and does not silently render as Rs. 0.00', async () => {
