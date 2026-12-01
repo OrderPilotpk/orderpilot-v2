@@ -1,6 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { monthProjection, paymentUrgency } from '../features/settings/components/BillingWhatsAppUsage';
+import { effectiveUsageMode, monthProjection, paymentUrgency, timeAgo } from '../features/settings/components/BillingWhatsAppUsage';
 import { commissionBasis } from '../lib/billingDisplay';
+
+describe('Meta\'s own counts and the coverage shown', () => {
+  const covered = { meta: { covered: true } };
+  const notCovered = { meta: { covered: false } };
+
+  it('an incomplete month reads as running (this month) or complete (earlier) only when Meta covers every number', () => {
+    expect(effectiveUsageMode('incomplete', [covered], true)).toBe('provisional');
+    expect(effectiveUsageMode('incomplete', [covered], false)).toBe('complete');
+    expect(effectiveUsageMode('incomplete', [covered, notCovered], true)).toBe('incomplete');
+    expect(effectiveUsageMode('incomplete', [{}], true)).toBe('incomplete');
+    expect(effectiveUsageMode('incomplete', [], true)).toBe('incomplete');
+  });
+
+  it('never upgrades unavailable or not-yet-recorded states', () => {
+    expect(effectiveUsageMode('unavailable', [covered], true)).toBe('unavailable');
+    expect(effectiveUsageMode('none_recorded', [covered], true)).toBe('none_recorded');
+  });
+
+  it('says how long ago Meta was read', () => {
+    const now = Date.parse('2026-12-10T12:00:00Z');
+    expect(timeAgo('2026-12-10T11:59:40Z', now)).toBe('just now');
+    expect(timeAgo('2026-12-10T11:40:00Z', now)).toBe('20 minutes ago');
+    expect(timeAgo('2026-12-10T09:00:00Z', now)).toBe('3 hours ago');
+    expect(timeAgo('2026-12-08T12:00:00Z', now)).toBe('2 days ago');
+    expect(timeAgo(null, now)).toBeNull();
+    expect(timeAgo('not a time', now)).toBeNull();
+  });
+});
 
 const a = (limit: number, remaining: number) => ({ allowance_limit: limit, allowance_remaining: remaining });
 

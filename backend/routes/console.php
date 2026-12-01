@@ -50,6 +50,21 @@ Schedule::command('whatsapp:prune-billing-events')
     ->onOneServer()
     ->name('whatsapp-billing-event-pruning');
 
+// Meta's own message counts (pricing_analytics) for connected numbers: the current month every hour (Meta's figures lag by a few
+// hours), and the previous month too once a night so Meta's late corrections to it are picked up.
+Schedule::command('whatsapp:sync-meta-usage')
+    ->hourlyAt(17)
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->name('whatsapp-meta-usage-sync');
+
+Schedule::command('whatsapp:sync-meta-usage --months=2')
+    ->dailyAt('03:10')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->name('whatsapp-meta-usage-sync-previous-month');
+
 Schedule::command('messages:scrub-old')
     ->dailyAt('03:00')
     ->timezone(config('app.timezone'))

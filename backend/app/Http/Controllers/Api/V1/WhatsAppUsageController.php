@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\WhatsApp\Billing\MetaReportedUsage;
 use App\Domain\WhatsApp\Billing\WhatsAppUsageLedger;
 use App\Http\Controllers\Controller;
 use App\Models\WhatsAppNumberBillingOwner;
@@ -18,7 +19,7 @@ use Illuminate\Http\Request;
  */
 class WhatsAppUsageController extends Controller
 {
-    public function __construct(private readonly WhatsAppUsageLedger $usage) {}
+    public function __construct(private readonly WhatsAppUsageLedger $usage, private readonly MetaReportedUsage $meta) {}
 
     public function show(Request $request): JsonResponse
     {
@@ -40,6 +41,9 @@ class WhatsAppUsageController extends Controller
             'estimated_complete' => $n['cost']['estimated_complete'],
             'meta_bills' => $this->whoPays($n['owners_seen']),
         ], $row['numbers']);
+        // Meta's own counts (pricing analytics) fill in what the delivery-report webhooks did not see, e.g. messages sent before
+        // capture was switched on; per category the larger figure wins, so nothing is counted twice.
+        $numbers = $this->meta->merge($numbers, $businessId, $start, $end, $this->usage->allowancePerNumberMonth());
 
         return ApiResponse::success([
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
