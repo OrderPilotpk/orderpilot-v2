@@ -24,6 +24,8 @@ use Illuminate\Support\Facades\DB;
  */
 final class MetaReportedUsage
 {
+    public function __construct(private readonly WhatsAppUsageLedger $ledger) {}
+
     private const HALF_DAY_SECONDS = 43_200;
 
     /** Meta's days are final this long before its last read; after that OrderPilot's own sent count fills the gap. */
@@ -92,13 +94,15 @@ final class MetaReportedUsage
     }
 
     /**
-     * Messages OrderPilot sent in [from, end) per number, that Meta has not reported as failed. Service (plain) messages only: a
-     * template's category (marketing, utility, authentication) is known only once Meta reports it.
+     * The provider ids of the service messages OrderPilot sent in [from, end) from a number, minus those Meta reported as failed.
+     * Service (plain) messages only: a template's category (marketing, utility, authentication) is known only once Meta reports it.
+     *
+     * @return list<string>
      */
-    private function sentServiceSince(string $businessId, string $phoneId, CarbonImmutable $from, CarbonImmutable $end): int
+    private function sentServiceIds(string $businessId, string $phoneId, CarbonImmutable $from, CarbonImmutable $end): array
     {
         if (! $end->greaterThan($from)) {
-            return 0;
+            return [];
         }
 
         return WhatsAppMessageSend::query()->where('business_id', $businessId)->where('phone_number_id', $phoneId)
@@ -107,7 +111,27 @@ final class MetaReportedUsage
                 ->whereColumn('e.business_id', 'whatsapp_message_sends.business_id')
                 ->whereColumn('e.provider_message_id', 'whatsapp_message_sends.provider_message_id')
                 ->where('e.status', 'failed'))
-            ->count();
+            ->pluck('provider_message_id')->map(fn ($id) => (string) $id)->all();
+    }
+
+    /**
+     * The provider ids of the service messages Meta's delivery reports (webhooks) already confirmed as delivered in [from, end).
+     *
+     * @return list<string>
+     */
+    private function reportedServiceIds(string $businessId, string $phoneId, CarbonImmutable $from, CarbonImmutable $end): array
+    {
+        if (! $end->greaterThan($from)) {
+            return [];
+        }
+        $ids = [];
+        foreach ($this->ledger->deliveredMessages($from, $end, $businessId, $phoneId) as $m) {
+            if ($m['category'] === 'service') {
+                $ids[] = (string) $m['provider_message_id'];
+            }
+        }
+
+        return $ids;
     }
 
     /**
@@ -141,7 +165,11 @@ final class MetaReportedUsage
         $out = [];
         foreach ($byId as $phoneId => $n) {
             $m = $meta[$phoneId] ?? null;
-            $sent = $this->sentServiceSince($businessId, (string) $phoneId, $m['boundary'] ?? $startUtc, $endUtc);
+            $boundary = $m['boundary'] ?? $startUtc;
+            // After the boundary a message is counted once, by its id, whether OrderPilot only knows it was sent or Meta's delivery
+            // report has already confirmed it. (Counting only the sends would lose every message sent before sends were recorded.)
+            $sentIds = $this->sentServiceIds($businessId, (string) $phoneId, $boundary, $endUtc);
+            $recentKnown = count(array_unique(array_merge($sentIds, $this->reportedServiceIds($businessId, (string) $phoneId, $boundary, $endUtc))));
 
             $categories = (array) $n['delivered_by_category'];
             if ($m !== null) {
@@ -151,7 +179,7 @@ final class MetaReportedUsage
                 $n['free'] = max((int) $n['free'], $m['free']);
             }
             // Service messages: Meta's final days, then the larger of Meta's recent figure and what OrderPilot sent since.
-            $service = max((int) ($categories['service'] ?? 0), ($m['service_final'] ?? 0) + max($m['service_recent'] ?? 0, $sent));
+            $service = max((int) ($categories['service'] ?? 0), ($m['service_final'] ?? 0) + max($m['service_recent'] ?? 0, $recentKnown));
             if ($service > 0 || isset($categories['service'])) {
                 $categories['service'] = $service;
             }
@@ -160,7 +188,7 @@ final class MetaReportedUsage
             $n['delivered'] = array_sum($categories);
 
             $covered = $m !== null && $m['covered'];
-            if ($singleMonth && ($covered || $sent > 0) && ($m !== null || $sent > 0)) {
+            if ($singleMonth && ($covered || $recentKnown > 0) && ($m !== null || $recentKnown > 0)) {
                 $count = (int) ($categories['service'] ?? 0);
                 $existing = $n['free_service_allowance'][$monthKey] ?? null;
                 $n['free_service_allowance'][$monthKey] = [
@@ -174,7 +202,9 @@ final class MetaReportedUsage
                 $n['estimated_complete'] = $covered && $ended;
             }
             $n['meta'] = $m === null ? null : $this->metaBlock($m);
-            $n['sent_by_orderpilot'] = $sent;
+            // For display only: how many messages OrderPilot sent from this number in the whole period (not used in the figures).
+            $n['sent_by_orderpilot'] = WhatsAppMessageSend::query()->where('business_id', $businessId)->where('phone_number_id', (string) $phoneId)
+                ->where('kind', WhatsAppMessageSend::KIND_SERVICE)->where('sent_at', '>=', $startUtc)->where('sent_at', '<', $endUtc)->count();
             $out[] = $n;
         }
 
