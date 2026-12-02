@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Order } from '../types';
@@ -24,6 +25,7 @@ vi.mock('../store/dateFilter.store', () => ({ useDateFilterStore: () => ({ isDat
 vi.mock('../store/workspace.store', () => ({ useWorkspaceStore: (selector: (s: any) => unknown) => selector({ currentUser: { role: 'owner' } }) }));
 
 import { OrdersKanban } from '../features/orders/OrdersKanban';
+import { OrderBoardCard, compactAge } from '../features/orders/OrderBoardCard';
 
 let sequence = 0;
 function makeOrder(overrides: Partial<Order> = {}): Order {
@@ -39,7 +41,7 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
 }
 
 const desktop = (container: HTMLElement) => container.querySelector('.hidden.md\\:block') as HTMLElement;
-const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByRole('heading', { name: title }).closest('div[class*="min-w-[290px]"]') as HTMLElement;
+const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByRole('heading', { name: title }).closest('div[class*="min-w-[230px]"]') as HTMLElement;
 
 function renderBoard(orders: Order[]) {
   return render(<OrdersKanban ordersOverride={orders} />);
@@ -65,7 +67,7 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       const lines = within(card).getByTestId(`order-card-lines-${order.id}`);
       expect(lines.textContent).toMatch(/2×\s*Zinger Burger/);
       expect(lines.textContent).toMatch(/1×\s*Fries/);
-      expect(card.textContent).toContain('Cash on delivery');
+      expect(card.textContent).toContain('COD');
       expect(card.textContent).toContain('1,250');
       // exactly one forward action on the slip
       expect(within(card).getAllByRole('button', { name: 'Confirm' })).toHaveLength(1);
@@ -73,21 +75,30 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       expect(card.textContent).not.toContain('House 34');
     });
 
-    it('opens and closes the details with the small arrow, one card at a time', () => {
-      const [a, b] = [makeOrder(), makeOrder()];
-      const { container } = renderBoard([a, b]);
-      const board = within(desktop(container));
+    it('a live card has no details arrow (clicking the card opens the order): one forward button and one X, and the source beside the name', () => {
+      const order = makeOrder({ source: 'manual' });
+      const { container } = renderBoard([order]);
+      const card = within(desktop(container)).getByTestId(`order-card-${order.id}`);
 
-      fireEvent.click(within(board.getByTestId(`order-card-${a.id}`)).getByRole('button', { name: 'Show order details' }));
-      const details = board.getByTestId(`order-card-details-${a.id}`);
-      expect(details.textContent).toMatch(/2×\s*Zinger Burger/);
-      expect(details.textContent).toMatch(/1×\s*Fries/);
-      expect(details.textContent).toContain('House 34, Qasimabad');
-      expect(board.queryByTestId(`order-card-details-${b.id}`)).toBeNull();
-      expect(mocks.openOrderDetail).not.toHaveBeenCalled();
+      expect(within(card).queryByRole('button', { name: 'Show order details' })).toBeNull();
+      expect(within(card).getAllByRole('button', { name: 'Cancel order' })).toHaveLength(1);
+      expect(within(card).getAllByRole('button', { name: 'Confirm' })).toHaveLength(1);
+      expect(within(card).getByTestId('order-card-source').textContent).toBe('Manual');
+      expect(card.textContent).toContain('Zinger Burger');
+      expect(card.textContent).toContain('Fries');
+    });
 
-      fireEvent.click(within(board.getByTestId(`order-card-${a.id}`)).getByRole('button', { name: 'Hide order details' }));
-      expect(board.queryByTestId(`order-card-details-${a.id}`)).toBeNull();
+    it('a finished or cancelled order shows its card with no buttons at all (clicking it opens the order)', () => {
+      for (const status of ['completed', 'cancelled'] as const) {
+        const order = makeOrder({ status });
+        const { unmount } = render(<OrderBoardCard order={order} onOpen={() => undefined} onToggleExpand={() => undefined} actions={{ onAdvance: () => undefined, onCancel: () => undefined }} />);
+        const card = screen.getByTestId(`order-card-${order.id}`);
+
+        expect(within(card).queryAllByRole('button').map((b) => b.getAttribute('title') ?? b.textContent)).toEqual(['Open this order']);   // only the order number opens it
+        expect(card.textContent).toContain('Zinger Burger');
+        expect(card.textContent).toContain('1,250');
+        unmount();
+      }
     });
 
     it('clicking the card opens the full order, clicking a button does not', () => {
@@ -108,6 +119,16 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       const label = within(within(desktop(container)).getByTestId(`order-card-${order.id}`)).getAllByText('Screenshot received: verify')[0];
       expect(label.className).not.toContain('truncate');
       expect(label.parentElement?.getAttribute('title')).toBe('Screenshot received: verify');
+    });
+
+    it('writes the age of an order in the short form of the design', () => {
+      const now = Date.parse('2026-12-10T12:00:00Z');
+      expect(compactAge('2026-12-10T11:59:40Z', now)).toBe('now');
+      expect(compactAge('2026-12-10T11:58:00Z', now)).toBe('2m ago');
+      expect(compactAge('2026-12-10T08:30:00Z', now)).toBe('3h ago');
+      expect(compactAge('2026-12-06T12:00:00Z', now)).toBe('4d ago');
+      expect(compactAge(undefined, now)).toBe('');
+      expect(compactAge('not a date', now)).toBe('');
     });
 
     it('shows one payment badge for each payment state', () => {
