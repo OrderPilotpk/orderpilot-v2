@@ -88,21 +88,17 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       expect(card.textContent).toContain('Fries');
     });
 
-    it('a finished order keeps the small arrow that opens and closes its details in place', () => {
-      const order = makeOrder({ status: 'completed' });
-      const Harness = () => {
-        const [open, setOpen] = React.useState(false);
-        return <OrderBoardCard order={order} expanded={open} onToggleExpand={() => setOpen((v) => !v)} />;
-      };
-      render(<Harness />);
+    it('a finished or cancelled order shows its card with no buttons at all (clicking it opens the order)', () => {
+      for (const status of ['completed', 'cancelled'] as const) {
+        const order = makeOrder({ status });
+        const { unmount } = render(<OrderBoardCard order={order} onOpen={() => undefined} onToggleExpand={() => undefined} actions={{ onAdvance: () => undefined, onCancel: () => undefined }} />);
+        const card = screen.getByTestId(`order-card-${order.id}`);
 
-      expect(screen.queryByTestId(`order-card-details-${order.id}`)).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Show order details' }));
-      const details = screen.getByTestId(`order-card-details-${order.id}`);
-      expect(details.textContent).toMatch(/2×\s*Zinger Burger/);
-      expect(details.textContent).toContain('House 34, Qasimabad');
-      fireEvent.click(screen.getByRole('button', { name: 'Hide order details' }));
-      expect(screen.queryByTestId(`order-card-details-${order.id}`)).toBeNull();
+        expect(within(card).queryAllByRole('button').map((b) => b.getAttribute('title') ?? b.textContent)).toEqual(['Open this order']);   // only the order number opens it
+        expect(card.textContent).toContain('Zinger Burger');
+        expect(card.textContent).toContain('1,250');
+        unmount();
+      }
     });
 
     it('clicking the card opens the full order, clicking a button does not', () => {

@@ -1,5 +1,5 @@
 import type { MouseEvent, PointerEvent } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, FastForward, Globe, MessageCircle, QrCode, Store, X } from 'lucide-react';
+import { ArrowRight, FastForward, Globe, MessageCircle, QrCode, Store, X } from 'lucide-react';
 import type { Order } from '../../types';
 import { cn, formatPKR } from '../../lib/utils';
 import { fulfillmentLabel, isWebScreenshotOrder, orderSourceLabel, paymentMethodLabel } from './orderPresentation';
@@ -246,13 +246,6 @@ export function OrderBoardCard({
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
-        </div>
-      )}
-      {isTerminal && !isOverlay && onToggleExpand && (
-        <div className="mt-2 flex justify-end" onClick={stop} onPointerDown={stop}>
-          <button type="button" onClick={onToggleExpand} aria-label={expanded ? 'Hide order details' : 'Show order details'} aria-expanded={expanded} className={iconButton}>
-            {expanded ? <ChevronUp className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
-          </button>
         </div>
       )}
     </div>
