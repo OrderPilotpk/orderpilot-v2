@@ -51,7 +51,7 @@ export function paymentBadgeFor(order: Order): PaymentBadge {
       return { label: isCash ? 'Paid' : `Paid · ${method}`, tone: 'green' };
     default:
       return isCash
-        ? { label: order.fulfillmentType === 'dine_in' ? 'Pay at table' : order.fulfillmentType === 'pickup' ? 'Pay at pickup' : 'Cash on delivery', tone: 'amber' }
+        ? { label: order.fulfillmentType === 'dine_in' ? 'Pay at table' : order.fulfillmentType === 'pickup' ? 'Pay at pickup' : 'COD', tone: 'amber' }
         : { label: method ? `${method} · ${String(order.paymentStatus || 'pending').replace(/_/g, ' ')}` : 'Payment pending', tone: 'slate' };
   }
 }
@@ -74,6 +74,10 @@ const stop = (event: MouseEvent | PointerEvent) => event.stopPropagation();
 
 const iconButton =
   'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line-strong bg-paper text-ink-muted hover:bg-counter disabled:opacity-50 sm:h-9 sm:w-9';
+
+/** The small actions under the main button: equal widths that fill the card, so the row is even whatever the lane's width. */
+const iconTile =
+  'inline-flex h-11 w-full min-w-0 items-center justify-center rounded-lg border border-line-strong bg-paper text-ink-muted hover:bg-counter disabled:opacity-50 sm:h-9';
 
 /**
  * The order as a kitchen chit: a flat slip with the number and its age at the top, who and where, the item lines, the payment and the
@@ -150,12 +154,14 @@ export function OrderBoardCard({
         </ul>
       )}
 
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-dashed border-line pt-2">
-        <span className={cn('inline-flex min-w-0 items-start gap-1.5 text-sm font-medium', payTone.text)} title={badge.label}>
+      {/* A short label sits beside the price; a long one (a lane can be 230 px wide) takes the row, in at most two lines, and the price
+          goes below it on the right. Never a four-line word stack. */}
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-dashed border-line pt-2">
+        <span className={cn('inline-flex min-w-0 max-w-full items-start gap-1.5 text-sm font-medium', payTone.text)} title={badge.label}>
           <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', payTone.dot)} aria-hidden="true" />
-          <span className="min-w-0 break-words">{badge.label}</span>
+          <span className="line-clamp-2 min-w-0 break-words">{badge.label}</span>
         </span>
-        <span className="shrink-0 text-base font-bold tabular-nums text-ink">{formatPKR(order.total)}</span>
+        <span className="ml-auto shrink-0 whitespace-nowrap text-base font-bold tabular-nums text-ink">{formatPKR(order.total)}</span>
       </div>
 
       {expanded && (
@@ -179,45 +185,46 @@ export function OrderBoardCard({
         </div>
       )}
 
-      {/* Buttons: they never open the order or start a drag */}
+      {/* Buttons: they never open the order or start a drag. The main action takes the full width of the card; the small actions
+          (skip, details, cancel) share one even row under it, so every card has the same tidy shape whatever the lane's width. */}
       {!isTerminal && !isOverlay && (
-        <div className="mt-3 flex flex-wrap items-center gap-2" onClick={stop} onPointerDown={stop}>
+        <div className="mt-3 space-y-2" onClick={stop} onPointerDown={stop}>
           {canVerify ? (
-            <>
+            <div className="flex items-center gap-2">
               <button type="button" disabled={busy || !actions.onVerifyPayment} onClick={actions.onVerifyPayment}
-                className="inline-flex h-11 min-w-36 flex-1 items-center justify-center rounded-lg bg-accent whitespace-nowrap px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
+                className="inline-flex h-11 min-w-0 flex-1 items-center justify-center rounded-lg bg-accent whitespace-nowrap px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
                 Verify
               </button>
               <button type="button" disabled={busy || !actions.onRejectPayment} onClick={actions.onRejectPayment}
-                className="inline-flex h-11 items-center justify-center rounded-lg border border-danger/40 bg-paper px-3 text-sm font-semibold text-danger hover:bg-danger-soft disabled:opacity-50 sm:h-9">
+                className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg border border-danger/40 bg-paper px-3 text-sm font-semibold text-danger hover:bg-danger-soft disabled:opacity-50 sm:h-9">
                 Reject
               </button>
-            </>
+            </div>
           ) : next ? (
-            <>
-              <button type="button" disabled={busy || !actions.onAdvance} onClick={actions.onAdvance} aria-label={next.label}
-                className="inline-flex h-11 min-w-36 flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent whitespace-nowrap px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
-                {next.label}<ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-              {next.key === 'start_preparing' && actions.onSkipToReady && (
-                <button type="button" disabled={busy} onClick={actions.onSkipToReady} aria-label="Skip to ready" title="Skip to ready: start preparing and mark ready together" className={iconButton}>
+            <button type="button" disabled={busy || !actions.onAdvance} onClick={actions.onAdvance} aria-label={next.label}
+              className="inline-flex h-11 w-full min-w-0 items-center justify-center gap-1.5 rounded-lg bg-accent whitespace-nowrap px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
+              {next.label}<ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : null}
+
+          {(Boolean(next && next.key === 'start_preparing' && actions.onSkipToReady && !canVerify) || Boolean(onToggleExpand) || Boolean(actions.onCancel)) && (
+            <div className="grid grid-flow-col auto-cols-fr gap-2">
+              {next && next.key === 'start_preparing' && actions.onSkipToReady && !canVerify && (
+                <button type="button" disabled={busy} onClick={actions.onSkipToReady} aria-label="Skip to ready" title="Skip to ready: start preparing and mark ready together" className={iconTile}>
                   <FastForward className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
-            </>
-          ) : (
-            <span className="flex-1" />
-          )}
-
-          {onToggleExpand && (
-            <button type="button" onClick={onToggleExpand} aria-label={expanded ? 'Hide order details' : 'Show order details'} aria-expanded={expanded} className={iconButton}>
-              {expanded ? <ChevronUp className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
-            </button>
-          )}
-          {actions.onCancel && (
-            <button type="button" disabled={busy} onClick={actions.onCancel} aria-label="Cancel order" title="Cancel order" className={cn(iconButton, 'hover:border-danger/40 hover:bg-danger-soft hover:text-danger')}>
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+              {onToggleExpand && (
+                <button type="button" onClick={onToggleExpand} aria-label={expanded ? 'Hide order details' : 'Show order details'} aria-expanded={expanded} className={iconTile}>
+                  {expanded ? <ChevronUp className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              )}
+              {actions.onCancel && (
+                <button type="button" disabled={busy} onClick={actions.onCancel} aria-label="Cancel order" title="Cancel order" className={cn(iconTile, 'hover:border-danger/40 hover:bg-danger-soft hover:text-danger')}>
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

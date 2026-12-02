@@ -874,9 +874,9 @@ function KanbanLane({
     <div
       ref={setNodeRef}
       className={cn(
-        // Desktop lanes share the board's width (four fit on a 1280 px screen) instead of a fixed 300 px: they shrink to 220 px, then
+        // Desktop lanes share the board's width (four fit on a 1280 px screen) instead of a fixed 300 px: they shrink to 230 px, then
         // the board scrolls sideways; on a wide screen they grow up to 340 px.
-        mobile ? 'w-full min-w-0 shrink-0' : 'w-[260px] min-w-[220px] max-w-[340px] shrink grow',
+        mobile ? 'w-full min-w-0 shrink-0' : 'w-[260px] min-w-[230px] max-w-[340px] shrink grow',
         'flex h-full flex-col overflow-hidden rounded-xl border border-line bg-counter p-3 transition-colors',
         isOver && 'border-accent bg-accent-soft'
       )}

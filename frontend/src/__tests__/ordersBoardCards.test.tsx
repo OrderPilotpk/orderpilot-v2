@@ -39,7 +39,7 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
 }
 
 const desktop = (container: HTMLElement) => container.querySelector('.hidden.md\\:block') as HTMLElement;
-const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByRole('heading', { name: title }).closest('div[class*="min-w-[220px]"]') as HTMLElement;
+const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByRole('heading', { name: title }).closest('div[class*="min-w-[230px]"]') as HTMLElement;
 
 function renderBoard(orders: Order[]) {
   return render(<OrdersKanban ordersOverride={orders} />);
@@ -65,7 +65,7 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       const lines = within(card).getByTestId(`order-card-lines-${order.id}`);
       expect(lines.textContent).toMatch(/2×\s*Zinger Burger/);
       expect(lines.textContent).toMatch(/1×\s*Fries/);
-      expect(card.textContent).toContain('Cash on delivery');
+      expect(card.textContent).toContain('COD');
       expect(card.textContent).toContain('1,250');
       // exactly one forward action on the slip
       expect(within(card).getAllByRole('button', { name: 'Confirm' })).toHaveLength(1);
