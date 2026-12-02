@@ -371,8 +371,9 @@ export function BillingWhatsAppUsage() {
                 data-testid="delivery-reports"
               >
                 {n.delivery_reports.last_received_at
-                  ? `Last delivery report from Meta: ${timeAgo(n.delivery_reports.last_received_at, Date.now()) ?? 'unknown'} (${n.delivery_reports.last_hour.toLocaleString('en-PK')} in the last hour). New replies appear here as these arrive.`
-                  : 'No delivery report from Meta has reached OrderPilot yet, so new replies cannot be counted until one does.'}
+                  ? `Last delivery report from Meta: ${timeAgo(n.delivery_reports.last_received_at, Date.now()) ?? 'unknown'} (${n.delivery_reports.last_hour.toLocaleString('en-PK')} in the last hour).`
+                  : 'No delivery report from Meta has reached OrderPilot yet.'}
+                {typeof n.sent_by_orderpilot === 'number' && ` OrderPilot has sent ${n.sent_by_orderpilot.toLocaleString('en-PK')} ${n.sent_by_orderpilot === 1 ? 'reply' : 'replies'} from this number this month; each one is counted the moment it is sent.`}
               </p>
             )}
             {usable && n.meta && !n.meta.failing && updated && (

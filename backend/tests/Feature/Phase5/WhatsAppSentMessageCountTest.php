@@ -180,9 +180,38 @@ class WhatsAppSentMessageCountTest extends TestCase
 
         // 7 (Meta, final) + max(2 from Meta so far, 5 sent since) = 12, not 7 + 10 + 5.
         $this->assertSame(12, $n['delivered_by_category']['service']);
-        $this->assertSame(5, $n['sent_by_orderpilot']);
+        $this->assertSame(15, $n['sent_by_orderpilot']);   // shown for information: everything sent this month (10 on 2 Dec, 5 today)
         $this->assertSame(12, $n['free_service_allowance']['2026-12']['service_delivered']);
         $this->assertTrue($n['free_service_allowance']['2026-12']['evidence_complete']);
+    }
+
+    public function test_new_replies_are_added_on_top_of_messages_meta_and_the_delivery_reports_already_know(): void
+    {
+        // The owner's case: 11 service replies from before sends were recorded are already in Meta's recent figure and in the
+        // delivery reports; three new replies are then sent. The count must rise by three, not stay put.
+        [$this->business, $connection] = $this->restaurant('pn-950', 'waba-950');
+        $this->evidenceSince($this->business, '2026-12-01 00:00:00');
+        $this->metaRead('2026-12-01 00:00:00', '2026-12-10 11:00:00');
+        $this->point('2026-12-09', 11);                                    // Meta: 11 service messages in its latest (not final) days
+        for ($i = 1; $i <= 11; $i++) {
+            $this->fact($this->business, 'pn-950', 'old'.$i, '2026-12-09 10:00:00', 'service', false, 'free_customer_service');
+        }
+        $this->assertSame(11, $this->usageFor($this->business)['pn-950']['delivered_by_category']['service']);
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->send($connection);
+        }
+
+        $n = $this->usageFor($this->business)['pn-950'];
+        $this->assertSame(14, $n['delivered_by_category']['service']);
+        $this->assertSame(986, $n['free_service_allowance']['2026-12']['allowance_remaining']);
+        $this->assertSame(3, $n['sent_by_orderpilot']);
+
+        // Meta's delivery reports for those three arrive: still fourteen, not seventeen.
+        foreach (WhatsAppMessageSend::query()->get() as $row) {
+            $this->fact($this->business, 'pn-950', $row->provider_message_id, '2026-12-10 12:00:00', 'service', false, 'free_customer_service');
+        }
+        $this->assertSame(14, $this->usageFor($this->business)['pn-950']['delivered_by_category']['service']);
     }
 
     public function test_when_meta_cannot_be_read_the_sent_count_still_counts_and_nothing_drops(): void

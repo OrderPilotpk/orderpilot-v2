@@ -698,10 +698,11 @@ describe('WhatsApp usage', () => {
 
   it('shows when the last delivery report from Meta arrived, or says plainly that none has', async () => {
     const withReports = (reports: { last_received_at: string | null; last_hour: number }) =>
-      usage({ numbers: [{ ...usage().numbers[0], delivery_reports: reports }] });
+      usage({ numbers: [{ ...usage().numbers[0], delivery_reports: reports, sent_by_orderpilot: 9 }] });
     usageApi.get.mockResolvedValue(withReports({ last_received_at: new Date(Date.now() - 4 * 60_000).toISOString(), last_hour: 7 }));
     await open();
     expect((await screen.findByTestId('delivery-reports')).textContent).toContain('Last delivery report from Meta: 4 minutes ago (7 in the last hour)');
+    expect(screen.getByTestId('delivery-reports').textContent).toContain('OrderPilot has sent 9 replies from this number this month');
     cleanup();
     usageApi.get.mockResolvedValue(withReports({ last_received_at: null, last_hour: 0 }));
     await open();
