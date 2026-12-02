@@ -225,6 +225,13 @@ class MetaCloudGateway implements WhatsAppGateway
             if ($response->successful()) {
                 $messageId = $response->json('messages.0.id');
                 $this->clearTokenInvalid($connection);
+                // Counted the moment Meta accepts it. Counting must never turn an accepted message into a failed send (a retry would
+                // send it twice), so nothing that goes wrong here is allowed to leave this block.
+                try {
+                    app(\App\Domain\WhatsApp\Billing\MetaSentMessageRecorder::class)->record($connection, is_string($messageId) ? $messageId : null, ! empty($options['template_name']));
+                } catch (\Throwable) {
+                    // MetaSentMessageRecorder already logs its own failures; this guards against any other failure of the call itself
+                }
 
                 return [
                     'success' => true,

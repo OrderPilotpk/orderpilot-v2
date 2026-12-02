@@ -2,28 +2,37 @@
 
 namespace App\Domain\WhatsApp\Billing;
 
+use App\Models\WhatsAppMessageSend;
 use App\Models\WhatsAppMetaUsagePoint;
 use App\Models\WhatsAppMetaUsageSync;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 
 /**
- * Meta's own counts (stored by MetaPricingAnalyticsSync) for a restaurant's numbers in a period, and their merge with the counts
- * OrderPilot built from Meta's delivery-report webhooks (WhatsAppUsageLedger).
+ * The usage figures of a restaurant's numbers from three sources, merged:
+ *  - delivery-report webhooks (WhatsAppUsageLedger): exact, but only from when capture was switched on, and only as Meta sends them;
+ *  - Meta's own analytics (WhatsAppMetaUsagePoint, read hourly): complete, but a few hours late;
+ *  - the messages OrderPilot itself sent (WhatsAppMessageSend, written the moment Meta accepts one): instant, but "sent", not "delivered".
  *
- * Neither source over-counts: Meta's analytics lag by a few hours and the webhooks start only when capture was switched on, so each
- * is at most the true number. Per category the larger of the two is therefore the best figure, and it never counts a message twice.
- * A Meta day belongs to the UTC period that contains its middle (Meta's days follow the Messaging account's timezone).
- * Cost: Meta's own approximate cost when Meta reports one; otherwise the existing estimate stays. Nothing is charged to anyone.
+ * Service messages (the bulk of a restaurant's traffic) are counted as follows, per number: Meta's figure is final for the days older
+ * than 48 hours before its last read (the "boundary"); after the boundary the larger of Meta's own recent figure and OrderPilot's
+ * sent count is used, so a reply counts the moment it is sent and the figure settles to Meta's number as Meta's days become final.
+ * The larger of that and the webhook count is shown, so a figure never drops because a source is late. For the other categories the
+ * larger of the webhook and Meta figures is used. A Meta day belongs to the UTC period that contains its middle (Meta's days follow
+ * the Messaging account's timezone). Cost: Meta's own approximate cost when Meta reports one. Nothing is charged to anyone.
  */
 final class MetaReportedUsage
 {
     private const HALF_DAY_SECONDS = 43_200;
 
+    /** Meta's days are final this long before its last read; after that OrderPilot's own sent count fills the gap. */
+    private const FINAL_AFTER_HOURS = 48;
+
     /**
      * @return array<string, array{by_category: array<string, int>, billable_by_category: array<string, int>, billable: int, free: int,
      *   free_tier_service: int, free_entry_point: int, cost_by_currency: array<string, string>, cost_reported: bool, covered: bool,
-     *   synced_at: ?string, data_until: ?string, failing: bool}>
+     *   synced_at: ?string, data_until: ?string, failing: bool, boundary: CarbonImmutable, service_final: int, service_recent: int}>
      */
     public function forBusiness(string $businessId, CarbonInterface $start, CarbonInterface $end): array
     {
@@ -49,6 +58,13 @@ final class MetaReportedUsage
                 default => (string) $p->pricing_category,
             };
             $row['by_category'][$category] = ($row['by_category'][$category] ?? 0) + $p->volume;
+            if ($category === 'service') {
+                if (CarbonImmutable::instance($p->bucket_end)->utc()->greaterThan($row['boundary'])) {
+                    $row['service_recent'] += $p->volume;
+                } else {
+                    $row['service_final'] += $p->volume;
+                }
+            }
             if ($p->pricing_type === 'regular') {
                 $row['billable'] += $p->volume;
                 $row['billable_by_category'][$category] = ($row['billable_by_category'][$category] ?? 0) + $p->volume;
@@ -76,14 +92,35 @@ final class MetaReportedUsage
     }
 
     /**
-     * The restaurant-facing number rows (as WhatsAppUsageController builds them from the ledger) with Meta's figures merged in, plus
-     * a `meta` block per number. Numbers Meta reports that the webhooks never saw are added.
+     * Messages OrderPilot sent in [from, end) per number, that Meta has not reported as failed. Service (plain) messages only: a
+     * template's category (marketing, utility, authentication) is known only once Meta reports it.
+     */
+    private function sentServiceSince(string $businessId, string $phoneId, CarbonImmutable $from, CarbonImmutable $end): int
+    {
+        if (! $end->greaterThan($from)) {
+            return 0;
+        }
+
+        return WhatsAppMessageSend::query()->where('business_id', $businessId)->where('phone_number_id', $phoneId)
+            ->where('kind', WhatsAppMessageSend::KIND_SERVICE)->where('sent_at', '>=', $from)->where('sent_at', '<', $end)
+            ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('whatsapp_message_billing_events as e')
+                ->whereColumn('e.business_id', 'whatsapp_message_sends.business_id')
+                ->whereColumn('e.provider_message_id', 'whatsapp_message_sends.provider_message_id')
+                ->where('e.status', 'failed'))
+            ->count();
+    }
+
+    /**
+     * The restaurant-facing number rows (as WhatsAppUsageController builds them from the ledger) with Meta's figures and OrderPilot's
+     * own sent count merged in, plus a `meta` block per number. Numbers that only Meta or the sent records know are added.
      *
      * @param  list<array<string, mixed>>  $numbers
      * @return list<array<string, mixed>>
      */
     public function merge(array $numbers, string $businessId, CarbonInterface $start, CarbonInterface $end, int $limit): array
     {
+        $startUtc = CarbonImmutable::instance($start)->utc();
+        $endUtc = CarbonImmutable::instance($end)->utc();
         $meta = $this->forBusiness($businessId, $start, $end);
         $byId = [];
         foreach ($numbers as $n) {
@@ -92,38 +129,52 @@ final class MetaReportedUsage
         foreach (array_keys($meta) as $phoneId) {
             $byId[$phoneId] ??= $this->emptyNumber($phoneId);
         }
-        $singleMonth = CarbonImmutable::instance($start)->utc()->startOfMonth()->equalTo(CarbonImmutable::instance($start)->utc())
-            && CarbonImmutable::instance($start)->utc()->addMonthNoOverflow()->equalTo(CarbonImmutable::instance($end)->utc());
-        $monthKey = CarbonImmutable::instance($start)->utc()->format('Y-m');
-        $ended = ! CarbonImmutable::instance($end)->greaterThan(CarbonImmutable::now('UTC'));
+        $sendNumbers = WhatsAppMessageSend::query()->where('business_id', $businessId)->where('kind', WhatsAppMessageSend::KIND_SERVICE)
+            ->where('sent_at', '>=', $startUtc)->where('sent_at', '<', $endUtc)->distinct()->pluck('phone_number_id');
+        foreach ($sendNumbers as $phoneId) {
+            $byId[(string) $phoneId] ??= $this->emptyNumber((string) $phoneId);
+        }
+        $singleMonth = $startUtc->startOfMonth()->equalTo($startUtc) && $startUtc->addMonthNoOverflow()->equalTo($endUtc);
+        $monthKey = $startUtc->format('Y-m');
+        $ended = ! $endUtc->greaterThan(CarbonImmutable::now('UTC'));
 
         $out = [];
         foreach ($byId as $phoneId => $n) {
             $m = $meta[$phoneId] ?? null;
-            if ($m === null || ($m['by_category'] === [] && ! $m['covered'])) {
-                $n['meta'] = $m === null ? null : $this->metaBlock($m);
-                $out[] = $n;
+            $sent = $this->sentServiceSince($businessId, (string) $phoneId, $m['boundary'] ?? $startUtc, $endUtc);
 
-                continue;
+            $categories = (array) $n['delivered_by_category'];
+            if ($m !== null) {
+                $categories = $this->maxPerKey($categories, $m['by_category']);
+                $n['billable_by_category'] = $this->maxPerKey((array) $n['billable_by_category'], $m['billable_by_category']);
+                $n['billable'] = max((int) $n['billable'], $m['billable']);
+                $n['free'] = max((int) $n['free'], $m['free']);
             }
-            $categories = $this->maxPerKey((array) $n['delivered_by_category'], $m['by_category']);
+            // Service messages: Meta's final days, then the larger of Meta's recent figure and what OrderPilot sent since.
+            $service = max((int) ($categories['service'] ?? 0), ($m['service_final'] ?? 0) + max($m['service_recent'] ?? 0, $sent));
+            if ($service > 0 || isset($categories['service'])) {
+                $categories['service'] = $service;
+            }
+            ksort($categories);
             $n['delivered_by_category'] = $categories;
             $n['delivered'] = array_sum($categories);
-            $n['billable_by_category'] = $this->maxPerKey((array) $n['billable_by_category'], $m['billable_by_category']);
-            $n['billable'] = max((int) $n['billable'], $m['billable']);
-            $n['free'] = max((int) $n['free'], $m['free']);
-            if ($singleMonth && $m['covered']) {
-                $service = (int) ($categories['service'] ?? 0);
+
+            $covered = $m !== null && $m['covered'];
+            if ($singleMonth && ($covered || $sent > 0) && ($m !== null || $sent > 0)) {
+                $count = (int) ($categories['service'] ?? 0);
+                $existing = $n['free_service_allowance'][$monthKey] ?? null;
                 $n['free_service_allowance'][$monthKey] = [
-                    'allowance_limit' => $limit, 'service_delivered' => $service, 'allowance_used' => min($service, $limit),
-                    'allowance_remaining' => max(0, $limit - $service), 'evidence_complete' => true,
+                    'allowance_limit' => $limit, 'service_delivered' => $count, 'allowance_used' => min($count, $limit),
+                    'allowance_remaining' => max(0, $limit - $count),
+                    'evidence_complete' => $covered ? true : (bool) ($existing['evidence_complete'] ?? false),
                 ];
             }
-            if ($m['cost_reported']) {
+            if ($m !== null && $m['cost_reported']) {
                 $n['estimated_meta_charges'] = $m['cost_by_currency'];
-                $n['estimated_complete'] = $m['covered'] && $ended;
+                $n['estimated_complete'] = $covered && $ended;
             }
-            $n['meta'] = $this->metaBlock($m);
+            $n['meta'] = $m === null ? null : $this->metaBlock($m);
+            $n['sent_by_orderpilot'] = $sent;
             $out[] = $n;
         }
 
@@ -155,6 +206,13 @@ final class MetaReportedUsage
     {
         $covered = $sync !== null && $sync->synced_at !== null && $sync->covered_from !== null
             && ! CarbonImmutable::instance($sync->covered_from)->utc()->greaterThan($start);
+        // Meta's days are final up to 48 hours before its last read; with no usable read the whole period is "recent".
+        $boundary = $covered && $sync->covered_until !== null
+            ? CarbonImmutable::instance($sync->covered_until)->utc()->subHours(self::FINAL_AFTER_HOURS)
+            : $start;
+        if ($boundary->lessThan($start)) {
+            $boundary = $start;
+        }
 
         return [
             'by_category' => [], 'billable_by_category' => [], 'billable' => 0, 'free' => 0, 'free_tier_service' => 0, 'free_entry_point' => 0,
@@ -162,6 +220,7 @@ final class MetaReportedUsage
             'synced_at' => $sync?->synced_at ? CarbonImmutable::instance($sync->synced_at)->utc()->toIso8601String() : null,
             'data_until' => null,
             'failing' => $sync !== null && $sync->last_error !== null,
+            'boundary' => $boundary, 'service_final' => 0, 'service_recent' => 0,
         ];
     }
 

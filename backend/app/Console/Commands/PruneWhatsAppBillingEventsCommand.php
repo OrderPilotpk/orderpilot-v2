@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\WhatsAppMessageBillingEvent;
+use App\Models\WhatsAppMessageSend;
 use Illuminate\Console\Command;
 
 /**
@@ -35,6 +36,12 @@ class PruneWhatsAppBillingEventsCommand extends Command
             $ids = (clone $query)->limit(1000)->pluck('id');
             $deleted += $ids->isEmpty() ? 0 : WhatsAppMessageBillingEvent::withoutGlobalScopes()->whereIn('id', $ids)->delete();
         } while ($ids->count() === 1000);
+
+        // The one-line records of sent messages (used only for counting) follow the same retention.
+        do {
+            $sendIds = WhatsAppMessageSend::query()->where('sent_at', '<', $cutoff)->limit(1000)->pluck('id');
+            $deleted += $sendIds->isEmpty() ? 0 : WhatsAppMessageSend::query()->whereIn('id', $sendIds)->delete();
+        } while ($sendIds->count() === 1000);
 
         $this->info("Deleted {$deleted} billing fact(s) received before {$cutoff->toIso8601String()} (retention {$days} days).");
 
