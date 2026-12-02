@@ -400,7 +400,8 @@ export function BillingWhatsAppUsage() {
       <details className="rounded-xl border border-line bg-paper p-4 text-xs leading-5 text-ink" data-testid="usage-disclaimer">
         <summary className="cursor-pointer text-sm font-semibold text-ink">How this is counted</summary>
         <div className="space-y-2 pt-2">
-          <p>OrderPilot reads Meta&apos;s own message counts every hour, and also counts the delivery reports Meta sends as each message arrives. For each type the larger of the two is shown, so the newest messages appear straight away and nothing is counted twice.</p>
+          <p>A reply counts the moment OrderPilot sends it to Meta. OrderPilot also reads Meta&apos;s own message counts every hour and counts the delivery reports Meta sends. For days older than about two days Meta&apos;s own number is final and replaces ours; for newer days the larger of the two is shown, so nothing is counted twice.</p>
+          <p>A message that was sent but never reached the customer can show for a day or two before Meta&apos;s final number corrects it.</p>
           <p>Meta&apos;s own invoice is the final amount. Charges marked &quot;from Meta&quot; are Meta&apos;s approximate figures; others are estimates from Meta&apos;s published rates.</p>
           <p>These charges are separate from OrderPilot commission: nothing here is charged to your OrderPilot wallet.</p>
           <p>The monthly free allowance is for <strong>service</strong> messages only (replies while a customer is chatting with you); it is not a limit on how many messages you can send.</p>
