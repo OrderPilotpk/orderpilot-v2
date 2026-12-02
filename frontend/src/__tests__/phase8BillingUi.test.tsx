@@ -7,6 +7,7 @@ import { useWorkspaceStore } from '../store/workspace.store';
 import { walletBillingApi, type WalletLedgerRow } from '../features/settings/api/walletBillingApi';
 import { billingSummaryApi, type BillingSummary, type BillingSummaryEntitlement, type CommissionTerms } from '../features/settings/api/billingSummaryApi';
 import { whatsappUsageApi, utcMonthBefore, utcMonthKey, type WhatsAppUsage } from '../features/settings/api/whatsappUsageApi';
+import { USAGE_REFRESH } from '../features/settings/components/BillingWhatsAppUsage';
 import { WalletBillingSettings } from '../features/settings/components/WalletBillingSettings';
 import { AppShell } from '../components/layout/AppShell';
 import { mapWorkspace } from '../api/workspace.api';
@@ -652,6 +653,9 @@ describe('WhatsApp usage', () => {
 
   it('follows the server across a UTC month change while open, but a chosen earlier month stays put', async () => {
     // Server: 23:59:30 UTC on 31 Dec. The device clock is 3 days wrong (behind); only elapsed time is taken from it.
+    // The 30 s refresh timer is off here: this test counts exactly the reads caused by the month change.
+    const refresh = USAGE_REFRESH.intervalMs;
+    USAGE_REFRESH.intervalMs = 0;
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.setSystemTime(new Date('2026-12-28T23:59:30Z'));
     summaryApi.get.mockResolvedValue(summary({ server_time: '2026-12-31T23:59:30+00:00' }));
@@ -676,6 +680,32 @@ describe('WhatsApp usage', () => {
     await vi.waitFor(() => expect(screen.getByText('November 2026')).toBeTruthy());
     const pinnedCalls = usageApi.get.mock.calls.filter((c) => c.length === 1);
     expect(pinnedCalls.every(([period]) => (period as unknown as { key: string }).key === '2026-11')).toBe(true);
+    USAGE_REFRESH.intervalMs = refresh;
+  });
+
+  it('re-reads the figures every 30 seconds while the screen is open, so new replies appear without a refresh', async () => {
+    expect(USAGE_REFRESH.intervalMs).toBe(30_000);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    usageApi.get.mockResolvedValue(usage());
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />, '/settings?tab=billing_usage&section=whatsapp');
+    await vi.waitFor(() => expect(screen.getByTestId('usage-number')).toBeTruthy());
+    const reads = () => usageApi.get.mock.calls.filter((c) => c.length === 0).length;
+    const before = reads();
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(reads()).toBeGreaterThan(before);
+  });
+
+  it('shows when the last delivery report from Meta arrived, or says plainly that none has', async () => {
+    const withReports = (reports: { last_received_at: string | null; last_hour: number }) =>
+      usage({ numbers: [{ ...usage().numbers[0], delivery_reports: reports }] });
+    usageApi.get.mockResolvedValue(withReports({ last_received_at: new Date(Date.now() - 4 * 60_000).toISOString(), last_hour: 7 }));
+    await open();
+    expect((await screen.findByTestId('delivery-reports')).textContent).toContain('Last delivery report from Meta: 4 minutes ago (7 in the last hour)');
+    cleanup();
+    usageApi.get.mockResolvedValue(withReports({ last_received_at: null, last_hour: 0 }));
+    await open();
+    expect((await screen.findByTestId('delivery-reports')).textContent).toContain('No delivery report from Meta has reached OrderPilot yet');
   });
 
   it('month helpers are exact at UTC boundaries', () => {

@@ -121,6 +121,30 @@ class WhatsAppMetaPricingAnalyticsTest extends TestCase
         $this->assertNotNull($n['meta']['synced_at']);
     }
 
+    public function test_the_report_says_when_the_last_delivery_report_came_in_and_how_many_in_the_last_hour(): void
+    {
+        [$business] = $this->restaurant('pn-905', 'waba-900');
+        $this->evidenceSince($business, '2026-12-01 00:00:00');
+        $this->fact($business, 'pn-905', 'old', '2026-12-09 10:00:00', 'service', false, 'free_customer_service');   // 26 hours ago
+        $this->fact($business, 'pn-905', 'new1', '2026-12-10 11:30:00', 'service', false, 'free_customer_service');  // 30 minutes ago
+        $this->fact($business, 'pn-905', 'new2', '2026-12-10 11:50:00', 'service', false, 'free_customer_service');  // 10 minutes ago
+
+        $n = collect($this->usageFor($business)['numbers'])->firstWhere('phone_number_id', 'pn-905');
+
+        $this->assertSame(['last_received_at' => '2026-12-10T11:50:00+00:00', 'last_hour' => 2], $n['delivery_reports']);
+    }
+
+    public function test_a_number_with_no_delivery_report_at_all_says_so_instead_of_inventing_a_time(): void
+    {
+        [$business] = $this->restaurant('pn-906', 'waba-900');
+        $this->metaPoints = [$this->point('2026-12-02', 'SERVICE', 'FREE_CUSTOMER_SERVICE', 3, null)];
+        $this->artisan('whatsapp:sync-meta-usage')->assertSuccessful();
+
+        $n = collect($this->usageFor($business)['numbers'])->firstWhere('phone_number_id', 'pn-906');
+
+        $this->assertSame(['last_received_at' => null, 'last_hour' => 0], $n['delivery_reports']);
+    }
+
     public function test_a_later_read_replaces_meta_figures_instead_of_adding_to_them(): void
     {
         [$business] = $this->restaurant('pn-901', 'waba-900');
