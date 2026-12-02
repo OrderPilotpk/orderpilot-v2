@@ -53,8 +53,8 @@ function useTick(intervalMs: number): number {
   return now;
 }
 
-/** How often the open usage screens re-read the figures (0 turns it off). Mutable only so a test can stop the timer. */
-export const USAGE_REFRESH = { intervalMs: 30_000 };
+/** How often the open usage screens re-read the figures (0 turns it off); only while the tab is visible. Mutable only so a test can stop the timer. */
+export const USAGE_REFRESH = { intervalMs: 10_000 };
 
 /**
  * The SERVER's current UTC billing month and its usage. The request carries no period, so the server chooses the month by its own
