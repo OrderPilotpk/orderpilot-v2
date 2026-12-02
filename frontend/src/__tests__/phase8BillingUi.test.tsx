@@ -653,7 +653,7 @@ describe('WhatsApp usage', () => {
 
   it('follows the server across a UTC month change while open, but a chosen earlier month stays put', async () => {
     // Server: 23:59:30 UTC on 31 Dec. The device clock is 3 days wrong (behind); only elapsed time is taken from it.
-    // The 30 s refresh timer is off here: this test counts exactly the reads caused by the month change.
+    // The refresh timer is off here: this test counts exactly the reads caused by the month change.
     const refresh = USAGE_REFRESH.intervalMs;
     USAGE_REFRESH.intervalMs = 0;
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
@@ -683,8 +683,8 @@ describe('WhatsApp usage', () => {
     USAGE_REFRESH.intervalMs = refresh;
   });
 
-  it('re-reads the figures every 30 seconds while the screen is open, so new replies appear without a refresh', async () => {
-    expect(USAGE_REFRESH.intervalMs).toBe(30_000);
+  it('re-reads the figures every 10 seconds while the screen is open, so new replies appear without a refresh', async () => {
+    expect(USAGE_REFRESH.intervalMs).toBe(10_000);
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
     usageApi.get.mockResolvedValue(usage());
     openRestaurant('a', 'owner', access());
@@ -692,8 +692,11 @@ describe('WhatsApp usage', () => {
     await vi.waitFor(() => expect(screen.getByTestId('usage-number')).toBeTruthy());
     const reads = () => usageApi.get.mock.calls.filter((c) => c.length === 0).length;
     const before = reads();
-    await vi.advanceTimersByTimeAsync(31_000);
+    await vi.advanceTimersByTimeAsync(11_000);
     expect(reads()).toBeGreaterThan(before);
+    const afterFirst = reads();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads()).toBeGreaterThan(afterFirst);   // and again on the next tick
   });
 
   it('shows when the last delivery report from Meta arrived, or says plainly that none has', async () => {
