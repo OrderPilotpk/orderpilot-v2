@@ -34,6 +34,8 @@ export interface WhatsAppNumberUsage {
    * yet: until it does, no "Open Meta Billing" action is offered, because `meta_bills` alone is only an OrderPilot classification.
    */
   ownership_verified?: boolean;
+  /** Meta's delivery reports as they reach OrderPilot: when the last one came in and how many in the last hour. */
+  delivery_reports?: { last_received_at: string | null; last_hour: number } | null;
   /**
    * Meta's own counts (pricing analytics, read every hour) merged in by the server: per category the larger of Meta's figure and the
    * delivery-report count. `covered` means Meta's figures cover the whole period; `failing` means the last read from Meta failed.

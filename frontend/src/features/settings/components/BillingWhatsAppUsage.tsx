@@ -53,6 +53,9 @@ function useTick(intervalMs: number): number {
   return now;
 }
 
+/** How often the open usage screens re-read the figures (0 turns it off). Mutable only so a test can stop the timer. */
+export const USAGE_REFRESH = { intervalMs: 30_000 };
+
 /**
  * The SERVER's current UTC billing month and its usage. The request carries no period, so the server chooses the month by its own
  * clock; the device clock is never used to pick a month. While the page stays open, the month is re-read once when the server
@@ -64,7 +67,9 @@ export function useCurrentWhatsAppUsage(workspaceId: string | undefined) {
     queryKey: whatsappUsageCurrentKey(workspaceId),
     queryFn: () => whatsappUsageApi.get(),
     enabled: Boolean(workspaceId),
-    staleTime: 60_000,
+    staleTime: 0,
+    // Figures follow the conversation: re-read while the screen is open and visible (paused in a background tab).
+    refetchInterval: USAGE_REFRESH.intervalMs > 0 ? USAGE_REFRESH.intervalMs : false,
   });
   const now = useTick(30_000);
   const reread = useRef<string | null>(null);
@@ -360,6 +365,16 @@ export function BillingWhatsAppUsage() {
               <span data-testid="estimate">{charge}</span>
             </p>
             {usable && entryPoint > 0 && <p className="text-xs text-ink-muted" data-testid="free-entry-point">{entryPoint.toLocaleString('en-PK')} message{entryPoint === 1 ? '' : 's'} sent in a free window opened by an ad or a page button (free).</p>}
+            {n.delivery_reports && isCurrentMonth && (
+              <p
+                className={`text-[11px] ${n.delivery_reports.last_received_at ? 'text-ink-muted' : 'text-warning'}`}
+                data-testid="delivery-reports"
+              >
+                {n.delivery_reports.last_received_at
+                  ? `Last delivery report from Meta: ${timeAgo(n.delivery_reports.last_received_at, Date.now()) ?? 'unknown'} (${n.delivery_reports.last_hour.toLocaleString('en-PK')} in the last hour). New replies appear here as these arrive.`
+                  : 'No delivery report from Meta has reached OrderPilot yet, so new replies cannot be counted until one does.'}
+              </p>
+            )}
             {usable && n.meta && !n.meta.failing && updated && (
               <p className="text-[11px] text-ink-muted" data-testid="meta-updated">Updated from Meta {updated}. Meta can take a few hours to include the newest messages; delivery reports fill that gap.</p>
             )}
