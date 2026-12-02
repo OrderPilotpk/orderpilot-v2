@@ -71,6 +71,15 @@
     font-family: var(--font-sans);
   }
 
+  /* Laptops and 1080p monitors at 125% to 150% Windows scaling give the browser only 1280 to 1536 CSS pixels, and the interface
+     looked too large there. Under 1600 px everything (rem based: text, spacing, the 256 px sidebar) is 6% smaller, so a 150% screen
+     shows the same density as a 140% reference. Larger screens are unchanged. */
+  @media (max-width: 1599px) {
+    html {
+      font-size: 15px;
+    }
+  }
+
   body {
     @apply bg-counter text-ink antialiased selection:bg-accent-soft selection:text-accent-strong;
     font-family: var(--font-sans);

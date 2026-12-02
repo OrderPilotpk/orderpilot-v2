@@ -39,7 +39,7 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
 }
 
 const desktop = (container: HTMLElement) => container.querySelector('.hidden.md\\:block') as HTMLElement;
-const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByRole('heading', { name: title }).closest('div[class*="min-w-[290px]"]') as HTMLElement;
+const lane = (container: HTMLElement, title: string) => within(desktop(container)).getByRole('heading', { name: title }).closest('div[class*="min-w-[220px]"]') as HTMLElement;
 
 function renderBoard(orders: Order[]) {
   return render(<OrdersKanban ordersOverride={orders} />);
