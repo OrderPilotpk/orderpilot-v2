@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Order } from '../types';
@@ -24,6 +25,7 @@ vi.mock('../store/dateFilter.store', () => ({ useDateFilterStore: () => ({ isDat
 vi.mock('../store/workspace.store', () => ({ useWorkspaceStore: (selector: (s: any) => unknown) => selector({ currentUser: { role: 'owner' } }) }));
 
 import { OrdersKanban } from '../features/orders/OrdersKanban';
+import { OrderBoardCard, compactAge } from '../features/orders/OrderBoardCard';
 
 let sequence = 0;
 function makeOrder(overrides: Partial<Order> = {}): Order {
@@ -73,21 +75,34 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       expect(card.textContent).not.toContain('House 34');
     });
 
-    it('opens and closes the details with the small arrow, one card at a time', () => {
-      const [a, b] = [makeOrder(), makeOrder()];
-      const { container } = renderBoard([a, b]);
-      const board = within(desktop(container));
+    it('a live card has no details arrow (clicking the card opens the order): one forward button and one X, and the source beside the name', () => {
+      const order = makeOrder({ source: 'manual' });
+      const { container } = renderBoard([order]);
+      const card = within(desktop(container)).getByTestId(`order-card-${order.id}`);
 
-      fireEvent.click(within(board.getByTestId(`order-card-${a.id}`)).getByRole('button', { name: 'Show order details' }));
-      const details = board.getByTestId(`order-card-details-${a.id}`);
+      expect(within(card).queryByRole('button', { name: 'Show order details' })).toBeNull();
+      expect(within(card).getAllByRole('button', { name: 'Cancel order' })).toHaveLength(1);
+      expect(within(card).getAllByRole('button', { name: 'Confirm' })).toHaveLength(1);
+      expect(within(card).getByTestId('order-card-source').textContent).toBe('Manual');
+      expect(card.textContent).toContain('Zinger Burger');
+      expect(card.textContent).toContain('Fries');
+    });
+
+    it('a finished order keeps the small arrow that opens and closes its details in place', () => {
+      const order = makeOrder({ status: 'completed' });
+      const Harness = () => {
+        const [open, setOpen] = React.useState(false);
+        return <OrderBoardCard order={order} expanded={open} onToggleExpand={() => setOpen((v) => !v)} />;
+      };
+      render(<Harness />);
+
+      expect(screen.queryByTestId(`order-card-details-${order.id}`)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Show order details' }));
+      const details = screen.getByTestId(`order-card-details-${order.id}`);
       expect(details.textContent).toMatch(/2×\s*Zinger Burger/);
-      expect(details.textContent).toMatch(/1×\s*Fries/);
       expect(details.textContent).toContain('House 34, Qasimabad');
-      expect(board.queryByTestId(`order-card-details-${b.id}`)).toBeNull();
-      expect(mocks.openOrderDetail).not.toHaveBeenCalled();
-
-      fireEvent.click(within(board.getByTestId(`order-card-${a.id}`)).getByRole('button', { name: 'Hide order details' }));
-      expect(board.queryByTestId(`order-card-details-${a.id}`)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide order details' }));
+      expect(screen.queryByTestId(`order-card-details-${order.id}`)).toBeNull();
     });
 
     it('clicking the card opens the full order, clicking a button does not', () => {
@@ -108,6 +123,16 @@ describe('Orders board: compact cards, payment lanes and arrow buttons', () => {
       const label = within(within(desktop(container)).getByTestId(`order-card-${order.id}`)).getAllByText('Screenshot received: verify')[0];
       expect(label.className).not.toContain('truncate');
       expect(label.parentElement?.getAttribute('title')).toBe('Screenshot received: verify');
+    });
+
+    it('writes the age of an order in the short form of the design', () => {
+      const now = Date.parse('2026-12-10T12:00:00Z');
+      expect(compactAge('2026-12-10T11:59:40Z', now)).toBe('now');
+      expect(compactAge('2026-12-10T11:58:00Z', now)).toBe('2m ago');
+      expect(compactAge('2026-12-10T08:30:00Z', now)).toBe('3h ago');
+      expect(compactAge('2026-12-06T12:00:00Z', now)).toBe('4d ago');
+      expect(compactAge(undefined, now)).toBe('');
+      expect(compactAge('not a date', now)).toBe('');
     });
 
     it('shows one payment badge for each payment state', () => {
