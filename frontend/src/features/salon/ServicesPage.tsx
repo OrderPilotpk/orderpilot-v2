@@ -15,8 +15,10 @@ import {
 import { SalonService } from '../../types';
 import { toast } from 'sonner';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function ServicesPage() {
+  const inAppShell = useInAppShell();
   const { services, staff, updateService, deleteService } = useSalon();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -84,42 +86,44 @@ export function ServicesPage() {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Services & Grooming Catalog
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
-              {services.length} Services Configured
-            </span>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6 sm:space-y-8'}>
+      {/* Standalone header */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                Services & Grooming Catalog
+              </h1>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
+                {services.length} Services Configured
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Grooming packages, haircut pricing, and barber chair allocations.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Grooming packages, haircut pricing, and barber chair allocations.
-          </p>
+
+          <Button
+            onClick={handleOpenAdd}
+            className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold gap-1.5 shadow-subtle shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Service</span>
+          </Button>
         </div>
+      )}
 
-        <Button
-          onClick={handleOpenAdd}
-          className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold gap-1.5 shadow-xs shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Service</span>
-        </Button>
-      </div>
-
-      {/* Category Pills & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+      {/* Category Pills, Search & Inline Action */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
           {categories.map((cat) => (
             <button
               key={cat.id}
               onClick={() => setSelectedCategory(cat.id)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider transition-all border whitespace-nowrap ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all border whitespace-nowrap ${
                 selectedCategory === cat.id
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-subtle'
                   : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
               }`}
             >
@@ -128,12 +132,23 @@ export function ServicesPage() {
           ))}
         </div>
 
-        <div className="w-full sm:w-72">
-          <SearchInput
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search services, packages..."
-          />
+        <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0">
+          <div className="w-full sm:w-64">
+            <SearchInput
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search services, packages..."
+            />
+          </div>
+          {inAppShell && (
+            <Button
+              onClick={handleOpenAdd}
+              className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold gap-1.5 shadow-subtle shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Service</span>
+            </Button>
+          )}
         </div>
       </div>
 

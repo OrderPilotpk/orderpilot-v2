@@ -172,9 +172,9 @@ function FinanceWalletTopUpsContent({
         actions={(
           <div role="group" aria-label="Top-up view" className="inline-flex rounded-lg border border-line p-0.5">
             <button type="button" aria-pressed={status === 'pending_verification'} onClick={() => setStatus('pending_verification')} data-testid="topups-view-pending"
-              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status === 'pending_verification' ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>Needs review</button>
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium ${status === 'pending_verification' ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>Needs review</button>
             <button type="button" aria-pressed={status !== 'pending_verification'} onClick={() => setStatus('')} data-testid="topups-view-history"
-              className={`rounded-md px-3 py-1.5 text-sm font-medium ${status !== 'pending_verification' ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>History</button>
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium ${status !== 'pending_verification' ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>History</button>
           </div>
         )}
       />

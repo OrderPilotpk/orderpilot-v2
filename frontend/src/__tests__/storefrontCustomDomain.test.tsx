@@ -4,7 +4,7 @@ import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-libra
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { StorefrontCustomDomainSection } from '../features/settings/StorefrontCustomDomainSection';
-import { SettingsPage } from '../features/settings/SettingsPage';
+import { TableOrderingPage } from '../features/tables/TableOrderingPage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useWorkspaceStore } from '../store/workspace.store';
@@ -45,7 +45,7 @@ vi.mock('../hooks/useMetaEmbeddedSignup', () => ({
 }));
 
 const settingsSource = readFileSync(
-  path.resolve(__dirname, '../features/settings/SettingsPage.tsx'),
+  path.resolve(__dirname, '../features/tables/TableOrderingPage.tsx'),
   'utf8',
 );
 
@@ -408,7 +408,7 @@ describe('SettingsPage End-to-End Component Integration Tests', () => {
     cleanup();
   });
 
-  it('renders SettingsPage on Table Ordering tab and executes Disconnect Domain flow through real page component', async () => {
+  it('renders TableOrderingPage and executes Disconnect Domain flow through real page component', async () => {
     vi.mocked(workspaceApi.getWorkspace).mockResolvedValue({ id: 'biz_test', features: {} } as any);
     vi.mocked(workspaceApi.getTableOrderingSettings).mockResolvedValue({
       table_ordering_enabled: true,
@@ -438,8 +438,8 @@ describe('SettingsPage End-to-End Component Integration Tests', () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/settings?tab=table_ordering']}>
-          <SettingsPage />
+        <MemoryRouter initialEntries={['/tables']}>
+          <TableOrderingPage />
         </MemoryRouter>
       </QueryClientProvider>
     );

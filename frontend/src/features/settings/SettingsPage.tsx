@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
 import { validatePassword } from '../../lib/validations';
 import { roleLabel } from '../../lib/roleAccess';
-import { isValidTableIdentifier, TABLE_IDENTIFIER_ERROR } from '../../lib/tableIdentifier';
 import { useWorkspaceStore } from '../../store/workspace.store';
+import { useInAppShell } from '../../components/layout/appShellContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -25,27 +25,29 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
-  RotateCcw,
   Volume2,
   VolumeX,
   CreditCard,
-  Banknote,
-  Smartphone,
-  Building2,
   Upload,
   Trash2,
-  Utensils,
-  Copy,
-  ExternalLink,
-  Download,
-  Printer,
-  Plus,
   Lock,
   Sparkles,
   Globe2,
   Unlink,
   ArrowLeft,
   Search,
+  Wallet,
+  Briefcase,
+  Smile,
+  MessageCircle,
+  Zap,
+  AlignLeft,
+  SlidersHorizontal,
+  Languages,
+  UserCheck,
+  Clock,
+  MessageSquareText,
+  Mic,
 } from 'lucide-react';
 import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { filterSettingsSections } from './settingsSearch';
@@ -55,21 +57,12 @@ import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
 import { BusinessLogoImage } from '../../components/shared/BusinessLogoImage';
 import { PasswordInput } from '../../components/ui/password-input';
-import { createTableQrDataUrl } from '../../lib/tableQr';
-import {
-  activeTableQrCredentials,
-  isPersistedActiveTable,
-  normalizeTableOrderingResponse,
-  type TableQrCredential,
-} from '../../lib/tableOrderingState';
-import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
-import { KitchenDisplaysSection } from './KitchenDisplaysSection';
 import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
 import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingModeSwitch } from './components/BillingModeSwitch';
 import { DeliveryZonesManager } from './components/DeliveryZonesManager';
-import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
+import { PaymentMethodIcon } from './components/PaymentMethodIcon';
 import { readWebOnlinePayments, webMenuSummary, writeWebOnlinePayments } from './webPayments';
 
 /**
@@ -88,11 +81,11 @@ export function aiStatusLabel(reason: string | null, hasPlan: boolean, entitled:
 }
 
 export function SettingsPage() {
+  const inAppShell = useInAppShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
   const requestedTab = searchParams.get('tab') || 'profile';
   const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
-  const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   // The old link target ?tab=billing is the billing tab (billing_usage); anyone who cannot see billing lands on the profile.
   const normalizedTab = requestedTab === 'billing' ? 'billing_usage' : requestedTab;
   // Restaurants have Wallet & Billing as their own page (/billing); the Settings tab remains only for the other business types.
@@ -137,215 +130,6 @@ export function SettingsPage() {
     (connection.features?.baileys_gateway ?? settings?.features?.baileys_gateway ?? currentWorkspace?.features?.baileys_gateway ?? true);
   const isMetaCloudFeatureEnabled = connection.features?.meta_cloud_api ?? settings?.features?.meta_cloud_api ?? currentWorkspace?.features?.meta_cloud_api ?? true;
   const isAnyWhatsAppTransportEnabled = isBaileysFeatureEnabled || isMetaCloudFeatureEnabled;
-
-  // Table Self-Ordering State & Query
-  const { data: tableSettingsData, refetch: refetchTableSettings } = useQuery({
-    queryKey: ['table-ordering-settings', currentWorkspace.id, currentUser.id, currentUser.role],
-    queryFn: workspaceApi.getTableOrderingSettings,
-  });
-
-  const { data: storefrontDomainData, refetch: refetchStorefrontDomain } = useQuery({
-    queryKey: ['table-ordering-storefront-domain', currentWorkspace.id],
-    queryFn: workspaceApi.getStorefrontDomain,
-  });
-
-  const [tableOrderingEnabled, setTableOrderingEnabled] = useState(false);
-  const [tablesList, setTablesList] = useState<string[]>([]);
-  const [newTableName, setNewTableName] = useState('');
-  const [tableQrList, setTableQrList] = useState<TableQrCredential[]>([]);
-  const [canManageTableCredentials, setCanManageTableCredentials] = useState(false);
-  const credentialScopeRef = useRef<string | null>(null);
-  const [isSavingTableOrdering, setIsSavingTableOrdering] = useState(false);
-  const [tableSaveSuccess, setTableSaveSuccess] = useState(false);
-  const [tableSaveError, setTableSaveError] = useState<string | null>(null);
-  const [rotatingTable, setRotatingTable] = useState<string | null>(null);
-  useEffect(() => {
-    if (tableSettingsData) {
-      const snapshot = normalizeTableOrderingResponse(tableSettingsData);
-      setTableOrderingEnabled(snapshot.enabled);
-      setTableQrList(snapshot.qrCredentials);
-      setCanManageTableCredentials(snapshot.canManageCredentials);
-      setTablesList(snapshot.tableNumbers);
-    }
-  }, [tableSettingsData]);
-
-  useEffect(() => {
-    const scope = `${currentWorkspace.id}:${currentUser.id}:${currentUser.role}`;
-    if (credentialScopeRef.current === null) {
-      credentialScopeRef.current = scope;
-      return;
-    }
-    if (credentialScopeRef.current === scope) return;
-    credentialScopeRef.current = scope;
-    setTableQrList([]);
-    setCanManageTableCredentials(false);
-  }, [currentWorkspace.id, currentUser.id, currentUser.role]);
-
-  const handleAddSingleTable = () => {
-    const trimmed = newTableName.trim();
-    if (!trimmed) return;
-    if (!isValidTableIdentifier(trimmed)) {
-      setTableSaveError(TABLE_IDENTIFIER_ERROR);
-      return;
-    }
-    if (tablesList.includes(trimmed)) {
-      setTableSaveError(`Table "${trimmed}" already exists.`);
-      return;
-    }
-    if (tablesList.length >= MAX_CONFIGURED_TABLES) {
-      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
-      return;
-    }
-    setTablesList((prev) => [...prev, trimmed]);
-    setNewTableName('');
-    setTableSaveError(null);
-  };
-
-  const handleRemoveTableCard = (index: number) => {
-    setTablesList((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const handleAddPresetTables = (count: number) => {
-    if (tablesList.length + count > MAX_CONFIGURED_TABLES) {
-      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
-      return;
-    }
-    const nextList = [...tablesList];
-    let numericMax = 0;
-    tablesList.forEach((t) => {
-      const num = parseInt(t, 10);
-      if (!isNaN(num) && num > numericMax) numericMax = num;
-    });
-
-    for (let i = 1; i <= count; i++) {
-      const nextNum = String(numericMax + i);
-      if (!nextList.includes(nextNum)) {
-        nextList.push(nextNum);
-      }
-    }
-    setTablesList(nextList);
-  };
-
-  // QR URLs are authoritative backend values. Never reconstruct them from the dashboard host.
-  const displayQrList = canManageTableCredentials
-    ? activeTableQrCredentials(tableQrList, tablesList, tableOrderingEnabled)
-    : [];
-
-  const TableQrPreview = ({ url, number }: { url: string; number: string }) => {
-    const [dataUrl, setDataUrl] = useState<string | null>(null);
-
-    useEffect(() => {
-      let active = true;
-      setDataUrl(null);
-      void createTableQrDataUrl(url).then((value) => {
-        if (active) setDataUrl(value);
-      });
-      return () => {
-        active = false;
-      };
-    }, [url]);
-
-    if (!dataUrl) {
-      return <div className="w-36 h-36 flex items-center justify-center text-sm text-ink-subtle">Preparing QR…</div>;
-    }
-
-    return <img src={dataUrl} alt={`QR for Table ${number}`} className="w-36 h-36 object-contain" />;
-  };
-
-  const TableQrDownload = ({ url, number }: { url: string; number: string }) => {
-    const [dataUrl, setDataUrl] = useState<string | null>(null);
-
-    useEffect(() => {
-      let active = true;
-      void createTableQrDataUrl(url).then((value) => {
-        if (active) setDataUrl(value);
-      });
-      return () => {
-        active = false;
-      };
-    }, [url]);
-
-    return (
-      <a
-        href={dataUrl ?? undefined}
-        download={`table-${number}-qr.png`}
-        aria-disabled={!dataUrl}
-        className={`inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-          dataUrl
-            ? 'text-accent hover:bg-accent-soft'
-            : 'text-ink-subtle pointer-events-none'
-        }`}
-        title="Download Standee QR"
-      >
-        <Download className="w-3.5 h-3.5" />
-        <span>{dataUrl ? 'PNG' : 'Preparing…'}</span>
-      </a>
-    );
-  };
-
-  const handleSaveTableOrdering = async () => {
-    setIsSavingTableOrdering(true);
-    setTableSaveError(null);
-    const invalidTable = tablesList.find((table) => !isValidTableIdentifier(table.trim()));
-    const normalizedTables = tablesList.map((table) => table.trim());
-    if (normalizedTables.length > MAX_CONFIGURED_TABLES) {
-      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
-      setIsSavingTableOrdering(false);
-      return;
-    }
-    if (invalidTable || normalizedTables.length !== new Set(normalizedTables).size) {
-      setTableSaveError(invalidTable ? TABLE_IDENTIFIER_ERROR : 'Table identifiers must be unique.');
-      setIsSavingTableOrdering(false);
-      return;
-    }
-    try {
-      const res = await workspaceApi.updateTableOrderingSettings({
-        enabled: tableOrderingEnabled,
-        tables: normalizedTables,
-      });
-
-      const snapshot = normalizeTableOrderingResponse(res);
-      setTableQrList(snapshot.qrCredentials);
-      setTablesList(snapshot.tableNumbers);
-      setTableOrderingEnabled(snapshot.enabled);
-      await refetchTableSettings();
-      setTableSaveSuccess(true);
-      setTimeout(() => setTableSaveSuccess(false), 2500);
-    } catch (err: any) {
-      setTableSaveError(err.message || 'Failed to save table ordering settings');
-    } finally {
-      setIsSavingTableOrdering(false);
-    }
-  };
-
-  const handleRotateTableQr = async (tableNumber: string) => {
-    if (!canManageTableCredentials || !tableOrderingEnabled || !isPersistedActiveTable(tableNumber, tableQrList, tableOrderingEnabled)) {
-      return;
-    }
-
-    const confirmed = window.confirm(`Existing printed QR for Table ${tableNumber} will stop working.`);
-    if (!confirmed || rotatingTable) return;
-
-    setTableSaveError(null);
-    setRotatingTable(tableNumber);
-    try {
-      const rotated = await workspaceApi.rotateTableQr(tableNumber);
-      setTableQrList((current) => [
-        ...current.filter((credential) => credential.number !== rotated.number),
-        {
-          number: String(rotated.number),
-          tableToken: String(rotated.tableToken),
-          url: String(rotated.url),
-        },
-      ]);
-      setTableSaveSuccess(true);
-      setTimeout(() => setTableSaveSuccess(false), 2500);
-    } catch (err: any) {
-      setTableSaveError(err.message || `Failed to rotate QR for Table ${tableNumber}.`);
-    } finally {
-      setRotatingTable(null);
-    }
-  };
 
   const [savedSuccess, setSavedSuccess] = useState(false);
   // Destructive actions ask first.
@@ -650,25 +434,6 @@ export function SettingsPage() {
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
   );
 
-  // Table QR scans are refused while the Dine-In channel is off (it is a separate switch in Business Profile).
-  const savedDineInEnabled = settings?.dineInEnabled ?? currentWorkspace.dineInEnabled ?? true;
-  const [isEnablingDineIn, setIsEnablingDineIn] = useState(false);
-  const handleEnableDineIn = async () => {
-    setIsEnablingDineIn(true);
-    try {
-      const updated = await workspaceApi.updateWorkspace({ dineInEnabled: true });
-      setDineInEnabled(true);
-      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
-      setWorkspace(updated);
-      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
-      toast.success('Dine-In is on. Table QR codes will work now.');
-    } catch (e: any) {
-      toast.error(e?.response?.data?.message || e?.message || 'Could not turn on Dine-In. Please try again.');
-    } finally {
-      setIsEnablingDineIn(false);
-    }
-  };
-
   const handleSaveProfile = async () => {
     setIsSaving(true);
     setSaveError(null);
@@ -870,15 +635,13 @@ export function SettingsPage() {
   // On phones Settings is a list, then one section with a Back button. A link with ?tab= opens that section directly.
   const sectionChosen = searchParams.has('tab');
   const [settingsQuery, setSettingsQuery] = useState('');
-  const sections: Array<{ value: string; label: string; hint: string; keywords: string; show: boolean }> = [
-    { value: 'profile', label: 'Business profile', hint: 'Name, address, hours, delivery and order types', keywords: 'logo opening hours phone city fee minimum order takeaway pickup dine-in', show: true },
-    { value: 'table_ordering', label: 'Table QR ordering', hint: 'Dine-in tables and their QR codes', keywords: 'qr scan table number download print', show: true },
-    { value: 'kitchen_displays', label: 'Kitchen displays', hint: 'Screens in the kitchen that show orders', keywords: 'kds screen tv tablet pair', show: canManageKitchenDisplays },
-    { value: 'whatsapp', label: 'WhatsApp', hint: 'The number customers message and order on', keywords: 'connect reconnect meta facebook business number disconnect', show: true },
-    { value: 'payments', label: 'Payments', hint: 'How customers can pay you', keywords: 'cash easypaisa jazzcash bank transfer receipt account title web menu online payments screenshot', show: true },
-    { value: 'ai', label: 'AI preferences', hint: 'How the assistant replies, and when', keywords: 'assistant bot language urdu english tone style voice note fallback message', show: true },
-    { value: 'account', label: 'Account', hint: 'Your name, email and password', keywords: 'login sign out profile change password', show: true },
-    { value: 'billing_usage', label: 'OrderPilot billing', hint: 'Your OrderPilot plan and usage', keywords: 'wallet plan invoice commission top up usage', show: canViewCommercialBilling && !billingHasOwnPage },
+  const sections: Array<{ value: string; label: string; hint: string; keywords: string; icon: any; show: boolean }> = [
+    { value: 'profile', label: 'Business profile', hint: 'Name, address, hours, delivery and order types', keywords: 'logo opening hours phone city fee minimum order takeaway pickup dine-in', icon: Store, show: true },
+    { value: 'whatsapp', label: 'WhatsApp', hint: 'The number customers message and order on', keywords: 'connect reconnect meta facebook business number disconnect', icon: MessageSquare, show: true },
+    { value: 'payments', label: 'Payments', hint: 'How customers can pay you', keywords: 'cash easypaisa jazzcash bank transfer receipt account title web menu online payments screenshot', icon: CreditCard, show: true },
+    { value: 'ai', label: 'AI preferences', hint: 'How the assistant replies, and when', keywords: 'assistant bot language urdu english tone style voice note fallback message', icon: Sparkles, show: true },
+    { value: 'account', label: 'Account', hint: 'Your name, email and password', keywords: 'login sign out profile change password', icon: User, show: true },
+    { value: 'billing_usage', label: 'OrderPilot billing', hint: 'Your OrderPilot plan and usage', keywords: 'wallet plan invoice commission top up usage', icon: Wallet, show: canViewCommercialBilling && !billingHasOwnPage },
   ];
   const visibleSections = sections.filter((section) => section.show);
   const matchingSections = filterSettingsSections(visibleSections, settingsQuery);
@@ -887,28 +650,39 @@ export function SettingsPage() {
     next.delete('tab');
     setSearchParams(next);
   };
+  const openSection = (val: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', val);
+    setSearchParams(next);
+    // A "saved" or "failed" line belongs to the section it was shown in.
+    setSavedSuccess(false);
+    setSaveError(null);
+  };
+
+  // Redirect legacy links cleanly to their dedicated sidebar pages.
+  if (requestedTab === 'table_ordering') {
+    return <Navigate to="/tables" replace />;
+  }
+  if (requestedTab === 'kitchen_displays') {
+    return <Navigate to="/kitchen?tab=displays" replace />;
+  }
 
   return (
-    <div className="max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-ink sm:text-3xl">Settings</h1>
-        <p className="mt-1 text-sm text-ink-muted">Your store details, WhatsApp connection and assistant preferences.</p>
-      </div>
+    <div className={inAppShell ? 'max-w-6xl space-y-4' : 'max-w-6xl space-y-6'}>
+      {!inAppShell && (
+        <div>
+          <h1 className="text-2xl font-bold text-ink sm:text-3xl">Settings</h1>
+          <p className="mt-1 text-sm text-ink-muted">Your store details, WhatsApp connection and assistant preferences.</p>
+        </div>
+      )}
 
       <Tabs
         value={activeTab}
         orientation="vertical"
-        onValueChange={(val) => {
-          const next = new URLSearchParams(searchParams);
-          next.set('tab', val);
-          setSearchParams(next);
-          // A "saved" or "failed" line belongs to the section it was shown in.
-          setSavedSuccess(false);
-          setSaveError(null);
-        }}
+        onValueChange={openSection}
         className="w-full lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start lg:gap-8"
       >
-        <div className={cn('space-y-3 lg:sticky lg:top-4', sectionChosen && 'max-lg:hidden')}>
+        <div className={cn('space-y-3 lg:sticky', inAppShell ? 'lg:top-[4.5rem]' : 'lg:top-4', sectionChosen && 'max-lg:hidden')}>
           <div className="relative">
             <label htmlFor="settings-search" className="sr-only">Search settings</label>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
@@ -937,17 +711,24 @@ export function SettingsPage() {
               sectionChosen && 'max-lg:hidden',
             )}
           >
-            {matchingSections.map((section) => (
-              <TabsTrigger
-                key={section.value}
-                value={section.value}
-                aria-label={section.label}
-                className="flex min-h-14 w-full flex-col items-start justify-center gap-0.5 whitespace-normal rounded-none px-4 py-3 text-left text-ink data-[state=active]:bg-counter data-[state=active]:shadow-none lg:min-h-11 lg:rounded-lg lg:px-3 lg:py-2 lg:data-[state=active]:bg-accent-soft lg:data-[state=active]:text-accent-strong"
-              >
-                <span className="text-base font-medium lg:text-sm">{section.label}</span>
-                <span className="text-sm font-normal text-ink-muted lg:hidden">{section.hint}</span>
-              </TabsTrigger>
-            ))}
+            {matchingSections.map((section) => {
+              const Icon = section.icon;
+              return (
+                <TabsTrigger
+                  key={section.value}
+                  value={section.value}
+                  aria-label={section.label}
+                  onClick={() => openSection(section.value)}
+                  className="group flex min-h-14 w-full flex-col items-start justify-center gap-0.5 whitespace-normal rounded-none px-4 py-3 text-left text-ink data-[state=active]:bg-counter data-[state=active]:shadow-none lg:min-h-11 lg:rounded-lg lg:px-3 lg:py-2 lg:data-[state=active]:bg-accent-soft lg:data-[state=active]:text-accent-strong"
+                >
+                  <span className="flex items-center gap-2.5 text-base font-medium lg:text-sm">
+                    <Icon className="h-4 w-4 shrink-0 stroke-[1.75] text-ink-subtle group-data-[state=active]:text-accent-strong" aria-hidden="true" />
+                    <span>{section.label}</span>
+                  </span>
+                  <span className="pl-6.5 text-sm font-normal text-ink-muted lg:hidden">{section.hint}</span>
+                </TabsTrigger>
+              );
+            })}
           </TabsList>
         </div>
 
@@ -963,7 +744,6 @@ export function SettingsPage() {
           </button>
 
         {/* 1. BUSINESS PROFILE */}
-        {canManageKitchenDisplays && <TabsContent value="kitchen_displays" className="mt-0"><KitchenDisplaysSection /></TabsContent>}
         <TabsContent value="profile" className="mt-0">
           <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
             <div className="flex items-center gap-3">
@@ -1013,7 +793,7 @@ export function SettingsPage() {
                   size="sm"
                   disabled={isUploadingLogo}
                   onClick={() => document.getElementById('business-logo-input')?.click()}
-                  className="text-sm font-semibold gap-2 flex-1 sm:flex-initial border-line bg-paper text-ink hover:bg-counter rounded-xl px-4 py-2"
+                  className="text-sm font-semibold gap-2 flex-1 sm:flex-initial border-line bg-paper text-ink hover:bg-counter rounded-lg px-4 py-2"
                 >
                   {isUploadingLogo ? (
                     <>
@@ -1036,7 +816,7 @@ export function SettingsPage() {
                     disabled={isUploadingLogo}
                     onClick={() => setConfirmRemoveLogoOpen(true)}
                     aria-label="Remove logo"
-                    className="text-sm text-danger hover:text-danger hover:bg-danger-soft px-2.5 rounded-xl"
+                    className="text-sm text-danger hover:text-danger hover:bg-danger-soft px-2.5 rounded-lg"
                     title="Remove Logo"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1347,9 +1127,9 @@ export function SettingsPage() {
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2 font-semibold text-sm sm:text-sm text-ink">
                     {soundAlertsEnabled ? (
-                      <Volume2 className="w-4.5 h-4.5 text-accent shrink-0" />
+                      <Volume2 className="w-[18px] h-[18px] text-accent shrink-0" />
                     ) : (
-                      <VolumeX className="w-4.5 h-4.5 text-ink-subtle shrink-0" />
+                      <VolumeX className="w-[18px] h-[18px] text-ink-subtle shrink-0" />
                     )}
                     <span>Real-Time Order & Customer Voice Audio Alerts</span>
                   </div>
@@ -1370,28 +1150,28 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerNewOrderAlert()}
-                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-accent-soft text-ink flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-lg bg-paper border border-line hover:bg-accent-soft text-ink flex items-center gap-1.5 transition-colors"
                   >
                     <span>Play “New order”</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerDineInOrderAlert('5')}
-                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-accent-soft text-ink flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-lg bg-paper border border-line hover:bg-accent-soft text-ink flex items-center gap-1.5 transition-colors"
                   >
                     <span>Play “Dine-in order”</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerPaymentVerificationAlert()}
-                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-warning-soft text-warning flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-lg bg-paper border border-line hover:bg-warning-soft text-warning flex items-center gap-1.5 transition-colors"
                   >
                     <span>Play “Payment to verify”</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerCustomerAttentionAlert()}
-                    className="px-3 py-1.5 text-sm font-semibold rounded-xl bg-paper border border-line hover:bg-warning-soft text-ink flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 text-sm font-semibold rounded-lg bg-paper border border-line hover:bg-warning-soft text-ink flex items-center gap-1.5 transition-colors"
                   >
                     <span>Play “Needs attention”</span>
                   </button>
@@ -1405,14 +1185,14 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={handleDiscardProfile}
-                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-xl transition-colors"
+                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-lg transition-colors"
               >
                 Discard
               </button>
               <Button
                 onClick={handleSaveProfile}
                 disabled={isSaving}
-                className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2"
+                className="px-4 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-lg transition-colors flex items-center gap-2"
               >
                 {isSaving ? (
                   <>
@@ -1429,395 +1209,6 @@ export function SettingsPage() {
           <div className="mt-6">
             <DeliveryZonesManager />
           </div>
-        </TabsContent>
-
-        {/* TABLE SELF-ORDERING */}
-        <TabsContent value="table_ordering" className="mt-0 space-y-6">
-          <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <CardTitle className="text-base font-bold text-ink">Table self-ordering (QR menu)</CardTitle>
-                    <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent text-xs font-bold">
-                      Live
-                    </span>
-                  </div>
-                  <p className="text-sm text-ink-muted mt-0.5">
-                    Allow sitting customers to scan table QR codes and place orders directly from their smartphone.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {displayQrList[0]?.url && (
-                  <a href={displayQrList[0].url} target="_blank" rel="noopener noreferrer" className="hidden sm:inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-counter border border-line text-ink text-sm font-semibold hover:bg-counter transition-colors">
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Open the customer view</span>
-                  </a>
-                )}
-              </div>
-            </div>
-
-            {tableSaveError && (
-              <div className="p-3.5 rounded-xl bg-danger-soft border border-danger/30 text-danger text-sm flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{tableSaveError}</span>
-              </div>
-            )}
-
-            {!savedDineInEnabled && (
-              <div role="alert" data-testid="dine-in-off-warning" className="p-3.5 rounded-xl bg-warning-soft border border-warning/30 text-warning text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <span className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    <strong>Dine-In is switched off,</strong> so customers who scan a table QR are told table ordering is unavailable.
-                    Turn it on to let table QR codes work.
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleEnableDineIn}
-                  disabled={isEnablingDineIn}
-                  className="inline-flex min-h-11 shrink-0 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-paper hover:bg-accent-strong disabled:opacity-60 sm:min-h-9"
-                >
-                  {isEnablingDineIn ? 'Turning on…' : 'Turn on Dine-In'}
-                </button>
-              </div>
-            )}
-
-            {/* 1. Enable/Disable Switch */}
-            <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter flex items-center justify-between gap-4">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 font-semibold text-sm sm:text-sm text-ink">
-                  <Utensils className="w-4.5 h-4.5 text-accent shrink-0" />
-                  <span>Turn on table QR ordering</span>
-                </div>
-                <p className="text-sm text-ink-muted">
-                  When active, table QR codes route customers directly to your storefront menu pre-loaded with their table number.
-                </p>
-              </div>
-              <Switch
-                aria-label="Table QR ordering"
-                checked={tableOrderingEnabled}
-                onCheckedChange={setTableOrderingEnabled}
-              />
-            </div>
-
-            {/* 2. Visual Table Layout & Management */}
-            <div className="space-y-4 pt-4 border-t border-line">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-bold text-ink flex items-center gap-2">
-                    <span>Table Layout & Management</span>
-                    <span className="text-xs font-bold text-ink-muted bg-counter px-2 py-0.5 rounded-md">
-                      {tablesList.length} Tables Configured
-                    </span>
-                  </h4>
-                  <p className="text-sm text-ink-muted mt-0.5">
-                    Add, rename, or delete table numbers. Changes take effect when you save setup.
-                  </p>
-                </div>
-
-                {/* Presets & Save */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-ink-subtle">Quick add:</span>
-                  <button
-                    type="button"
-                    onClick={() => handleAddPresetTables(5)}
-                    className="px-2.5 py-1 text-sm font-semibold rounded-lg bg-counter hover:bg-line text-ink transition-colors"
-                  >
-                    +5 Tables
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAddPresetTables(10)}
-                    className="px-2.5 py-1 text-sm font-semibold rounded-lg bg-counter hover:bg-line text-ink transition-colors"
-                  >
-                    +10 Tables
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTablesList([])}
-                    className="px-2.5 py-1 text-sm font-semibold rounded-lg bg-danger-soft hover:bg-danger-soft text-danger transition-colors"
-                  >
-                    Clear All
-                  </button>
-                </div>
-              </div>
-
-              {/* Add Single Table Input Bar */}
-              <div className="flex items-center gap-2 max-w-md">
-                <Input
-                  value={newTableName}
-                  onChange={(e) => setNewTableName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddSingleTable();
-                    }
-                  }}
-                  placeholder="Enter table identifier (e.g. 11 or VIP-1)..."
-                  className="h-10 px-3.5 rounded-xl border border-line bg-paper text-ink text-sm focus:border-accent focus:ring-1 focus:ring-accent flex-1"
-                />
-                <Button
-                  type="button"
-                  onClick={handleAddSingleTable}
-                  className="shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Table</span>
-                </Button>
-              </div>
-
-              {/* Visual Table Cards Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 pt-2">
-                {tablesList.map((tableName, index) => (
-                  <div
-                    key={`${tableName}-${index}`}
-                    className="group relative p-3.5 rounded-xl border border-line bg-counter hover:bg-paper hover:border-accent/30 transition-colors flex flex-col items-center justify-between text-center gap-2"
-                  >
-                    {/* Delete button on hover */}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTableCard(index)}
-                      className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-9 sm:w-9"
-                      title="Remove table"
-                      aria-label={`Remove table ${tableName}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-
-                    <DiningTableSvg className="w-10 h-10 text-accent-strong group-hover:scale-105 transition-transform" />
-
-                      <div>
-                        <span className="font-bold text-sm sm:text-sm text-ink block truncate max-w-[120px]">
-                          Table {tableName}
-                        </span>
-                           <span className={`text-xs font-semibold px-2 py-0.5 rounded-full inline-block mt-0.5 ${
-                          isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled)
-                            ? 'text-accent-strong bg-accent-soft'
-                            : 'text-warning bg-warning-soft'
-                        }`}>
-                          {isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled) ? 'Active QR' : 'Unsaved / Preview'}
-                        </span>
-                      </div>
-                  </div>
-                ))}
-              </div>
-              {tablesList.length === 0 && (
-                <div className="rounded-xl border border-dashed border-line-strong bg-counter px-5 py-8 text-center">
-                  <p className="text-sm font-semibold text-ink">No tables configured yet.</p>
-                  <p className="mt-1 text-sm text-ink-muted">Add a table above, then save the setup to issue its secure QR credential.</p>
-                </div>
-              )}
-
-              {/* Save Tables Button Bar */}
-              <div className="sticky bottom-0 z-10 -mx-6 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-paper px-6 py-3 sm:-mx-8 sm:px-8" data-testid="settings-save-bar">
-                <SaveStatus saved={tableSaveSuccess} error={null} />
-                <Button
-                  onClick={handleSaveTableOrdering}
-                  disabled={isSavingTableOrdering}
-                  className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2"
-                >
-                  {isSavingTableOrdering ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Saving</span>
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Save table setup</span>
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-
-            {/* 3. Printable QR Standees Grid */}
-            {displayQrList.length > 0 && (
-              <div className="space-y-4 pt-6 border-t border-line">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h4 className="text-sm font-bold text-ink flex items-center gap-2">
-                      <span>Printable Table QR Standees</span>
-                      <span className="text-xs font-bold text-accent-strong bg-accent-soft px-2.5 py-0.5 rounded-full">
-                        {displayQrList.length} Ready
-                      </span>
-                    </h4>
-                    <p className="text-sm text-ink-muted mt-0.5">
-                      Realistic acrylic standee previews with HMAC security tokens. Print or copy links for each table.
-                    </p>
-                  </div>
-
-                  <Button
-                    type="button"
-                  onClick={async () => {
-                    let qrDataUrls: string[];
-                    try {
-                      qrDataUrls = await Promise.all(displayQrList.map((table: any) => createTableQrDataUrl(table.url)));
-                    } catch {
-                      alert('Unable to prepare the table QR codes locally. Please try again.');
-                      return;
-                    }
-
-                    const printWin = window.open('', '_blank');
-                    if (!printWin) return;
-                      const html = `
-                        <!DOCTYPE html>
-                        <html>
-                          <head>
-                            <title>Table QR Standees - OrderPilot</title>
-                            <style>
-                              @page { size: A4 portrait; margin: 10mm; }
-                              * { box-sizing: border-box; }
-                              body { font-family: system-ui, -apple-system, sans-serif; padding: 0; margin: 0; background: #fff; }
-                              .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; width: 100%; }
-                              .standee {
-                                break-inside: avoid !important;
-                                page-break-inside: avoid !important;
-                                -webkit-column-break-inside: avoid !important;
-                                border: 2px solid #e2e8f0;
-                                border-radius: 16px;
-                                padding: 18px 14px;
-                                text-align: center;
-                                background: #fff;
-                                display: flex;
-                                flex-direction: column;
-                                items-center: center;
-                                justify-content: space-between;
-                              }
-                              .brand-logo { height: 38px; width: auto; margin: 0 auto 6px; display: block; object-fit: contain; }
-                              .table-title { font-size: 22px; font-weight: 800; margin: 6px 0 2px; color: #0f172a; letter-spacing: -0.5px; }
-                              .subtitle { font-size: 11px; color: #64748b; font-weight: 600; margin-bottom: 10px; }
-                              .qr { width: 180px; height: 180px; margin: 0 auto 8px; display: block; }
-                              .url { font-size: 9px; font-family: monospace; color: #94a3b8; word-break: break-all; }
-                              @media print {
-                                body { padding: 0; margin: 0; }
-                                .standee { break-inside: avoid !important; page-break-inside: avoid !important; }
-                              }
-                            </style>
-                          </head>
-                          <body>
-                            <div class="grid">
-                              ${displayQrList.map((t: any, index: number) => `
-                                <div class="standee">
-                                  <div>
-                                    <img class="brand-logo" src="${window.location.origin}/brand/logo.png" alt="OrderPilot" />
-                                    <div class="subtitle">Scan to View Menu & Place Order</div>
-                                  </div>
-                                  <img class="qr" src="${qrDataUrls[index]}" />
-                                  <div>
-                                    <div class="table-title">TABLE ${t.number}</div>
-                                    <div class="url">Secure HMAC Token Verified</div>
-                                  </div>
-                                </div>
-                              `).join('')}
-                            </div>
-                            <script>window.onload = function() { window.print(); }</script>
-                          </body>
-                        </html>
-                      `;
-                      printWin.document.write(html);
-                      printWin.document.close();
-                    }}
-                    className="self-start sm:self-auto"
-                  >
-                    <Printer className="h-4 w-4" aria-hidden="true" />
-                    <span>Print all standees</span>
-                  </Button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {displayQrList.map((table: any) => {
-                    return (
-                      <div
-                        key={table.number}
-                        className="p-5 rounded-3xl border-2 border-line bg-gradient-to-b from-white to-slate-50/80 flex flex-col items-center justify-between text-center gap-4 hover:border-accent/30 transition-colors"
-                      >
-                        {/* Acrylic Header */}
-                        <div className="w-full flex items-center justify-between border-b border-line pb-3">
-                          <div className="flex items-center gap-2">
-                            <DiningTableSvg className="w-5 h-5 text-accent-strong" />
-                            <span className="font-extrabold text-sm text-ink">
-                              Table {table.number}
-                            </span>
-                          </div>
-                          <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent-strong text-xs font-bold border border-accent/30 flex items-center gap-1">
-                            <ShieldCheck className="w-3 h-3 text-accent-strong" />
-                            HMAC
-                          </span>
-                        </div>
-
-                        {/* Standee Acrylic Frame */}
-                        <div className="w-full p-4 rounded-xl bg-paper border border-line flex flex-col items-center justify-center gap-2">
-                          <img
-                            src="/brand/logo.png"
-                            alt="OrderPilot"
-                            className="h-6 w-auto object-contain mx-auto mb-0.5"
-                          />
-                          <div className="p-2 bg-paper rounded-xl border border-line">
-                             <TableQrPreview url={table.url} number={table.number} />
-                          </div>
-                          <span className="text-sm font-medium text-ink-subtle">
-                            Scan with phone camera to order
-                          </span>
-                        </div>
-
-                        {/* Action Buttons */}
-                        <div className="w-full grid grid-cols-4 items-center gap-1 pt-3 border-t border-line">
-                          <a
-                            href={table.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-ink-muted hover:bg-counter text-sm font-medium transition-colors"
-                            title="Test Order Page"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Test</span>
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(table.url);
-                              alert(`Copied URL for Table ${table.number}`);
-                            }}
-                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-ink-muted hover:bg-counter text-sm font-medium transition-colors"
-                            title="Copy URL"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy</span>
-                          </button>
-                          <TableQrDownload url={table.url} number={table.number} />
-                          {isPersistedActiveTable(table.number, tableQrList, tableOrderingEnabled) && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRotateTableQr(table.number)}
-                              disabled={rotatingTable !== null}
-                              className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-warning hover:bg-warning-soft text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                              title={`Rotate QR for Table ${table.number}`}
-                            >
-                              <RotateCcw className={`w-3.5 h-3.5 ${rotatingTable === table.number ? 'animate-spin' : ''}`} />
-                              <span>{rotatingTable === table.number ? 'Rotating...' : 'Rotate QR'}</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* 4. Storefront domain used by new Table QR codes */}
-            {storefrontDomainData?.can_manage && (
-              <StorefrontCustomDomainSection
-                storefrontDomainData={storefrontDomainData}
-                refetchStorefrontDomain={refetchStorefrontDomain}
-                refetchTableSettings={refetchTableSettings}
-              />
-            )}
-          </Card>
         </TabsContent>
 
         {/* 2. WHATSAPP */}
@@ -1889,7 +1280,7 @@ export function SettingsPage() {
                           <Button
                             onClick={() => launchMetaSignup()}
                             disabled={isMetaConnecting}
-                            className="w-full text-sm font-bold bg-accent hover:bg-accent text-white flex items-center justify-center gap-2 py-2.5 rounded-xl"
+                            className="w-full text-sm font-bold bg-accent hover:bg-accent text-white flex items-center justify-center gap-2 py-2.5 rounded-lg"
                           >
                             {isMetaConnecting ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1972,7 +1363,7 @@ export function SettingsPage() {
                                   }
                                 }}
                                 disabled={isMetaConnecting || !manualWabaId || !manualPhoneId}
-                                className="w-full text-sm font-bold bg-accent hover:bg-accent-strong text-white py-2.5 rounded-xl"
+                                className="w-full text-sm font-bold bg-accent hover:bg-accent-strong text-white py-2.5 rounded-lg"
                               >
                                 {isMetaConnecting ? (
                                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -2035,7 +1426,7 @@ export function SettingsPage() {
                           }
                         }}
                         disabled={isConnecting}
-                        className="w-full text-sm font-bold bg-accent hover:bg-accent-strong text-white flex items-center justify-center gap-2 py-2.5 rounded-xl"
+                        className="w-full text-sm font-bold bg-accent hover:bg-accent-strong text-white flex items-center justify-center gap-2 py-2.5 rounded-lg"
                       >
                         {isConnecting ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -2155,7 +1546,7 @@ export function SettingsPage() {
                       variant="outline"
                       onClick={() => setConfirmDisconnectOpen(true)}
                       disabled={isDisconnecting}
-                      className="text-sm font-semibold border-danger/30 text-danger hover:bg-danger-soft rounded-xl"
+                      className="text-sm font-semibold border-danger/30 text-danger hover:bg-danger-soft rounded-lg"
                     >
                       {isDisconnecting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                       Disconnect WhatsApp
@@ -2258,6 +1649,7 @@ export function SettingsPage() {
               <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
+                    <PaymentMethodIcon method="cod" />
                     <div>
                       <h4 className="text-sm font-bold text-ink">Cash on delivery (COD)</h4>
                       <p className="text-sm text-ink-muted">Accept physical cash payment from customer upon delivery</p>
@@ -2281,9 +1673,7 @@ export function SettingsPage() {
               <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-danger-soft text-danger flex items-center justify-center font-bold text-sm border border-danger/30">
-                      <Smartphone className="w-4.5 h-4.5" />
-                    </div>
+                    <PaymentMethodIcon method="jazzcash" />
                     <div>
                       <h4 className="text-sm font-bold text-ink">JazzCash</h4>
                       <p className="text-sm text-ink-muted">Accept mobile wallet payments via JazzCash</p>
@@ -2324,6 +1714,7 @@ export function SettingsPage() {
               <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
+                    <PaymentMethodIcon method="easypaisa" />
                     <div>
                       <h4 className="text-sm font-bold text-ink">EasyPaisa</h4>
                       <p className="text-sm text-ink-muted">Accept mobile wallet payments via EasyPaisa</p>
@@ -2364,9 +1755,7 @@ export function SettingsPage() {
               <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-counter text-ink-muted flex items-center justify-center font-bold text-sm border border-line">
-                      <Building2 className="w-4.5 h-4.5" />
-                    </div>
+                    <PaymentMethodIcon method="bank" />
                     <div>
                       <h4 className="text-sm font-bold text-ink">Bank account transfer</h4>
                       <p className="text-sm text-ink-muted">Direct online IBFT / bank account transfer</p>
@@ -2469,11 +1858,11 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={handleDiscardPayments}
-                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-xl transition-colors"
+                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-lg transition-colors"
               >
                 Discard
               </button>
-              <Button onClick={handleSavePayments} disabled={isSaving} className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2">
+              <Button onClick={handleSavePayments} disabled={isSaving} className="px-4 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-lg transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save payment settings
               </Button>
@@ -2491,21 +1880,31 @@ export function SettingsPage() {
             <div className="space-y-5">
               {/* Reply Style */}
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ink-muted block">
-                  Reply style
+                <label className="flex items-center gap-2 text-sm font-medium text-ink-muted">
+                  <Sparkles className="h-4 w-4 stroke-[1.75] text-ink-subtle" aria-hidden="true" />
+                  <span>Reply style</span>
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {(['professional', 'friendly', 'casual', 'enthusiastic'] as const).map((style) => (
+                  {([
+                    { id: 'professional', icon: Briefcase },
+                    { id: 'friendly', icon: Smile },
+                    { id: 'casual', icon: MessageCircle },
+                    { id: 'enthusiastic', icon: Zap },
+                  ] as const).map(({ id: style, icon: StyleIcon }) => (
                     <button
                       key={style}
                       type="button"
                       onClick={() => { setAiReplyStyle(style); setIsAiDirty(true); }}
-                      className={`p-3.5 rounded-xl border text-left transition-colors ${
+                      className={`p-3.5 rounded-xl border text-left transition-colors flex items-center gap-2.5 ${
                         aiReplyStyle === style
                           ? 'border-accent bg-accent-soft text-ink font-bold ring-1 ring-accent'
                           : 'border-line bg-paper text-ink hover:bg-counter'
                       }`}
                     >
+                      <StyleIcon
+                        className={`h-4 w-4 shrink-0 stroke-[1.75] ${aiReplyStyle === style ? 'text-accent-strong' : 'text-ink-subtle'}`}
+                        aria-hidden="true"
+                      />
                       <span className="text-sm capitalize block">{style}</span>
                     </button>
                   ))}
@@ -2514,25 +1913,33 @@ export function SettingsPage() {
 
               {/* Response Length */}
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ink-muted block">
-                  Response length
+                <label className="flex items-center gap-2 text-sm font-medium text-ink-muted">
+                  <AlignLeft className="h-4 w-4 stroke-[1.75] text-ink-subtle" aria-hidden="true" />
+                  <span>Response length</span>
                 </label>
                 <div className="grid grid-cols-2 gap-3 max-w-md">
-                  {(['short', 'balanced'] as const).map((len) => (
+                  {([
+                    { id: 'short', icon: Zap, desc: 'Quick, concise answers' },
+                    { id: 'balanced', icon: SlidersHorizontal, desc: 'Natural, balanced responses' },
+                  ] as const).map(({ id: len, icon: LenIcon, desc }) => (
                     <button
                       key={len}
                       type="button"
                       onClick={() => { setAiResponseLength(len); setIsAiDirty(true); }}
-                      className={`p-3.5 rounded-xl border text-left transition-colors ${
+                      className={`p-3.5 rounded-xl border text-left transition-colors flex items-start gap-2.5 ${
                         aiResponseLength === len
                           ? 'border-accent bg-accent-soft text-ink font-bold ring-1 ring-accent'
                           : 'border-line bg-paper text-ink hover:bg-counter'
                       }`}
                     >
-                      <span className="text-sm capitalize block">{len}</span>
-                      <span className="text-sm text-ink-muted font-normal block mt-0.5">
-                        {len === 'short' ? 'Quick, concise answers' : 'Natural, balanced responses'}
-                      </span>
+                      <LenIcon
+                        className={`mt-0.5 h-4 w-4 shrink-0 stroke-[1.75] ${aiResponseLength === len ? 'text-accent-strong' : 'text-ink-subtle'}`}
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <span className="text-sm capitalize block">{len}</span>
+                        <span className="text-sm text-ink-muted font-normal block mt-0.5">{desc}</span>
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -2540,8 +1947,9 @@ export function SettingsPage() {
 
               {/* Language Checkboxes */}
               <div className="space-y-2">
-                <label className="text-sm font-medium text-ink-muted block">
-                  Language handling
+                <label className="flex items-center gap-2 text-sm font-medium text-ink-muted">
+                  <Languages className="h-4 w-4 stroke-[1.75] text-ink-subtle" aria-hidden="true" />
+                  <span>Language handling</span>
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <label className="flex items-center gap-3 p-3.5 rounded-xl border border-line bg-paper cursor-pointer hover:bg-counter">
@@ -2600,54 +2008,69 @@ export function SettingsPage() {
 
               {/* AI Handling & Human Handoff Toggles */}
               <div className="p-4 sm:p-5 rounded-xl border border-line bg-counter space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm sm:text-sm text-ink block">
-                        AI automation (requested)
-                      </span>
-                      {(settings?.aiEffectiveEnabled ?? currentWorkspace.aiEffectiveEnabled) ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-accent-soft text-accent-strong">
-                          AI Active &amp; Running
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-warning-soft text-warning">
-                          {aiStatusLabel(
-                            settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
-                            Boolean(settings?.plan ?? currentWorkspace.plan),
-                            Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
-                            aiActive,
-                          )}
-                        </span>
-                      )}
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper border border-line text-accent">
+                      <Bot className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
                     </div>
-                    <span className="text-sm text-ink-muted block">
-                      OrderPilot AI automatically responds to customer inquiries on WhatsApp when enabled and entitled by plan.
-                    </span>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm sm:text-sm text-ink block">
+                          AI automation (requested)
+                        </span>
+                        {(settings?.aiEffectiveEnabled ?? currentWorkspace.aiEffectiveEnabled) ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-accent-soft text-accent-strong">
+                            AI Active &amp; Running
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-warning-soft text-warning">
+                            {aiStatusLabel(
+                              settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
+                              Boolean(settings?.plan ?? currentWorkspace.plan),
+                              Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
+                              aiActive,
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-sm text-ink-muted block">
+                        OrderPilot AI automatically responds to customer inquiries on WhatsApp when enabled and entitled by plan.
+                      </span>
+                    </div>
                   </div>
                   <Switch aria-label="WhatsApp assistant on" checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-line">
-                  <div>
-                    <span className="font-semibold text-sm sm:text-sm text-ink block">
-                      Allow human takeover
-                    </span>
-                    <span className="text-sm text-ink-muted">
-                      Allows staff operators to take over chats and pause automated AI replies.
-                    </span>
+                <div className="flex items-center justify-between gap-4 pt-3 border-t border-line">
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper border border-line text-ink-muted">
+                      <UserCheck className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <span className="font-semibold text-sm sm:text-sm text-ink block">
+                        Allow human takeover
+                      </span>
+                      <span className="text-sm text-ink-muted">
+                        Allows staff operators to take over chats and pause automated AI replies.
+                      </span>
+                    </div>
                   </div>
                   <Switch aria-label="Let staff take over chats" checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-line">
-                  <div>
-                    <span className="font-semibold text-sm sm:text-sm text-ink block">
-                      Reply only during opening hours
-                    </span>
-                    <span className="text-sm text-ink-muted">
-                      When your business is closed, the AI stays quiet and customers get the Fallback Message below (once an hour per chat). Off by default; needs opening and closing times in Business Profile.
-                    </span>
+                <div className="flex items-center justify-between gap-4 pt-3 border-t border-line">
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper border border-line text-ink-muted">
+                      <Clock className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <span className="font-semibold text-sm sm:text-sm text-ink block">
+                        Reply only during opening hours
+                      </span>
+                      <span className="text-sm text-ink-muted">
+                        When your business is closed, the AI stays quiet and customers get the Fallback Message below (once an hour per chat). Off by default; needs opening and closing times in Business Profile.
+                      </span>
+                    </div>
                   </div>
                   <Switch
                     aria-label="Reply only during opening hours"
@@ -2659,8 +2082,9 @@ export function SettingsPage() {
 
               {/* Fallback Message */}
               <div className="space-y-1.5">
-                <label htmlFor="settings-fallback-message" className="text-sm font-medium text-ink-muted block">
-                  Fallback message
+                <label htmlFor="settings-fallback-message" className="flex items-center gap-2 text-sm font-medium text-ink-muted">
+                  <MessageSquareText className="h-4 w-4 stroke-[1.75] text-ink-subtle" aria-hidden="true" />
+                  <span>Fallback message</span>
                 </label>
                 <textarea id="settings-fallback-message"
                   rows={2}
@@ -2672,8 +2096,9 @@ export function SettingsPage() {
 
               {/* Voice note reply */}
               <div className="space-y-1.5">
-                <label htmlFor="voice-note-message" className="text-sm font-medium text-ink-muted block">
-                  Voice note reply
+                <label htmlFor="voice-note-message" className="flex items-center gap-2 text-sm font-medium text-ink-muted">
+                  <Mic className="h-4 w-4 stroke-[1.75] text-ink-subtle" aria-hidden="true" />
+                  <span>Voice note reply</span>
                 </label>
                 <textarea
                   id="voice-note-message"
@@ -2695,11 +2120,11 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={handleDiscardAi}
-                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-xl transition-colors"
+                className="px-5 py-2.5 text-sm font-semibold text-ink-muted hover:text-ink hover:bg-counter rounded-lg transition-colors"
               >
                 Discard
               </button>
-              <Button onClick={handleSaveAi} disabled={isSaving} className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2">
+              <Button onClick={handleSaveAi} disabled={isSaving} className="px-4 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-lg transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save AI preferences
               </Button>
@@ -2808,7 +2233,7 @@ export function SettingsPage() {
 
               <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-paper px-6 py-3 sm:-mx-8 sm:-mb-8 sm:px-8" data-testid="settings-save-bar">
                 <SaveStatus saved={accountSuccess} error={accountError} />
-                <Button type="submit" className="px-6 py-2.5 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-xl transition-colors flex items-center gap-2">
+                <Button type="submit" className="px-4 text-sm font-semibold bg-accent hover:bg-accent-strong text-white rounded-lg transition-colors flex items-center gap-2">
                   Update account
                 </Button>
               </div>
@@ -2862,20 +2287,6 @@ export function SettingsPage() {
         variant="danger"
       />
     </div>
-  );
-}
-
-function DiningTableSvg({ className = 'w-10 h-10' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <rect x="12" y="24" width="40" height="8" rx="2" fill="var(--accent)" />
-      <rect x="16" y="32" width="4" height="20" rx="1" fill="var(--accent-strong)" />
-      <rect x="44" y="32" width="4" height="20" rx="1" fill="var(--accent-strong)" />
-      <path d="M6 20H10V36H6V20Z" fill="var(--ink-subtle)" />
-      <path d="M4 26H10V44H6V30H4V26Z" fill="var(--ink-muted)" />
-      <path d="M54 20H58V36H54V20Z" fill="var(--ink-subtle)" />
-      <path d="M54 26H60V30H58V44H54V26Z" fill="var(--ink-muted)" />
-    </svg>
   );
 }
 

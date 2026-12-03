@@ -202,7 +202,7 @@ export function AiBusinessUsage() {
               variant="outline"
               size="sm"
               onClick={() => query.refetch()}
-              className="mt-3 rounded-xl border-danger/30 text-xs text-danger"
+              className="mt-3 rounded-lg border-danger/30 text-xs text-danger"
             >
               <RefreshCw className="mr-1 h-3 w-3" /> Retry
             </Button>
@@ -279,7 +279,7 @@ export function AiBusinessUsage() {
                           onClick={() =>
                             navigate(`/admin/businesses/${row.id}?tab=ai_knowledge&ai=configuration`)
                           }
-                          className="rounded-xl border-line text-xs h-7 px-2.5 font-semibold text-ink hover:bg-accent-soft hover:text-accent hover:border-accent/30"
+                          className="rounded-lg border-line text-xs h-7 px-2.5 font-semibold text-ink hover:bg-accent-soft hover:text-accent hover:border-accent/30"
                         >
                           Configure <ArrowUpRight className="ml-1 h-3 w-3" />
                         </Button>
@@ -305,7 +305,7 @@ export function AiBusinessUsage() {
                     size="sm"
                     disabled={page <= 1}
                     onClick={() => setPage(page - 1)}
-                    className="rounded-xl border-line text-xs h-8 px-3"
+                    className="rounded-lg border-line text-xs h-8 px-3"
                   >
                     Previous
                   </Button>

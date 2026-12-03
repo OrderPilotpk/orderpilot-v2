@@ -94,7 +94,7 @@ export function InquiryDetailDrawer() {
             <Button
               size="sm"
               onClick={() => handleStatusChange('contacted')}
-              className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold gap-1.5 rounded-xl h-9 px-3.5"
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold gap-1.5 rounded-lg h-9 px-3.5"
             >
               <Phone className="w-3.5 h-3.5" />
               <span>Mark Contacted</span>
@@ -105,7 +105,7 @@ export function InquiryDetailDrawer() {
             <Button
               size="sm"
               onClick={() => handleStatusChange('qualified')}
-              className="bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-1.5 rounded-xl h-9 px-3.5"
+              className="bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-1.5 rounded-lg h-9 px-3.5"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Mark Qualified</span>
@@ -116,7 +116,7 @@ export function InquiryDetailDrawer() {
             <Button
               size="sm"
               onClick={() => handleStatusChange('closed')}
-              className="bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-1.5 rounded-xl h-9 px-3.5"
+              className="bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-1.5 rounded-lg h-9 px-3.5"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Close Inquiry (Won)</span>
@@ -128,7 +128,7 @@ export function InquiryDetailDrawer() {
               size="sm"
               variant="outline"
               onClick={() => handleStatusChange('lost')}
-              className="text-xs border-danger/30 text-danger hover:bg-danger-soft font-medium gap-1.5 rounded-xl h-9 px-3.5"
+              className="text-xs border-danger/30 text-danger hover:bg-danger-soft font-medium gap-1.5 rounded-lg h-9 px-3.5"
             >
               <XCircle className="w-3.5 h-3.5" />
               <span>Mark Lost</span>
@@ -140,7 +140,7 @@ export function InquiryDetailDrawer() {
               size="sm"
               variant="outline"
               onClick={() => handleStatusChange('new')}
-              className="text-xs border-line text-ink hover:bg-counter font-medium gap-1.5 rounded-xl h-9 px-3.5"
+              className="text-xs border-line text-ink hover:bg-counter font-medium gap-1.5 rounded-lg h-9 px-3.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reopen Inquiry</span>
@@ -190,7 +190,7 @@ export function InquiryDetailDrawer() {
                 <Briefcase className="w-4 h-4 text-accent" />
                 <span>Requested Service: {inquiry.serviceName}</span>
               </div>
-              <p className="text-xs text-ink-muted leading-relaxed bg-paper p-3.5 rounded-xl border border-line shadow-xs">
+              <p className="text-xs text-ink-muted leading-relaxed bg-paper p-3.5 rounded-xl border border-line shadow-subtle">
                 "{inquiry.messageSummary}"
               </p>
             </div>
@@ -234,7 +234,7 @@ export function InquiryDetailDrawer() {
                   variant="outline"
                   onClick={handleSaveNotes}
                   disabled={isSavingNote}
-                  className="text-xs font-semibold text-ink border-line hover:bg-counter gap-1.5 rounded-xl h-9 px-3.5"
+                  className="text-xs font-semibold text-ink border-line hover:bg-counter gap-1.5 rounded-lg h-9 px-3.5"
                 >
                   <Save className="w-3.5 h-3.5 text-accent" />
                   <span>{isSavingNote ? 'Saving...' : 'Save Note'}</span>

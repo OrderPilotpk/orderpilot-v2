@@ -51,14 +51,14 @@ export function AgentBotCard({ info, onChange }: Props) {
   ];
 
   return (
-    <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-3" data-testid="agent-bot-card">
-      <div className="flex items-start gap-3 border-b border-brand-border/60 pb-3">
-        <div className="mt-0.5 rounded-lg bg-brand-primary/10 p-2 text-brand-primary">
+    <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-3" data-testid="agent-bot-card">
+      <div className="flex items-start gap-3 border-b border-line/60 pb-3">
+        <div className="mt-0.5 rounded-lg bg-accent/10 p-2 text-accent">
           <Bot className="h-4 w-4" />
         </div>
         <div>
-          <h2 className="text-base font-bold text-brand-navy">WhatsApp assistant version</h2>
-          <p className="text-xs text-brand-muted">
+          <h2 className="text-base font-bold text-ink">WhatsApp assistant version</h2>
+          <p className="text-xs text-ink-muted">
             Which assistant answers this restaurant's customers: the new one (agent) or the older one.
           </p>
         </div>
@@ -70,16 +70,16 @@ export function AgentBotCard({ info, onChange }: Props) {
         </p>
       )}
 
-      <p className="text-sm text-brand-navy">
+      <p className="text-sm text-ink">
         Right now this restaurant uses the{' '}
         <span className={cn('font-bold', info.uses_new_assistant ? 'text-accent-strong' : 'text-ink')}>
           {info.uses_new_assistant ? 'new assistant' : 'older assistant'}
         </span>
         .
       </p>
-      <p className="text-xs text-brand-muted">Platform setting: {MODE_TEXT[info.platform_mode] ?? info.platform_mode}.</p>
+      <p className="text-xs text-ink-muted">Platform setting: {MODE_TEXT[info.platform_mode] ?? info.platform_mode}.</p>
       {info.pilot_here && (
-        <p className="text-xs text-brand-muted">
+        <p className="text-xs text-ink-muted">
           This is the staging test restaurant: only the allowed test numbers reach the new assistant, whatever is chosen here.
         </p>
       )}
@@ -95,14 +95,14 @@ export function AgentBotCard({ info, onChange }: Props) {
             className={cn(
               'rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60',
               info.override === option.value
-                ? 'border-brand-primary bg-brand-primary text-white'
-                : 'border-brand-border text-brand-slate hover:bg-brand-bg',
+                ? 'border-accent bg-accent text-white'
+                : 'border-line text-ink hover:bg-counter',
             )}
           >
             {option.label}
           </button>
         ))}
-        {busy && <Loader2 className="h-4 w-4 animate-spin text-brand-muted" />}
+        {busy && <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />}
       </div>
     </div>
   );

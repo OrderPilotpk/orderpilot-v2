@@ -611,7 +611,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 variant="outline"
                 onClick={handleClose}
                 disabled={isSubmitting}
-                className="rounded-xl border-line text-ink hover:bg-counter font-semibold h-9 px-3.5 text-xs"
+                className="rounded-lg border-line text-ink hover:bg-counter font-semibold h-9 px-3.5 text-xs"
               >
                 Cancel
               </Button>
@@ -619,7 +619,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 type="submit"
                 form="addon-form"
                 disabled={isSubmitting || !addonName.trim()}
-                className="font-semibold flex items-center gap-1.5 rounded-xl bg-accent hover:bg-accent-strong text-white h-9 px-4 text-xs shadow-xs"
+                className="font-semibold flex items-center gap-1.5 rounded-lg bg-accent hover:bg-accent-strong text-white h-9 px-4 text-xs shadow-subtle"
               >
                 {isSubmitting ? (
                   <>
@@ -692,8 +692,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                         className={cn(
                           'p-3.5 rounded-xl border transition-colors flex items-start justify-between gap-3',
                           isCurrentlyEditing
-                            ? 'border-accent/30 bg-accent-soft/40 shadow-xs'
-                            : 'border-line bg-paper hover:border-line-strong hover:shadow-xs'
+                            ? 'border-accent/30 bg-accent-soft/40 shadow-subtle'
+                            : 'border-line bg-paper hover:border-line-strong hover:shadow-subtle'
                         )}
                       >
                         <div className="space-y-1 min-w-0">

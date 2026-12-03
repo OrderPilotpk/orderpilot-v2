@@ -163,7 +163,7 @@ function DeliveryZonesEditor({ workspaceId }: { workspaceId: string }) {
           <div className="flex items-center gap-3">
             <CardTitle className="text-base font-bold text-ink">Delivery zones and area rates ({deliveryZones.length})</CardTitle>
           </div>
-          {canMutate && <Button type="button" onClick={handleOpenAddZone} className="h-11 w-full min-w-[180px] px-5 text-sm font-semibold gap-2 bg-accent hover:bg-accent-strong text-white rounded-xl whitespace-nowrap sm:w-auto">
+          {canMutate && <Button type="button" onClick={handleOpenAddZone} className="h-11 w-full min-w-[180px] px-5 text-sm font-semibold gap-2 bg-accent hover:bg-accent-strong text-white rounded-lg whitespace-nowrap sm:w-auto">
             <Plus className="w-4 h-4" />
             <span>Add Delivery Zone</span>
           </Button>}

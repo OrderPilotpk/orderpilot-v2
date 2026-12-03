@@ -30,7 +30,7 @@ export function KPIStatCard({
           {title}
         </span>
         <div className={cn('w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-accent-soft border border-accent/30 flex items-center justify-center shrink-0', iconColor)}>
-          <Icon className="w-4.5 h-4.5 sm:w-5 sm:h-5 stroke-[2]" />
+          <Icon className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[2]" />
         </div>
       </div>
       <div className="mt-2.5">

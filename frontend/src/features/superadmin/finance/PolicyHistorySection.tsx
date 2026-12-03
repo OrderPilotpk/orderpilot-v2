@@ -53,7 +53,7 @@ export function PolicyHistorySection() {
   });
 
   return (
-    <Card className="border-line shadow-xs" data-testid="finance-setup-audit-section">
+    <Card className="border-line shadow-subtle" data-testid="finance-setup-audit-section">
       <CardHeader className="pb-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

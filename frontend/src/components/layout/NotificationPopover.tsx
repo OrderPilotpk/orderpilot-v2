@@ -89,7 +89,7 @@ export function NotificationPopover() {
       case 'payment_verification':
         return <Receipt className="w-4 h-4 text-warning" />;
       case 'order_received':
-        return <ShoppingBag className="w-4 h-4 text-brand-primary" />;
+        return <ShoppingBag className="w-4 h-4 text-accent" />;
       case 'order_updated':
         return <CheckCheck className="w-4 h-4 text-accent-strong" />;
       case 'whatsapp_status':
@@ -109,9 +109,9 @@ export function NotificationPopover() {
         title="Notifications"
         aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
       >
-        <Bell className="w-4 h-4" />
+        <Bell className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
         {unreadCount > 0 && (
-          <span aria-hidden="true" className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-status-danger text-[10px] font-bold text-white ring-2 ring-white">
+          <span aria-hidden="true" className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none tabular-nums text-white ring-2 ring-paper sm:top-0.5 sm:right-0.5">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
@@ -119,13 +119,13 @@ export function NotificationPopover() {
 
       {/* Popover Dropdown (Latest 5 Notifications) */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-paper rounded-xl shadow-modal border border-brand-border z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] sm:w-96 bg-paper rounded-xl shadow-modal border border-line z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
           {/* Header */}
-          <div className="flex items-center justify-between px-4 py-3 bg-brand-bg/80 border-b border-brand-border">
+          <div className="flex items-center justify-between px-4 py-3 bg-counter/80 border-b border-line">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-brand-navy">Notifications</span>
+              <span className="text-xs font-bold text-ink">Notifications</span>
               {unreadCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-brand-primary-light text-brand-primary text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-bold">
                   {unreadCount} unread
                 </span>
               )}
@@ -134,7 +134,7 @@ export function NotificationPopover() {
               <button
                 type="button"
                 onClick={markAllAsRead}
-                className="text-[11px] font-semibold text-brand-primary hover:underline"
+                className="text-[11px] font-semibold text-accent hover:underline"
               >
                 Mark all read
               </button>
@@ -142,60 +142,61 @@ export function NotificationPopover() {
           </div>
 
           {/* List of Latest 5 */}
-          <div className="max-h-[360px] overflow-y-auto divide-y divide-brand-border/60">
+          <div className="max-h-[360px] overflow-y-auto divide-y divide-line/60">
             {latestFive.length === 0 ? (
-              <div className="p-6 text-center text-xs text-brand-muted">
+              <div className="p-6 text-center text-xs text-ink-muted">
                 No notifications right now
               </div>
             ) : (
               latestFive.map((item) => (
-                <div
+                <button
+                  type="button"
                   key={item.id}
                   onClick={() => handleNotificationClick(item)}
                   className={cn(
-                    'p-3.5 flex items-start gap-3 cursor-pointer hover:bg-counter transition-colors',
+                    'w-full text-left p-3.5 flex items-start gap-3 cursor-pointer hover:bg-counter transition-colors',
                     !item.read && 'bg-accent-soft/60'
                   )}
                 >
-                  <div className="p-2 rounded-lg bg-counter border border-brand-border/50 shrink-0 mt-0.5">
+                  <span className="p-2 rounded-lg bg-counter border border-line/50 shrink-0 mt-0.5">
                     {renderIcon(item.type)}
-                  </div>
+                  </span>
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1 mb-0.5">
-                      <span className="font-bold text-xs text-brand-navy truncate">
+                  <span className="flex-1 min-w-0 block">
+                    <span className="flex items-center justify-between gap-1 mb-0.5">
+                      <span className="font-bold text-xs text-ink truncate">
                         {item.title}
                       </span>
-                      <span className="text-[10px] text-brand-muted shrink-0 font-medium">
+                      <span className="text-[10px] text-ink-muted shrink-0 font-medium">
                         {timeAgo(item.timestamp)}
                       </span>
-                    </div>
+                    </span>
 
-                    <p className="text-xs text-brand-slate line-clamp-2 leading-relaxed">
+                    <span className="block text-xs text-ink line-clamp-2 leading-relaxed">
                       {item.message}
-                    </p>
+                    </span>
 
                     {item.total !== undefined && (
-                      <span className="inline-block mt-1 text-[11px] font-bold text-brand-primary">
+                      <span className="inline-block mt-1 text-[11px] font-bold text-accent tabular-nums">
                         {formatPKR(item.total)}
                       </span>
                     )}
-                  </div>
+                  </span>
 
                   {!item.read && (
-                    <span className="w-2 h-2 rounded-full bg-brand-primary shrink-0 mt-1.5" />
+                    <span className="w-2 h-2 rounded-full bg-accent shrink-0 mt-1.5" />
                   )}
-                </div>
+                </button>
               ))
             )}
           </div>
 
           {/* Footer View All Button */}
-          <div className="p-2.5 bg-brand-bg/80 border-t border-brand-border text-center">
+          <div className="p-2.5 bg-counter/80 border-t border-line text-center">
             <button
               type="button"
               onClick={handleViewAll}
-              className="w-full py-1.5 flex items-center justify-center gap-1.5 text-xs font-bold text-brand-navy hover:text-brand-primary transition-colors"
+              className="w-full py-1.5 flex items-center justify-center gap-1.5 text-xs font-bold text-ink hover:text-accent transition-colors"
             >
               <span>View All Notifications</span>
               <ArrowRight className="w-3.5 h-3.5" />

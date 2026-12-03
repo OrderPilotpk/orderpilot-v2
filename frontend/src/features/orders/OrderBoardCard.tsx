@@ -2,7 +2,7 @@ import type { MouseEvent, PointerEvent } from 'react';
 import { ArrowRight, FastForward, Globe, MessageCircle, QrCode, Store, X } from 'lucide-react';
 import type { Order } from '../../types';
 import { cn, formatPKR } from '../../lib/utils';
-import { fulfillmentLabel, isWebScreenshotOrder, orderSourceLabel, paymentMethodLabel } from './orderPresentation';
+import { isWebScreenshotOrder, orderSourceLabel, paymentMethodLabel } from './orderPresentation';
 import { nextBoardAction } from './orderActionPolicy';
 
 /** What a board card can do. Every callback is optional: a card only shows the buttons it was given. */
@@ -59,13 +59,17 @@ export function paymentBadgeFor(order: Order): PaymentBadge {
 /** The lines of the card: quantity, then the dish. Three lines are shown on the board; the rest is counted, not hidden. */
 const CHIT_LINES = 3;
 
+function shortSourceLabel(source?: Order['source']): string {
+  return source === 'qr_menu' ? 'QR' : source === 'web' ? 'Web' : source === 'manual' ? 'Manual' : 'WhatsApp';
+}
+
 function SourceMark({ order }: { order: Order }) {
   const Icon = order.source === 'qr_menu' ? QrCode : order.source === 'web' ? Globe : order.source === 'manual' ? Store : MessageCircle;
 
   return (
     <span title={orderSourceLabel(order.source)} className="inline-flex items-center gap-1 text-sm text-ink-muted">
       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      {order.source === 'qr_menu' ? 'QR' : order.source === 'web' ? 'Web' : order.source === 'manual' ? 'Manual' : 'WhatsApp'}
+      {shortSourceLabel(order.source)}
     </span>
   );
 }
@@ -80,18 +84,6 @@ export function compactAge(createdAt: string | Date | null | undefined, nowMs: n
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
-}
-
-/** Where the order came from, as a small pill beside the customer's name: WhatsApp in the accent colour, the rest plain. */
-function SourcePill({ order }: { order: Order }) {
-  const label = order.source === 'qr_menu' ? 'QR' : order.source === 'web' ? 'Web' : order.source === 'manual' ? 'Manual' : 'WhatsApp';
-  const whatsapp = label === 'WhatsApp';
-
-  return (
-    <span title={orderSourceLabel(order.source)} data-testid="order-card-source" className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold', whatsapp ? 'bg-accent-soft text-accent-strong' : 'bg-counter text-ink-muted')}>
-      {label}
-    </span>
-  );
 }
 
 const stop = (event: MouseEvent | PointerEvent) => event.stopPropagation();
@@ -127,53 +119,98 @@ export function OrderBoardCard({
   const busy = Boolean(actions.busy);
   const canVerify = order.paymentStatus === 'verification_pending' && order.status !== 'cancelled' && order.status !== 'completed';
   const isTerminal = order.status === 'completed' || order.status === 'cancelled';
-  const place = order.tableNumber ? `Dine-in · Table ${order.tableNumber}` : `${fulfillmentLabel(order.fulfillmentType)}${order.area ? ` · ${order.area}` : ''}`;
+  const sourceLabel = shortSourceLabel(order.source);
   const items = order.items ?? [];
+  const itemCount = items.reduce((sum, item) => sum + (Number(item.quantity) || 1), 0);
   const shown = items.slice(0, CHIT_LINES);
   const hiddenCount = items.length - shown.length;
 
   const waiting = order.status === 'new';
+  const age = compactAge(order.createdAt);
+  const isOverdue = !isTerminal && age.endsWith('d ago');
+
+  const compactButtonLabel =
+    next?.key === 'start_preparing'
+      ? 'Preparing'
+      : next?.key === 'mark_ready'
+        ? 'Ready'
+        : next?.key === 'complete'
+          ? order.fulfillmentType === 'dine_in'
+            ? 'Served'
+            : order.fulfillmentType === 'pickup'
+              ? 'Collected'
+              : 'Delivered'
+          : next?.label;
 
   return (
     <div
       data-testid={`order-card-${order.id}`}
-      className={cn('flex flex-col gap-2.5 rounded-xl border border-line bg-paper p-3 transition-colors hover:border-line-strong', isOverlay && 'border-accent shadow-raised')}
+      className={cn('flex flex-col gap-2 rounded-xl border border-line bg-paper p-3 transition-colors hover:border-line-strong', isOverlay && 'border-accent shadow-raised')}
     >
-      <header className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2">
+      <header className="flex flex-col">
+        <div className="flex items-center justify-between gap-2 leading-tight">
           {onOpen && !isOverlay ? (
             <button
               type="button"
               onClick={(event) => { event.stopPropagation(); onOpen(); }}
               onPointerDown={stop}
               title="Open this order"
-              className="-ml-1 inline-flex min-h-9 items-center rounded-md px-1 text-left font-mono text-sm font-semibold tabular-nums text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="-ml-1 inline-flex items-center rounded px-1 py-0.5 text-left font-mono text-xs font-medium tabular-nums text-ink-muted hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {order.orderNumber}
-              {order.tableNumber && <span className="ml-2 rounded-md bg-ink px-1.5 py-0.5 font-sans text-xs font-semibold text-paper">T{order.tableNumber}</span>}
+              {order.tableNumber && <span className="ml-1.5 rounded bg-ink px-1.5 py-0.5 font-sans text-xs font-semibold text-paper">T{order.tableNumber}</span>}
             </button>
           ) : (
-            <span className="font-mono text-sm font-semibold tabular-nums text-ink">
+            <span className="font-mono text-xs font-medium tabular-nums text-ink-muted">
               {order.orderNumber}
-              {order.tableNumber && <span className="ml-2 rounded-md bg-ink px-1.5 py-0.5 font-sans text-xs font-semibold text-paper">T{order.tableNumber}</span>}
+              {order.tableNumber && <span className="ml-1.5 rounded bg-ink px-1.5 py-0.5 font-sans text-xs font-semibold text-paper">T{order.tableNumber}</span>}
             </span>
           )}
-          {/* An order waiting to be confirmed shows its age in the warning colour; later stages are calm. */}
-          <span className={cn('shrink-0 font-mono text-xs tabular-nums', waiting ? 'text-warning' : 'text-ink-muted')}>{compactAge(order.createdAt)}</span>
+
+          {!isTerminal && !isOverlay && actions.onCancel && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(event) => { event.stopPropagation(); actions.onCancel?.(); }}
+              onPointerDown={stop}
+              aria-label="Cancel order"
+              title="Cancel order"
+              className="-my-1 -mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-ink-subtle transition-colors hover:bg-danger-soft hover:text-danger disabled:opacity-50 sm:h-6 sm:w-6"
+            >
+              <X className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden="true" />
+            </button>
+          )}
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="min-w-0 truncate text-sm font-semibold text-ink">{order.customerName}</h4>
-          <SourcePill order={order} />
+
+        <div className="flex items-baseline justify-between gap-2 leading-snug">
+          <h4 className="min-w-0 truncate text-sm font-bold text-ink">{order.customerName}</h4>
+          <span className="shrink-0 whitespace-nowrap font-mono text-sm font-medium tabular-nums text-ink">{formatPKR(order.total)}</span>
         </div>
-        <p className="truncate text-xs text-ink-muted">{place}</p>
+
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <p className="min-w-0 truncate text-xs text-ink-muted">
+            <span data-testid="order-card-source" title={orderSourceLabel(order.source)}>{sourceLabel}</span>
+            <span> · {itemCount} {itemCount === 1 ? 'item' : 'items'}</span>
+          </p>
+          {age && (
+            <span
+              className={cn(
+                'shrink-0 rounded-md px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums',
+                isOverdue ? 'bg-danger-soft text-danger' : waiting ? 'bg-warning-soft text-warning' : 'bg-counter text-ink-muted',
+              )}
+            >
+              {age}
+            </span>
+          )}
+        </div>
       </header>
 
       {!expanded && (
-        <ul className="space-y-0.5 border-y border-line py-2 text-sm text-ink" data-testid={`order-card-lines-${order.id}`}>
+        <ul className="space-y-0.5 text-sm leading-snug text-ink" data-testid={`order-card-lines-${order.id}`}>
           {items.length === 0 && <li className="text-ink-muted">No items</li>}
           {shown.map((item, index) => (
             <li key={`${item.id ?? index}`} className="flex gap-1.5">
-              <span className="font-semibold tabular-nums">{item.quantity}×</span>
+              <span className="font-medium tabular-nums text-ink-muted">{item.quantity}×</span>
               <span className="truncate">{item.name}</span>
             </li>
           ))}
@@ -181,14 +218,11 @@ export function OrderBoardCard({
         </ul>
       )}
 
-      {/* A short label sits beside the price; a long one (a lane can be 230 px wide) takes the row, in at most two lines, and the price
-          goes below it on the right. Never a four-line word stack. */}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-        <span className={cn('inline-flex min-w-0 max-w-full items-start gap-1.5 text-sm font-medium', payTone.text)} title={badge.label}>
+      <div className="flex items-center">
+        <span className={cn('inline-flex min-w-0 max-w-full items-start gap-1.5 text-xs font-medium', payTone.text)} title={badge.label}>
           <span className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', payTone.dot)} aria-hidden="true" />
           <span className="line-clamp-2 min-w-0 break-words">{badge.label}</span>
         </span>
-        <span className="ml-auto shrink-0 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-ink">{formatPKR(order.total)}</span>
       </div>
 
       {expanded && (
@@ -196,7 +230,7 @@ export function OrderBoardCard({
           <ul className="space-y-0.5">
             {items.map((item, index) => (
               <li key={`${item.id ?? index}`} className="flex gap-1.5">
-                <span className="font-semibold tabular-nums">{item.quantity}×</span>
+                <span className="font-semibold tabular-nums text-ink-muted">{item.quantity}×</span>
                 <span className="truncate">{item.name}</span>
               </li>
             ))}
@@ -212,25 +246,25 @@ export function OrderBoardCard({
         </div>
       )}
 
-      {/* Buttons: they never open the order or start a drag. The main action fills the row and the X (cancel) closes it, as in the design;
-          "Skip to ready" (a confirmed order only) is one small icon between them. Clicking the card opens the full order. */}
+      {/* Buttons: they never open the order or start a drag. Soft sage primary button matches Screen 1; Cancel X sits top-right. */}
       {!isTerminal && !isOverlay && (
-        <div className="flex items-center gap-2" onClick={stop} onPointerDown={stop}>
+        <div className="flex items-center gap-2 pt-0.5" onClick={stop} onPointerDown={stop}>
           {canVerify ? (
             <>
               <button type="button" disabled={busy || !actions.onVerifyPayment} onClick={actions.onVerifyPayment}
-                className="inline-flex h-11 min-w-0 flex-1 items-center justify-center rounded-lg bg-accent whitespace-nowrap px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
+                className="inline-flex h-11 min-w-0 flex-1 items-center justify-center rounded-lg border border-accent/25 bg-accent-soft whitespace-nowrap px-3 text-sm font-semibold text-accent-strong transition-colors hover:bg-accent hover:text-accent-on disabled:opacity-50 sm:h-9">
                 Verify
               </button>
               <button type="button" disabled={busy || !actions.onRejectPayment} onClick={actions.onRejectPayment}
-                className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg border border-danger/40 bg-paper px-3 text-sm font-semibold text-danger hover:bg-danger-soft disabled:opacity-50 sm:h-9">
+                className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg border border-danger/40 bg-paper px-3 text-sm font-semibold text-danger transition-colors hover:bg-danger-soft disabled:opacity-50 sm:h-9">
                 Reject
               </button>
             </>
           ) : next ? (
             <button type="button" disabled={busy || !actions.onAdvance} onClick={actions.onAdvance} aria-label={next.label} title={next.label}
-              className="inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent whitespace-nowrap px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong disabled:opacity-50 sm:h-9">
-              {next.key === 'start_preparing' ? 'Prepare' : next.label}<ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              className="inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-accent/25 bg-accent-soft whitespace-nowrap px-3 text-sm font-semibold text-accent-strong transition-colors hover:bg-accent hover:text-accent-on disabled:opacity-50 sm:h-9">
+              {compactButtonLabel}
+              <ArrowRight className="h-4 w-4 shrink-0 stroke-[1.75]" aria-hidden="true" />
             </button>
           ) : (
             <span className="flex-1" />
@@ -238,12 +272,7 @@ export function OrderBoardCard({
 
           {next && next.key === 'start_preparing' && actions.onSkipToReady && !canVerify && (
             <button type="button" disabled={busy} onClick={actions.onSkipToReady} aria-label="Skip to ready" title="Skip to ready: start preparing and mark ready together" className={iconButton}>
-              <FastForward className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
-          {actions.onCancel && (
-            <button type="button" disabled={busy} onClick={actions.onCancel} aria-label="Cancel order" title="Cancel order" className={cn(iconButton, 'hover:border-danger/40 hover:bg-danger-soft hover:text-danger')}>
-              <X className="h-4 w-4" aria-hidden="true" />
+              <FastForward className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
             </button>
           )}
         </div>

@@ -19,8 +19,10 @@ import {
 import { AgencyService } from '../../types';
 import { toast } from 'sonner';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function AgencyServicesPage() {
+  const inAppShell = useInAppShell();
   const { services, createService, updateService, deleteService } = useAgency();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -123,40 +125,55 @@ export function AgencyServicesPage() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Agency Services
-          </h1>
-          <p className="text-sm text-ink-muted mt-1">
-            Manage your service offerings, turnaround expectations, and starting pricing for WhatsApp AI intake.
-          </p>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6'}>
+      {/* Standalone header */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+              Agency Services
+            </h1>
+            <p className="text-sm text-ink-muted mt-1">
+              Manage your service offerings, turnaround expectations, and starting pricing for WhatsApp AI intake.
+            </p>
+          </div>
+
+          <Button
+            size="sm"
+            onClick={handleOpenAdd}
+            className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-2 shadow-subtle px-4 h-10"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Service</span>
+          </Button>
+        </div>
+      )}
+
+      {/* Search Bar & Inline Action */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 w-full sm:w-auto">
+          <div className="w-full sm:w-80">
+            <SearchInput
+              placeholder="Search agency services..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          <span className="text-xs text-ink-muted font-medium hidden md:inline-block shrink-0">
+            {filteredServices.length} {filteredServices.length === 1 ? 'service' : 'services'} available
+          </span>
         </div>
 
-        <Button
-          size="sm"
-          onClick={handleOpenAdd}
-          className="rounded-xl bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-2 shadow-xs px-4 h-10"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Service</span>
-        </Button>
-      </div>
-
-      {/* Search Bar */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="w-full sm:w-80">
-          <SearchInput
-            placeholder="Search agency services..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
-        <span className="text-xs text-ink-muted font-medium hidden sm:inline-block">
-          {filteredServices.length} {filteredServices.length === 1 ? 'service' : 'services'} available
-        </span>
+        {inAppShell && (
+          <Button
+            size="sm"
+            onClick={handleOpenAdd}
+            className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-2 shadow-subtle px-4 h-10 shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Service</span>
+          </Button>
+        )}
       </div>
 
       {/* Services Grid / Cards */}
@@ -314,14 +331,14 @@ export function AgencyServicesPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => setIsModalOpen(false)}
-                className="rounded-xl border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs"
+                className="rounded-lg border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 size="sm"
-                className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-4 text-xs shadow-xs"
+                className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-4 text-xs shadow-subtle"
               >
                 {serviceToEdit ? 'Save Changes' : 'Create Service'}
               </Button>

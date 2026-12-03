@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 import { workspaceApi } from '../api/workspace.api';
-import { SettingsPage } from '../features/settings/SettingsPage';
+import { TableOrderingPage } from '../features/tables/TableOrderingPage';
 import { useWorkspaceStore } from '../store/workspace.store';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -41,8 +41,8 @@ function renderSettings() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/']}>
-        <Routes><Route path="/" element={<SettingsPage />} /></Routes>
+      <MemoryRouter initialEntries={['/tables']}>
+        <Routes><Route path="/tables" element={<TableOrderingPage />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -68,9 +68,6 @@ function setup(dineInEnabled: boolean) {
 
 async function openTableTab() {
   renderSettings();
-  const tab = await screen.findByRole('tab', { name: 'Table QR ordering' });
-  fireEvent.mouseDown(tab);
-  fireEvent.click(tab);
   await screen.findByText('Turn on table QR ordering');
 }
 

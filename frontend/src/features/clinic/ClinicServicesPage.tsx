@@ -20,8 +20,10 @@ import {
 import { ClinicService } from '../../types';
 import { toast } from 'sonner';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function ClinicServicesPage() {
+  const inAppShell = useInAppShell();
   const { services, staff, createService, updateService, deleteService } = useClinic();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -141,43 +143,45 @@ export function ClinicServicesPage() {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Clinic Services
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
-              {services.length} Total
-            </span>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6 sm:space-y-8'}>
+      {/* Standalone header */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                Clinic Services
+              </h1>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
+                {services.length} Total
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Configure clinical offerings, fees, standard procedure times, and doctor assignments.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Configure clinical offerings, fees, standard procedure times, and doctor assignments.
-          </p>
+
+          <Button
+            size="sm"
+            onClick={handleOpenAdd}
+            className="gap-1.5 font-semibold text-xs rounded-lg bg-accent hover:bg-accent-strong text-white shadow-subtle self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Service</span>
+          </Button>
         </div>
+      )}
 
-        <Button
-          size="sm"
-          onClick={handleOpenAdd}
-          className="gap-1.5 font-semibold text-xs rounded-xl bg-accent hover:bg-accent-strong text-white shadow-xs self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Service</span>
-        </Button>
-      </div>
-
-      {/* Category Pills & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 max-w-full">
+      {/* Category Pills, Search & Inline Action */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0 max-w-full">
           {categories.map((cat) => (
             <button
               key={cat.id}
               onClick={() => setSelectedCategory(cat.id)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border ${
                 selectedCategory === cat.id
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-subtle'
                   : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
               }`}
             >
@@ -186,12 +190,24 @@ export function ClinicServicesPage() {
           ))}
         </div>
 
-        <div className="w-full sm:w-72">
-          <SearchInput
-            placeholder="Search clinic services..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
+        <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0">
+          <div className="w-full sm:w-64">
+            <SearchInput
+              placeholder="Search clinic services..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          {inAppShell && (
+            <Button
+              size="sm"
+              onClick={handleOpenAdd}
+              className="gap-1.5 font-semibold text-xs rounded-lg bg-accent hover:bg-accent-strong text-white shadow-subtle shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Service</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -345,10 +361,10 @@ export function ClinicServicesPage() {
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button size="sm" variant="outline" type="button" onClick={() => setIsModalOpen(false)} className="rounded-xl border-line text-ink hover:bg-counter">
+              <Button size="sm" variant="outline" type="button" onClick={() => setIsModalOpen(false)} className="rounded-lg border-line text-ink hover:bg-counter">
                 Cancel
               </Button>
-              <Button size="sm" type="submit" className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold">
+              <Button size="sm" type="submit" className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold">
                 {serviceToEdit ? 'Save Changes' : 'Create Treatment'}
               </Button>
             </div>

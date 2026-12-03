@@ -18,6 +18,8 @@ interface ConfirmModalProps {
   confirmText?: string;
   cancelText?: string;
   variant?: 'danger' | 'warning' | 'primary';
+  icon?: React.ReactNode;
+  hideCloseButton?: boolean;
   isLoading?: boolean;
   loadingText?: string;
 }
@@ -31,30 +33,37 @@ export function ConfirmModal({
   confirmText = 'Confirm',
   cancelText = 'Cancel',
   variant = 'danger',
+  icon,
+  hideCloseButton = false,
   isLoading = false,
   loadingText = 'Processing...',
 }: ConfirmModalProps) {
   const handleConfirm = async () => {
     await onConfirm();
   };
+  const showSideIcon = icon !== null;
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && !isLoading && onClose()}>
-      <DialogContent className="max-w-md p-6">
-        <div className="flex items-start gap-4">
-          <div
-            className={`h-11 w-11 rounded-lg flex items-center justify-center shrink-0 ${
-              variant === 'danger'
-                ? 'bg-danger-soft text-danger'
-                : 'bg-warning-soft text-warning'
-            }`}
-          >
-            {variant === 'danger' ? (
-              <Trash2 className="w-5 h-5" />
-            ) : (
-              <AlertTriangle className="w-5 h-5" />
-            )}
-          </div>
+      <DialogContent className={showSideIcon ? 'max-w-md p-6' : 'max-w-sm p-6'} hideCloseButton={hideCloseButton}>
+        <div className={showSideIcon ? 'flex items-start gap-4' : ''}>
+          {showSideIcon && (
+            <div
+              className={`h-11 w-11 rounded-lg flex items-center justify-center shrink-0 ${
+                variant === 'danger'
+                  ? 'bg-danger-soft text-danger'
+                  : variant === 'primary'
+                    ? 'bg-accent-soft text-accent-strong'
+                    : 'bg-warning-soft text-warning'
+              }`}
+            >
+              {icon ?? (variant === 'danger' ? (
+                <Trash2 className="w-5 h-5" />
+              ) : (
+                <AlertTriangle className="w-5 h-5" />
+              ))}
+            </div>
+          )}
           <div className="space-y-1.5 flex-1">
             <DialogTitle className="text-base font-semibold text-ink">
               {title}
@@ -65,7 +74,7 @@ export function ConfirmModal({
           </div>
         </div>
 
-        <DialogFooter className="mt-6 flex items-center justify-end gap-2 border-t border-line pt-4">
+        <DialogFooter className="flex items-center justify-end gap-2 border-t-0 pt-1">
           <Button
             type="button"
             variant="outline"

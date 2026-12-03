@@ -5,7 +5,7 @@ import { workspaceApi } from '../../api/workspace.api';
 import { pickStoreLink, storeShareMessage, whatsappShareUrl } from './storeLink';
 
 const linkButton =
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-line-strong bg-paper px-3 text-sm font-semibold text-ink transition-colors hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+  'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-paper px-3 text-sm font-semibold text-ink transition-colors hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9 shrink-0';
 
 async function copyLink(url: string) {
   try {
@@ -32,20 +32,23 @@ export function StoreLinkCard({ businessId, storeName }: { businessId: string | 
   if (!url) return null;
 
   return (
-    <section className="rounded-xl border border-line bg-paper p-4 sm:p-5" aria-label="Your store link" data-testid="store-link">
-      <h2 className="text-lg font-semibold text-ink">Your store link</h2>
-      <p className="mt-1 text-sm text-ink-muted">Customers order from this address. Share it on WhatsApp, Instagram or Google.</p>
-      <p className="mt-3 break-all rounded-lg bg-counter px-3 py-2.5 text-sm font-medium text-ink" data-testid="store-link-url">{url}</p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" onClick={() => void copyLink(url)} className={linkButton}>
-          <Copy className="h-4 w-4" aria-hidden="true" />Copy link
-        </button>
-        <a href={whatsappShareUrl(storeShareMessage(storeName, url))} target="_blank" rel="noopener noreferrer" className={linkButton} data-testid="store-link-whatsapp">
-          <Share2 className="h-4 w-4" aria-hidden="true" />Send on WhatsApp
-        </a>
-        <a href={url} target="_blank" rel="noopener noreferrer" className={linkButton}>
-          <ExternalLink className="h-4 w-4" aria-hidden="true" />Open store
-        </a>
+    <section className="rounded-xl border border-line bg-paper px-4 py-3" aria-label="Your store link" data-testid="store-link">
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+          <h2 className="shrink-0 text-sm font-semibold text-ink">Your store link</h2>
+          <p className="min-w-0 truncate rounded-lg bg-counter px-3 py-1.5 text-sm font-medium text-ink" data-testid="store-link-url" title={url}>{url}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" onClick={() => void copyLink(url)} className={linkButton}>
+            <Copy className="h-4 w-4" aria-hidden="true" />Copy link
+          </button>
+          <a href={whatsappShareUrl(storeShareMessage(storeName, url))} target="_blank" rel="noopener noreferrer" className={linkButton} data-testid="store-link-whatsapp">
+            <Share2 className="h-4 w-4" aria-hidden="true" />Send on WhatsApp
+          </a>
+          <a href={url} target="_blank" rel="noopener noreferrer" className={linkButton}>
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />Open store
+          </a>
+        </div>
       </div>
     </section>
   );

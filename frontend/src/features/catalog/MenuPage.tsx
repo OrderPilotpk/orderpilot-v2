@@ -13,10 +13,30 @@ import { Switch } from '../../components/ui/switch';
 import { TouchCheckbox } from '../../components/ui/touch-checkbox';
 import { formatPKR, cn } from '../../lib/utils';
 import { DealsManagementSection } from './DealsManagementSection';
-import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText, UtensilsCrossed } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { ListPagination } from '../../components/shared/ListPagination';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { useInAppShell } from '../../components/layout/appShellContext';
+
+function MenuItemThumb({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-counter text-ink-subtle sm:h-12 sm:w-12" aria-hidden="true">
+        <UtensilsCrossed className="h-4 w-4 stroke-[1.75]" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      onError={() => setFailed(true)}
+      className="h-10 w-10 shrink-0 rounded-lg border border-line object-cover sm:h-12 sm:w-12"
+    />
+  );
+}
 
 type SortKey = 'name' | 'category' | 'price' | 'stock';
 type SortDir = 'asc' | 'desc';
@@ -70,6 +90,7 @@ const menuItemClass =
   'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-sm text-ink outline-none hover:bg-counter focus:bg-counter sm:min-h-10';
 
 export function MenuPage() {
+  const inAppShell = useInAppShell();
   const {
     items,
     categories,
@@ -88,6 +109,7 @@ export function MenuPage() {
     (i) => !i.is_addon && Number(i.price) <= 0 && !(i.aiDetails?.variants ?? []).some((v) => Number(v.price_override ?? v.price) > 0)
   );
   const [activeView, setActiveView] = useState<'menu' | 'deals'>('menu');
+  const [dealCreateSignal, setDealCreateSignal] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState<string>('cat_all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showFlyerSection, setShowFlyerSection] = useState(false);
@@ -292,18 +314,35 @@ export function MenuPage() {
     'inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9';
 
   return (
-    <div className="relative space-y-5">
+    <div className={cn('relative', inAppShell ? 'space-y-3' : 'space-y-5')}>
       {/* Header: what this page is, one primary action, everything else in one menu */}
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-ink sm:text-3xl">Menu</h1>
-          {activeView === 'menu' && !isLoading && dishes.length > 0 && (
-            <p className="mt-1 text-sm text-ink-muted" data-testid="menu-summary">
-              {dishes.length} {dishes.length === 1 ? 'dish' : 'dishes'} in {realCategories.length} {realCategories.length === 1 ? 'category' : 'categories'}
-              {soldOutCount > 0 ? ` · ${soldOutCount} sold out` : ''}
-            </p>
-          )}
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-2.5">
+        {!inAppShell ? (
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-ink sm:text-3xl">Menu</h1>
+            {activeView === 'menu' && !isLoading && dishes.length > 0 && (
+              <p className="mt-1 text-sm text-ink-muted" data-testid="menu-summary">
+                {dishes.length} {dishes.length === 1 ? 'dish' : 'dishes'} in {realCategories.length} {realCategories.length === 1 ? 'category' : 'categories'}
+                {soldOutCount > 0 ? ` · ${soldOutCount} sold out` : ''}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div role="tablist" aria-label="Menu views" className="inline-flex gap-1 rounded-xl border border-line bg-counter p-1">
+            {(['menu', 'deals'] as const).map((view) => (
+              <button
+                key={view}
+                type="button"
+                role="tab"
+                aria-selected={activeView === view}
+                onClick={() => setActiveView(view)}
+                className={cn(segment, activeView === view ? 'bg-paper text-ink ring-1 ring-line-strong' : 'text-ink-muted hover:text-ink')}
+              >
+                {view === 'menu' ? 'Dishes' : 'Deals'}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           <DropdownMenu.Root>
@@ -341,30 +380,37 @@ export function MenuPage() {
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
 
-          {activeView === 'menu' && (
+          {activeView === 'menu' ? (
             <Button onClick={handleNew} data-testid="menu-add-item">
               <Plus className="h-4 w-4" aria-hidden="true" />
               Add item
             </Button>
-          )}
+          ) : inAppShell ? (
+            <Button onClick={() => setDealCreateSignal((n) => n + 1)} data-testid="deal-new">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              New deal
+            </Button>
+          ) : null}
         </div>
       </header>
 
-      {/* Dishes or deals: one place, two views */}
-      <div role="tablist" aria-label="Menu views" className="inline-flex gap-1 rounded-xl border border-line bg-counter p-1">
-        {(['menu', 'deals'] as const).map((view) => (
-          <button
-            key={view}
-            type="button"
-            role="tab"
-            aria-selected={activeView === view}
-            onClick={() => setActiveView(view)}
-            className={cn(segment, activeView === view ? 'bg-paper text-ink ring-1 ring-line-strong' : 'text-ink-muted hover:text-ink')}
-          >
-            {view === 'menu' ? 'Dishes' : 'Deals'}
-          </button>
-        ))}
-      </div>
+      {/* Standalone mode keeps Dishes / Deals below the page heading */}
+      {!inAppShell && (
+        <div role="tablist" aria-label="Menu views" className="inline-flex gap-1 rounded-xl border border-line bg-counter p-1">
+          {(['menu', 'deals'] as const).map((view) => (
+            <button
+              key={view}
+              type="button"
+              role="tab"
+              aria-selected={activeView === view}
+              onClick={() => setActiveView(view)}
+              className={cn(segment, activeView === view ? 'bg-paper text-ink ring-1 ring-line-strong' : 'text-ink-muted hover:text-ink')}
+            >
+              {view === 'menu' ? 'Dishes' : 'Deals'}
+            </button>
+          ))}
+        </div>
+      )}
 
       {unpricedItems.length > 0 && (
         <div role="alert" className="flex items-start gap-3 rounded-xl border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-ink">
@@ -396,12 +442,15 @@ export function MenuPage() {
 
       {/* Only the view that is open is mounted, so a hidden editor never sits behind another one. */}
       {activeView === 'deals' ? (
-        <DealsManagementSection onBackToMenu={() => setActiveView('menu')} />
+        <DealsManagementSection
+          onBackToMenu={() => setActiveView('menu')}
+          openNewSignal={inAppShell ? dealCreateSignal : undefined}
+        />
       ) : (
-        <section aria-label="Dishes" className="space-y-4">
-          {/* Categories and search */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Categories" data-testid="menu-categories">
+        <section aria-label="Dishes" className="space-y-3">
+          {/* Categories, search and sort on one compact bar */}
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-none pb-0.5 lg:flex-wrap lg:overflow-visible" role="group" aria-label="Categories" data-testid="menu-categories">
               {isLoading && categories.length === 0
                 ? Array.from({ length: 4 }).map((_, idx) => <div key={idx} className="h-11 w-24 shrink-0 rounded-lg bg-counter sm:h-9" />)
                 : categories.map((cat) => {
@@ -422,8 +471,8 @@ export function MenuPage() {
                   })}
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 lg:shrink-0">
+              <div className="min-w-0 flex-1 lg:w-56 lg:flex-none">
                 <SearchInput
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -431,12 +480,12 @@ export function MenuPage() {
                   aria-label="Search dishes"
                 />
               </div>
-              <label className="flex items-center gap-2 text-sm text-ink-muted sm:shrink-0">
-                <span className="shrink-0">Sort</span>
+              <label className="flex shrink-0 items-center gap-2 text-sm text-ink-muted">
+                <span className="sr-only sm:not-sr-only shrink-0">Sort</span>
                 <select
                   value={sortValue}
                   onChange={(e) => chooseSort(e.target.value)}
-                  className="control mt-0 min-w-0 flex-1 sm:w-52"
+                  className="control mt-0 w-36 sm:w-44"
                   aria-label="Sort dishes"
                   data-testid="menu-sort"
                 >
@@ -539,7 +588,7 @@ export function MenuPage() {
                       key={item.id}
                       data-testid="menu-row"
                       className={cn(
-                        'grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:items-center sm:gap-x-4',
+                        'grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1 px-3 py-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:items-center sm:gap-x-4 sm:px-4 sm:py-3',
                         isSelected && 'bg-accent-soft',
                         isDeletingThis && 'pointer-events-none opacity-40'
                       )}
@@ -553,9 +602,7 @@ export function MenuPage() {
                       />
 
                       <div className="flex min-w-0 items-start gap-3">
-                        {item.imageUrl && (
-                          <img src={item.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-line object-cover" />
-                        )}
+                        {item.imageUrl && <MenuItemThumb src={item.imageUrl} />}
                         <div className="min-w-0">
                           <p className="text-base font-semibold text-ink sm:text-sm">{item.name}</p>
                           {meta && <p className="mt-0.5 text-sm text-ink-muted">{meta}</p>}

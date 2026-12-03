@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { format, startOfDay, endOfDay, subDays, startOfMonth } from 'date-fns';
 
 export type DateFilterPreset = 'all' | 'today' | 'yesterday' | '7days' | '30days' | 'thisMonth' | 'custom';
-export type DateFilterScope = 'orders' | 'analytics';
+export type DateFilterScope = 'orders' | 'analytics' | 'customers';
 
 export interface DateRangeFilter {
   preset: DateFilterPreset;
@@ -14,6 +14,7 @@ interface DateFilterState {
   activeScope: DateFilterScope;
   ordersFilter: DateRangeFilter;
   analyticsFilter: DateRangeFilter;
+  customersFilter: DateRangeFilter;
 
   // Direct backwards-compatible properties mirroring activeScope
   preset: DateFilterPreset;
@@ -69,10 +70,17 @@ const parseLocalDate = (dateStr: string): Date => {
   return new Date(`${dateStr}T00:00:00`);
 };
 
+const scopeKey = (scope: DateFilterScope): 'ordersFilter' | 'analyticsFilter' | 'customersFilter' =>
+  scope === 'analytics' ? 'analyticsFilter' : scope === 'customers' ? 'customersFilter' : 'ordersFilter';
+
+const defaultPresetForScope = (scope: DateFilterScope): DateFilterPreset =>
+  scope === 'customers' ? 'thisMonth' : 'today';
+
 export const useDateFilterStore = create<DateFilterState>((set, get) => {
-  // Default to 'today' as requested by the user
+  // Orders & Analytics default to 'today'; Customers defaults to 'thisMonth'
   const initialPreset: DateFilterPreset = 'today';
   const initialRange = getPresetDates(initialPreset);
+  const initialCustomersRange = getPresetDates('thisMonth');
 
   const initialOrders: DateRangeFilter = {
     preset: initialPreset,
@@ -86,10 +94,17 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
     endDate: initialRange.endDate,
   };
 
+  const initialCustomers: DateRangeFilter = {
+    preset: 'thisMonth',
+    startDate: initialCustomersRange.startDate,
+    endDate: initialCustomersRange.endDate,
+  };
+
   return {
     activeScope: 'orders',
     ordersFilter: initialOrders,
     analyticsFilter: initialAnalytics,
+    customersFilter: initialCustomers,
 
     // Initial backwards-compatible values
     preset: initialOrders.preset,
@@ -97,7 +112,7 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
     endDate: initialOrders.endDate,
 
     setActiveScope: (scope: DateFilterScope) => {
-      const current = scope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+      const current = get()[scopeKey(scope)];
       set({
         activeScope: scope,
         preset: current.preset,
@@ -108,7 +123,7 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
 
     getFilter: (scope?: DateFilterScope) => {
       const targetScope = scope || get().activeScope;
-      return targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+      return get()[scopeKey(targetScope)];
     },
 
     setPreset: (preset, scope) => {
@@ -125,9 +140,9 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
         endDate: range.endDate,
       };
 
-      const partialUpdate: Partial<DateFilterState> = targetScope === 'analytics'
-        ? { analyticsFilter: updatedFilter }
-        : { ordersFilter: updatedFilter };
+      const partialUpdate: Partial<DateFilterState> = {
+        [scopeKey(targetScope)]: updatedFilter,
+      };
 
       if (targetScope === get().activeScope) {
         partialUpdate.preset = updatedFilter.preset;
@@ -153,9 +168,9 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
         endDate: validEnd,
       };
 
-      const partialUpdate: Partial<DateFilterState> = targetScope === 'analytics'
-        ? { analyticsFilter: updatedFilter }
-        : { ordersFilter: updatedFilter };
+      const partialUpdate: Partial<DateFilterState> = {
+        [scopeKey(targetScope)]: updatedFilter,
+      };
 
       if (targetScope === get().activeScope) {
         partialUpdate.preset = updatedFilter.preset;
@@ -166,19 +181,20 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
       set(partialUpdate as DateFilterState);
     },
 
-    resetFilter: (scope, resetTo = 'today') => {
+    resetFilter: (scope, resetTo) => {
       const targetScope = scope || get().activeScope;
-      const range = getPresetDates(resetTo);
+      const targetPreset = resetTo ?? defaultPresetForScope(targetScope);
+      const range = getPresetDates(targetPreset);
 
       const updatedFilter: DateRangeFilter = {
-        preset: resetTo,
+        preset: targetPreset,
         startDate: range.startDate,
         endDate: range.endDate,
       };
 
-      const partialUpdate: Partial<DateFilterState> = targetScope === 'analytics'
-        ? { analyticsFilter: updatedFilter }
-        : { ordersFilter: updatedFilter };
+      const partialUpdate: Partial<DateFilterState> = {
+        [scopeKey(targetScope)]: updatedFilter,
+      };
 
       if (targetScope === get().activeScope) {
         partialUpdate.preset = updatedFilter.preset;
@@ -191,7 +207,7 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
 
     isDateInFilter: (dateInput, scope) => {
       const targetScope = scope || 'orders';
-      const filter = targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+      const filter = get()[scopeKey(targetScope)];
       const { startDate, endDate, preset } = filter;
 
       if (preset === 'all' || (!startDate && !endDate)) return true;
@@ -218,7 +234,7 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
 
     getDisplayLabel: (scope) => {
       const targetScope = scope || get().activeScope;
-      const { preset, startDate, endDate } = targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+      const { preset, startDate, endDate } = get()[scopeKey(targetScope)];
 
       if (preset === 'all' || (!startDate && !endDate)) {
         return 'All Dates';
@@ -267,7 +283,7 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
 
     getCompactDisplayLabel: (scope) => {
       const targetScope = scope || get().activeScope;
-      const { preset, startDate, endDate } = targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+      const { preset, startDate, endDate } = get()[scopeKey(targetScope)];
 
       if (preset === 'all' || (!startDate && !endDate)) {
         return 'All';

@@ -368,7 +368,7 @@ export function ReceivingAccountsSection() {
   const accounts = accountsQuery.data ?? [];
 
   return (
-    <Card className="border-line shadow-xs" data-testid="receiving-accounts-section">
+    <Card className="border-line shadow-subtle" data-testid="receiving-accounts-section">
       <CardHeader className="pb-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
@@ -447,7 +447,7 @@ export function ReceivingAccountsSection() {
                   data-testid={`receiving-account-card-${account.id}`}
                   className={`flex flex-col gap-3 rounded-lg border p-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
                     account.is_active
-                      ? 'border-line bg-paper shadow-2xs'
+                      ? 'border-line bg-paper shadow-sm'
                       : 'border-line bg-counter opacity-80'
                   }`}
                 >
@@ -586,7 +586,7 @@ export function ReceivingAccountsSection() {
                       onClick={() => handleMethodChange(m.id)}
                       className={`flex items-center gap-2 rounded-lg border p-2.5 text-left transition-colors ${
                         isSelected
-                          ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                          ? 'border-slate-900 bg-slate-900 text-white shadow-subtle'
                           : 'border-line bg-paper hover:bg-counter text-ink'
                       }`}
                     >

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createTableQrDataUrl } from '../lib/tableQr';
 
 const settingsSource = readFileSync(
-  new URL('../features/settings/SettingsPage.tsx', import.meta.url),
+  new URL('../features/tables/TableOrderingPage.tsx', import.meta.url),
   'utf8',
 );
 

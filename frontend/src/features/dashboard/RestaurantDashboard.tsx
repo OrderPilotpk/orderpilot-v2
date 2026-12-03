@@ -8,6 +8,7 @@ import { useAnalytics } from '../../hooks/useAnalytics';
 import { ordersApi } from '../../api/orders.api';
 import { conversationsApi } from '../../api/conversations.api';
 import { useUIStore } from '../../store/ui.store';
+import { useInAppShell } from '../../components/layout/appShellContext';
 import { Button } from '../../components/ui/button';
 import { cn, formatPKR, timeAgo } from '../../lib/utils';
 import { StatusLabel } from '../orders/orderStatusUi';
@@ -18,8 +19,8 @@ import { useGoLive } from './useGoLive';
 
 function Section({ title, aside, children, testId }: { title: string; aside?: ReactNode; children: ReactNode; testId?: string }) {
   return (
-    <section className="border-t border-line pt-5" data-testid={testId} aria-label={title}>
-      <div className="mb-3 flex items-baseline justify-between gap-3">
+    <section className="border-t border-line pt-4" data-testid={testId} aria-label={title}>
+      <div className="mb-2.5 flex items-baseline justify-between gap-3">
         <h2 className="text-lg font-semibold text-ink">{title}</h2>
         {aside}
       </div>
@@ -44,6 +45,7 @@ function Figure({ label, value, note, testId, lead = false }: { label: string; v
 
 export function RestaurantDashboard() {
   const navigate = useNavigate();
+  const inAppShell = useInAppShell();
   const { currentUser, currentWorkspace } = useWorkspaceStore();
   const openOrderDetail = useUIStore((s) => s.openOrderDetail);
 
@@ -89,10 +91,14 @@ export function RestaurantDashboard() {
   const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  const actions = useMemo(
-    () => buildHomeActions(orders, inboxConversations as unknown[], Boolean(currentWorkspace?.whatsappConnected)),
-    [orders, inboxConversations, currentWorkspace?.whatsappConnected],
-  );
+  const actions = useMemo(() => {
+    const raw = buildHomeActions(orders, inboxConversations as unknown[], Boolean(currentWorkspace?.whatsappConnected));
+    // Inside AppShell, if the setup checklist's current step is already "Connect WhatsApp", don't repeat a second WhatsApp CTA right below it.
+    if (inAppShell && goLive.visible && goLive.summary.next?.id === 'whatsapp') {
+      return raw.filter((action) => action.id !== 'whatsapp');
+    }
+    return raw;
+  }, [orders, inboxConversations, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id]);
 
   const ordersToday = analytics?.orders_today?.count ?? analytics?.ordersTodayData?.count ?? analytics?.ordersToday ?? 0;
   const ordersChange = analytics?.orders_today?.change_pct ?? analytics?.ordersTodayData?.changePct ?? analytics?.ordersChangePct ?? null;
@@ -125,11 +131,13 @@ export function RestaurantDashboard() {
   const analyticsOk = !analyticsLoading && !analyticsError;
 
   return (
-    <div className="space-y-6" data-testid="home">
-      <header>
-        <h1 className="text-2xl font-bold text-ink sm:text-3xl">Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}</h1>
-        <p className="mt-1 text-sm text-ink-muted">{currentWorkspace?.name ? `${currentWorkspace.name} · ` : ''}{today}</p>
-      </header>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6'} data-testid="home">
+      {!inAppShell && (
+        <header>
+          <h1 className="text-2xl font-bold text-ink sm:text-3xl">Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}</h1>
+          <p className="mt-1 text-sm text-ink-muted">{currentWorkspace?.name ? `${currentWorkspace.name} · ` : ''}{today}</p>
+        </header>
+      )}
 
       {/* 0. A new restaurant's set-up steps, until they are done or the owner hides them. */}
       {goLive.visible && <GoLiveChecklist summary={goLive.summary} onHide={goLive.hide} />}
@@ -180,58 +188,59 @@ export function RestaurantDashboard() {
         )}
       </Section>
 
-      {/* 3. Recent orders as a ruled list: tap one to open it. */}
-      <Section title="Recent orders" aside={<MoreLink to="/orders">All orders</MoreLink>} testId="home-recent-orders">
-        {ordersLoading ? (
-          <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
-        ) : ordersError ? (
-          <p className="text-sm text-danger" role="alert">Recent orders could not be loaded. They refresh on their own; check your connection if this stays.</p>
-        ) : recentOrders.length === 0 ? (
-          <p className="text-sm text-ink-muted">No orders yet. Orders from WhatsApp, your web menu, table QR codes and the New order button appear here.</p>
-        ) : (
-          <ul className="divide-y divide-line rounded-xl border border-line bg-paper">
-            {recentOrders.map((order) => (
-              <li key={order.id}>
-                <button type="button" onClick={() => openOrderDetail(order.id)} className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-counter" aria-label={`Open order ${order.orderNumber}, ${order.customerName || 'customer'}`}>
-                  <span className="min-w-0">
-                    <span className="block font-semibold tabular-nums text-ink">{order.orderNumber} <span className="font-normal text-ink-muted">· {order.customerName || 'Customer'}</span></span>
-                    <span className="block truncate text-sm text-ink-muted">{order.area || order.deliveryAddress || 'No area'} · {timeAgo(order.createdAt)}</span>
-                  </span>
-                  <span className="flex shrink-0 flex-col items-end gap-0.5">
-                    <span className="font-semibold tabular-nums text-ink">{formatPKR(order.total)}</span>
-                    <StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} />
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+      {/* 3 & 4. Recent orders + Recent WhatsApp activity side-by-side on desktop */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <Section title="Recent orders" aside={<MoreLink to="/orders">All orders</MoreLink>} testId="home-recent-orders">
+          {ordersLoading ? (
+            <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
+          ) : ordersError ? (
+            <p className="text-sm text-danger" role="alert">Recent orders could not be loaded. They refresh on their own; check your connection if this stays.</p>
+          ) : recentOrders.length === 0 ? (
+            <p className="text-sm text-ink-muted">No orders yet. Orders from WhatsApp, your web menu, table QR codes and the New order button appear here.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line bg-paper">
+              {recentOrders.map((order) => (
+                <li key={order.id}>
+                  <button type="button" onClick={() => openOrderDetail(order.id)} className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-counter" aria-label={`Open order ${order.orderNumber}, ${order.customerName || 'customer'}`}>
+                    <span className="min-w-0">
+                      <span className="block font-semibold tabular-nums text-ink">{order.orderNumber} <span className="font-normal text-ink-muted">· {order.customerName || 'Customer'}</span></span>
+                      <span className="block truncate text-sm text-ink-muted">{order.area || order.deliveryAddress || 'No area'} · {timeAgo(order.createdAt)}</span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end gap-0.5">
+                      <span className="font-semibold tabular-nums text-ink">{formatPKR(order.total)}</span>
+                      <StatusLabel status={order.status} fulfillmentType={order.fulfillmentType} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
 
-      {/* 4. Recent WhatsApp activity as a compact list. */}
-      <Section title="Recent WhatsApp chats" aside={<MoreLink to="/inbox">Open inbox</MoreLink>} testId="home-recent-chats">
-        {conversationsLoading ? (
-          <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
-        ) : conversationsError ? (
-          <p className="text-sm text-danger" role="alert">Recent chats could not be loaded. Check your connection or your permissions.</p>
-        ) : recentChats.length === 0 ? (
-          <p className="text-sm text-ink-muted">No chats yet. Customer conversations appear here as soon as someone messages your WhatsApp number.</p>
-        ) : (
-          <ul className="divide-y divide-line rounded-xl border border-line bg-paper">
-            {recentChats.map((chat) => (
-              <li key={chat.id}>
-                <button type="button" onClick={() => navigate('/inbox')} className="flex min-h-14 w-full items-start justify-between gap-3 px-4 py-3 text-left hover:bg-counter" aria-label={`Open chat with ${chat.who}`}>
-                  <span className="min-w-0">
-                    <span className="block font-semibold text-ink">{chat.who} <span className="font-normal text-ink-muted">· {chat.handled}</span></span>
-                    <span className="block truncate text-sm text-ink-muted">{chat.text}</span>
-                  </span>
-                  <span className="shrink-0 pt-0.5 text-sm text-ink-muted">{chat.time}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+        <Section title="Recent WhatsApp chats" aside={<MoreLink to="/inbox">Open inbox</MoreLink>} testId="home-recent-chats">
+          {conversationsLoading ? (
+            <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
+          ) : conversationsError ? (
+            <p className="text-sm text-danger" role="alert">Recent chats could not be loaded. Check your connection or your permissions.</p>
+          ) : recentChats.length === 0 ? (
+            <p className="text-sm text-ink-muted">No chats yet. Customer conversations appear here as soon as someone messages your WhatsApp number.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line bg-paper">
+              {recentChats.map((chat) => (
+                <li key={chat.id}>
+                  <button type="button" onClick={() => navigate('/inbox')} className="flex min-h-14 w-full items-start justify-between gap-3 px-4 py-2.5 text-left hover:bg-counter" aria-label={`Open chat with ${chat.who}`}>
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-ink">{chat.who} <span className="font-normal text-ink-muted">· {chat.handled}</span></span>
+                      <span className="block truncate text-sm text-ink-muted">{chat.text}</span>
+                    </span>
+                    <span className="shrink-0 pt-0.5 text-sm text-ink-muted">{chat.time}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+      </div>
     </div>
   );
 }

@@ -80,6 +80,9 @@ const KdsPage = lazy(() =>
 const MenuPage = lazy(() =>
   import('../features/catalog/MenuPage').then((m) => ({ default: m.MenuPage }))
 );
+const TableOrderingPage = lazy(() =>
+  import('../features/tables/TableOrderingPage').then((m) => ({ default: m.TableOrderingPage }))
+);
 const RestaurantAnalytics = lazy(() =>
   import('../features/analytics/RestaurantAnalytics').then((m) => ({ default: m.RestaurantAnalytics }))
 );
@@ -473,12 +476,20 @@ export const router = createBrowserRouter([{
           </CapabilityGuard>
         ),
       },
-      // Operations (Menu: Restaurant capability)
+      // Operations (Menu & Table Ordering: Restaurant capability)
       {
         path: 'menu',
         element: (
           <CapabilityGuard requiredCapability="menu">
             <MenuPage />
+          </CapabilityGuard>
+        ),
+      },
+      {
+        path: 'tables',
+        element: (
+          <CapabilityGuard requiredCapability="menu">
+            <TableOrderingPage />
           </CapabilityGuard>
         ),
       },
@@ -603,6 +614,14 @@ export const router = createBrowserRouter([{
             element: (
               <CapabilityGuard requiredCapability="menu">
                 <MenuPage />
+              </CapabilityGuard>
+            ),
+          },
+          {
+            path: 'tables',
+            element: (
+              <CapabilityGuard requiredCapability="menu">
+                <TableOrderingPage />
               </CapabilityGuard>
             ),
           },

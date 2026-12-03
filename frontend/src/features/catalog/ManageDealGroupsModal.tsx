@@ -180,7 +180,7 @@ export function ManageDealGroupsModal({
             onChange={(e) => setNewGroupName(e.target.value)}
             className="flex-1 text-xs h-11 px-3.5 rounded-xl border-line"
           />
-          <Button type="submit" size="sm" className="bg-accent hover:bg-accent-strong text-white font-semibold text-xs gap-1.5 shrink-0 rounded-xl h-11 px-4 shadow-xs">
+          <Button type="submit" size="sm" className="bg-accent hover:bg-accent-strong text-white font-semibold text-xs gap-1.5 shrink-0 rounded-lg h-11 px-4 shadow-subtle">
             <Plus className="w-4 h-4" /> Add Group
           </Button>
         </form>
@@ -227,7 +227,7 @@ export function ManageDealGroupsModal({
                         size="sm"
                         onClick={() => handleSaveRename(group)}
                         disabled={isSubmitting}
-                        className="h-9 px-3 bg-accent hover:bg-accent-strong text-white text-xs font-semibold rounded-xl"
+                        className="h-9 px-3 bg-accent hover:bg-accent-strong text-white text-xs font-semibold rounded-lg"
                       >
                         {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                       </Button>
@@ -235,7 +235,7 @@ export function ManageDealGroupsModal({
                         size="sm"
                         variant="ghost"
                         onClick={() => setEditingGroup(null)}
-                        className="h-9 px-2.5 text-xs text-ink-muted rounded-xl"
+                        className="h-9 px-2.5 text-xs text-ink-muted rounded-lg"
                       >
                         <X className="w-3.5 h-3.5" />
                       </Button>

@@ -36,9 +36,9 @@ export function FeatureAccessRow({
   const planAccessBool = !isNoPlan && (typeof planAccess === 'string' ? planAccess !== 'Not Included' && planAccess !== 'false' : Boolean(planAccess));
 
   return (
-    <tr className="hover:bg-brand-bg/40 transition-colors border-b border-brand-border/40">
+    <tr className="hover:bg-counter/40 transition-colors border-b border-line/40">
       {/* Feature Name & Description */}
-      <td className="px-4 py-3.5 text-brand-navy max-w-xs">
+      <td className="px-4 py-3.5 text-ink max-w-xs">
         <div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold">{featureName}</span>
@@ -64,7 +64,7 @@ export function FeatureAccessRow({
       </td>
 
       {/* Plan Access */}
-      <td className="px-4 py-3.5 text-brand-muted font-medium whitespace-nowrap">
+      <td className="px-4 py-3.5 text-ink-muted font-medium whitespace-nowrap">
         {isNoPlan ? (
           <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-counter text-ink-muted border border-line">
             No active plan
@@ -158,7 +158,7 @@ export function FeatureAccessRow({
           disabled={adminOverride === null}
           onChange={(e) => onReasonChange && onReasonChange(e.target.value)}
           placeholder={adminOverride !== null ? 'e.g. Special trial grant' : 'No override active'}
-          className="w-full max-w-xs px-2.5 py-1 text-xs bg-brand-bg/60 border border-brand-border rounded focus:bg-paper focus:outline-none focus:ring-1 focus:ring-brand-primary text-brand-navy placeholder:text-brand-placeholder disabled:opacity-40 disabled:cursor-not-allowed"
+          className="w-full max-w-xs px-2.5 py-1 text-xs bg-counter/60 border border-line rounded focus:bg-paper focus:outline-none focus:ring-1 focus:ring-accent text-ink placeholder:text-ink-subtle disabled:opacity-40 disabled:cursor-not-allowed"
         />
       </td>
     </tr>

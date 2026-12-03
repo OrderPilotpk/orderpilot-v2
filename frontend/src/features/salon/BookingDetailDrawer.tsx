@@ -160,7 +160,7 @@ export function BookingDetailDrawer() {
             {booking.status === 'pending' && (
               <Button
                 onClick={() => handleStatusAdvance('confirmed')}
-                className="w-full font-bold text-xs h-11 rounded-xl bg-accent hover:bg-accent-strong text-white"
+                className="w-full font-bold text-xs h-11 rounded-lg bg-accent hover:bg-accent-strong text-white"
               >
                 Confirm Appointment & Lock Slot
               </Button>
@@ -169,7 +169,7 @@ export function BookingDetailDrawer() {
             {booking.status === 'confirmed' && (
               <Button
                 onClick={() => handleStatusAdvance('in_progress')}
-                className="w-full font-bold text-xs h-11 rounded-xl bg-accent hover:bg-accent-strong text-white"
+                className="w-full font-bold text-xs h-11 rounded-lg bg-accent hover:bg-accent-strong text-white"
               >
                 Check In Client (Start Service)
               </Button>
@@ -178,7 +178,7 @@ export function BookingDetailDrawer() {
             {booking.status === 'in_progress' && (
               <Button
                 onClick={() => handleStatusAdvance('completed')}
-                className="w-full font-bold text-xs h-11 rounded-xl bg-accent hover:bg-accent-strong text-white"
+                className="w-full font-bold text-xs h-11 rounded-lg bg-accent hover:bg-accent-strong text-white"
               >
                 Mark Service Completed
               </Button>
@@ -188,7 +188,7 @@ export function BookingDetailDrawer() {
               <Button
                 variant="outline"
                 onClick={() => handleStatusAdvance('cancelled')}
-                className="w-full text-xs h-10 rounded-xl text-danger hover:bg-danger-soft border-danger/30"
+                className="w-full text-xs h-10 rounded-lg text-danger hover:bg-danger-soft border-danger/30"
               >
                 Cancel Appointment
               </Button>
