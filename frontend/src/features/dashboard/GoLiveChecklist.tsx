@@ -9,10 +9,15 @@ export function GoLiveChecklist({ summary, onHide }: { summary: GoLiveSummary; o
   const { steps, done, total, next } = summary;
 
   return (
-    <section className="rounded-xl border border-line bg-paper p-4 sm:p-5" aria-label="Get your restaurant live" data-testid="go-live">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-lg font-semibold text-ink">Get your restaurant live</h2>
-        <p className="text-sm font-medium text-ink-muted" data-testid="go-live-count">{done} of {total} done</p>
+    <section className="rounded-xl border border-line bg-paper p-3.5 sm:p-4" aria-label="Get your restaurant live" data-testid="go-live">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2 className="text-base font-semibold text-ink sm:text-lg">Get your restaurant live</h2>
+        <div className="flex items-center gap-3 text-sm">
+          <p className="font-medium text-ink-muted tabular-nums" data-testid="go-live-count">{done} of {total} done</p>
+          <button type="button" onClick={onHide} className="inline-flex min-h-11 items-center font-medium text-ink-muted underline-offset-4 hover:text-ink hover:underline sm:min-h-9">
+            Hide this checklist
+          </button>
+        </div>
       </div>
 
       <div
@@ -22,24 +27,24 @@ export function GoLiveChecklist({ summary, onHide }: { summary: GoLiveSummary; o
         aria-valuemax={total}
         aria-valuenow={done}
         aria-valuetext={`${done} of ${total} steps done`}
-        className="mt-3 flex gap-1.5"
+        className="mt-2.5 flex gap-1.5"
       >
         {steps.map((step) => <span key={step.id} className={cn('h-1.5 flex-1 rounded-full', step.done ? 'bg-accent' : 'bg-line')} aria-hidden="true" />)}
       </div>
 
       {next && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3" data-testid="go-live-next">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3" data-testid="go-live-next">
           <div className="min-w-0">
             <p className="font-semibold text-ink">Next: {next.title}</p>
             <p className="text-sm text-ink-muted">{next.detail}</p>
           </div>
-          <Button asChild className="shrink-0"><Link to={next.to}>{next.cta}</Link></Button>
+          <Button asChild size="sm" className="shrink-0"><Link to={next.to}>{next.cta}</Link></Button>
         </div>
       )}
 
-      <ol className="mt-4 divide-y divide-line border-t border-line">
+      <ol className="mt-3 grid grid-cols-1 gap-x-6 divide-y divide-line border-t border-line pt-1 sm:grid-cols-2 sm:divide-y-0">
         {steps.map((step) => (
-          <li key={step.id} className="flex min-h-11 items-center gap-3 py-2 text-sm" data-testid={`go-live-step-${step.id}`} data-done={step.done}>
+          <li key={step.id} className="flex min-h-10 items-center gap-2.5 py-1.5 text-sm" data-testid={`go-live-step-${step.id}`} data-done={step.done}>
             <span className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-full border', step.done ? 'border-accent bg-accent text-white' : 'border-line-strong text-transparent')} aria-hidden="true">
               <Check className="h-3 w-3" />
             </span>
@@ -48,10 +53,6 @@ export function GoLiveChecklist({ summary, onHide }: { summary: GoLiveSummary; o
           </li>
         ))}
       </ol>
-
-      <button type="button" onClick={onHide} className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-ink-muted underline-offset-4 hover:text-ink hover:underline">
-        Hide this checklist
-      </button>
     </section>
   );
 }

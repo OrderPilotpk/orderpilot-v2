@@ -368,11 +368,11 @@ export function Business360DetailPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-[450px] bg-paper rounded-2xl border border-brand-border/80 p-12 flex flex-col items-center justify-center text-center space-y-4">
-        <RefreshCw className="w-8 h-8 text-brand-primary animate-spin" />
+      <div className="min-h-[450px] bg-paper rounded-2xl border border-line/80 p-12 flex flex-col items-center justify-center text-center space-y-4">
+        <RefreshCw className="w-8 h-8 text-accent animate-spin" />
         <div>
-          <h3 className="text-base font-bold text-brand-navy">Loading Store Profile</h3>
-          <p className="text-xs text-brand-muted mt-1">Retrieving verified business metrics and configurations...</p>
+          <h3 className="text-base font-bold text-ink">Loading Store Profile</h3>
+          <p className="text-xs text-ink-muted mt-1">Retrieving verified business metrics and configurations...</p>
         </div>
       </div>
     );
@@ -380,15 +380,15 @@ export function Business360DetailPage() {
 
   if (isError || !business) {
     return (
-      <div className="min-h-[400px] bg-paper rounded-2xl border border-brand-border/80 p-12 flex flex-col items-center justify-center text-center space-y-4">
+      <div className="min-h-[400px] bg-paper rounded-2xl border border-line/80 p-12 flex flex-col items-center justify-center text-center space-y-4">
         <AlertCircle className="w-10 h-10 text-danger" />
         <div>
-          <h3 className="text-base font-bold text-brand-navy">Business Not Found</h3>
-          <p className="text-xs text-brand-muted mt-1">The business ID "{businessId}" could not be found or loaded.</p>
+          <h3 className="text-base font-bold text-ink">Business Not Found</h3>
+          <p className="text-xs text-ink-muted mt-1">The business ID "{businessId}" could not be found or loaded.</p>
         </div>
         <button
           onClick={() => navigate('/admin/businesses')}
-          className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary rounded-xl hover:bg-brand-primary/90"
+          className="px-4 py-2 text-xs font-semibold text-white bg-accent rounded-lg hover:bg-accent/90"
         >
           Return to Businesses List
         </button>
@@ -403,9 +403,9 @@ export function Business360DetailPage() {
       case 'restaurant':
         return (
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Total Orders</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Total Orders</span>
+              <span className="text-lg font-bold text-ink">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-accent-soft p-3 rounded-xl border border-accent/30">
               <span className="text-xs font-semibold text-accent-strong block">Completed Orders</span>
@@ -419,17 +419,17 @@ export function Business360DetailPage() {
               <span className="text-xs font-semibold text-danger block">Cancelled Orders</span>
               <span className="text-lg font-bold text-danger">{m.cancelledTransactions ?? 0}</span>
             </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Total Revenue</span>
-              <span className="text-lg font-bold text-brand-navy">Rs. {m.revenue.toLocaleString()}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Total Revenue</span>
+              <span className="text-lg font-bold text-ink">Rs. {m.revenue.toLocaleString()}</span>
             </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Avg Order Value</span>
-              <span className="text-lg font-bold text-brand-navy">Rs. {(m.avgOrderValue ?? 0).toLocaleString()}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Avg Order Value</span>
+              <span className="text-lg font-bold text-ink">Rs. {(m.avgOrderValue ?? 0).toLocaleString()}</span>
             </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Customers</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Customers</span>
+              <span className="text-lg font-bold text-ink">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -437,9 +437,9 @@ export function Business360DetailPage() {
       case 'salon':
         return (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Total Bookings</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Total Bookings</span>
+              <span className="text-lg font-bold text-ink">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-accent-soft p-3 rounded-xl border border-accent/30">
               <span className="text-xs font-semibold text-accent-strong block">Completed</span>
@@ -453,9 +453,9 @@ export function Business360DetailPage() {
               <span className="text-xs font-semibold text-danger block">Cancelled</span>
               <span className="text-lg font-bold text-danger">{m.cancelledTransactions ?? 0}</span>
             </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Customers</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Customers</span>
+              <span className="text-lg font-bold text-ink">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -463,9 +463,9 @@ export function Business360DetailPage() {
       case 'clinic':
         return (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Total Appointments</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Total Appointments</span>
+              <span className="text-lg font-bold text-ink">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-accent-soft p-3 rounded-xl border border-accent/30">
               <span className="text-xs font-semibold text-accent-strong block">Completed</span>
@@ -479,9 +479,9 @@ export function Business360DetailPage() {
               <span className="text-xs font-semibold text-danger block">Cancelled</span>
               <span className="text-lg font-bold text-danger">{m.cancelledTransactions ?? 0}</span>
             </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Patients</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Patients</span>
+              <span className="text-lg font-bold text-ink">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -489,9 +489,9 @@ export function Business360DetailPage() {
       default:
         return (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Total Transactions</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Total Transactions</span>
+              <span className="text-lg font-bold text-ink">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-accent-soft p-3 rounded-xl border border-accent/30">
               <span className="text-xs font-semibold text-accent-strong block">Completed</span>
@@ -501,9 +501,9 @@ export function Business360DetailPage() {
               <span className="text-xs font-semibold text-warning block">Pending</span>
               <span className="text-lg font-bold text-warning">{m.pendingTransactions ?? 0}</span>
             </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-xs font-semibold text-brand-muted block">Customers</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount}</span>
+            <div className="bg-counter/60 p-3 rounded-xl border border-line/60">
+              <span className="text-xs font-semibold text-ink-muted block">Customers</span>
+              <span className="text-lg font-bold text-ink">{m.customersCount}</span>
             </div>
           </div>
         );
@@ -574,41 +574,41 @@ export function Business360DetailPage() {
         <div className="space-y-6">
           {/* A. Operational Status Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-paper p-4 rounded-xl border border-brand-border/80">
-              <span className="text-xs font-semibold text-brand-muted block">Business Status</span>
+            <div className="bg-paper p-4 rounded-xl border border-line/80">
+              <span className="text-xs font-semibold text-ink-muted block">Business Status</span>
               <div className="mt-1">
                 <StatusBadge status={business.status} />
               </div>
             </div>
 
-            <div className="bg-paper p-4 rounded-xl border border-brand-border/80">
-              <span className="text-xs font-semibold text-brand-muted block">WhatsApp Transport</span>
+            <div className="bg-paper p-4 rounded-xl border border-line/80">
+              <span className="text-xs font-semibold text-ink-muted block">WhatsApp Transport</span>
               <div className="mt-1 flex items-center gap-2">
                 <StatusBadge status={whatsappConn.status} />
-                <span className="text-xs font-medium text-brand-slate truncate">
+                <span className="text-xs font-medium text-ink truncate">
                   {whatsappConn.connectionMethod || 'Not configured'}
                 </span>
               </div>
             </div>
 
-            <div className="bg-paper p-4 rounded-xl border border-brand-border/80">
-              <span className="text-xs font-semibold text-brand-muted block">AI Engine</span>
+            <div className="bg-paper p-4 rounded-xl border border-line/80">
+              <span className="text-xs font-semibold text-ink-muted block">AI Engine</span>
               <div className="mt-1 flex items-center gap-2">
                 <span
                   className={`inline-flex px-2 py-0.5 rounded text-xs font-semibold border ${
                     business.aiEnabled
-                      ? 'bg-brand-primary-light text-brand-primary-hover border-brand-primary/30'
+                      ? 'bg-accent-soft text-accent-strong border-accent/30'
                       : 'bg-counter text-ink-muted border-line'
                   }`}
                 >
                   {business.aiEnabled ? 'Enabled' : 'Disabled'}
                 </span>
-                <span className="text-xs text-brand-muted truncate">{aiUsage.model}</span>
+                <span className="text-xs text-ink-muted truncate">{aiUsage.model}</span>
               </div>
             </div>
 
-            <div className="bg-paper p-4 rounded-xl border border-brand-border/80">
-              <span className="text-xs font-semibold text-brand-muted block">Plan & Entitlement</span>
+            <div className="bg-paper p-4 rounded-xl border border-line/80">
+              <span className="text-xs font-semibold text-ink-muted block">Plan & Entitlement</span>
               <span className="text-sm font-bold text-ink mt-1 block truncate">
                 {activeSub?.plan_name || 'No active plan'}
               </span>
@@ -616,22 +616,22 @@ export function Business360DetailPage() {
           </div>
 
           {/* B. Dynamic Business Performance */}
-          <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-3">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-2.5">
-              <h2 className="text-sm font-bold text-brand-navy">
+          <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-line/60 pb-2.5">
+              <h2 className="text-sm font-bold text-ink">
                 Operational Performance &bull; {business.type.charAt(0).toUpperCase() + business.type.slice(1)}
               </h2>
-              <span className="text-xs text-brand-muted">Vertical specific metrics</span>
+              <span className="text-xs text-ink-muted">Vertical specific metrics</span>
             </div>
             {renderVerticalPerformanceMetrics()}
           </div>
 
           {/* C. OrderPilot Commercial Billing Summary (Isolated) */}
-          <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-3">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+          <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-line/60 pb-3">
               <div>
-                <h2 className="text-base font-bold text-brand-navy">OrderPilot Billing Summary</h2>
-                <p className="text-xs text-brand-muted">Fees accrued on orders and weekly bills still owed. An accrued fee is not necessarily unpaid.</p>
+                <h2 className="text-base font-bold text-ink">OrderPilot Billing Summary</h2>
+                <p className="text-xs text-ink-muted">Fees accrued on orders and weekly bills still owed. An accrued fee is not necessarily unpaid.</p>
               </div>
               <a
                 href={restaurantProfilePath(business.id)}
@@ -639,7 +639,7 @@ export function Business360DetailPage() {
                   e.preventDefault();
                   navigate(restaurantProfilePath(business.id));
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-primary bg-brand-primary-light/60 hover:bg-brand-primary-light rounded-xl border border-brand-primary/20 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-accent bg-accent-soft/60 hover:bg-accent-soft rounded-xl border border-accent/20 transition-colors"
               >
                 <span>Open in Finance</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -647,8 +647,8 @@ export function Business360DetailPage() {
             </div>
 
             {isCommercialLoading ? (
-              <div className="p-6 flex items-center justify-center gap-2 text-xs text-brand-muted">
-                <Loader2 className="w-4 h-4 animate-spin text-brand-primary" />
+              <div className="p-6 flex items-center justify-center gap-2 text-xs text-ink-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-accent" />
                 <span>Loading commercial billing summary...</span>
               </div>
             ) : isCommercialError ? (
@@ -667,16 +667,16 @@ export function Business360DetailPage() {
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                  <span className="text-brand-muted block font-medium">Billing Status</span>
-                  <span className="font-bold text-brand-navy mt-1 block">
+                <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                  <span className="text-ink-muted block font-medium">Billing Status</span>
+                  <span className="font-bold text-ink mt-1 block">
                     {commercialData?.billing_status || '—'}
                   </span>
                 </div>
 
-                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                  <span className="text-brand-muted block font-medium">Current Fee Rate</span>
-                  <span className="font-bold text-brand-navy mt-1 block">
+                <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                  <span className="text-ink-muted block font-medium">Current Fee Rate</span>
+                  <span className="font-bold text-ink mt-1 block">
                     {commercialData?.overview?.current_fee_rate?.configured
                       ? commercialData.overview.current_fee_rate.percent ??
                         `${(commercialData.overview.current_fee_rate.basis_points ?? 0) / 100}%`
@@ -684,15 +684,15 @@ export function Business360DetailPage() {
                   </span>
                 </div>
 
-                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                  <span className="text-brand-muted block font-medium">Fees This Week</span>
-                  <span className="font-bold text-brand-navy mt-1 block">
+                <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                  <span className="text-ink-muted block font-medium">Fees This Week</span>
+                  <span className="font-bold text-ink mt-1 block">
                     {commercialData?.overview?.current_week?.estimated_fee?.formatted ??
                       (commercialData?.overview?.current_week?.estimated_fee?.minor !== undefined
                         ? `Rs. ${(commercialData.overview.current_week.estimated_fee.minor / 100).toFixed(2)}`
                         : '—')}
                   </span>
-                  <span className="mt-1 block text-xs text-brand-muted" data-testid="b360-fees-hint">Accrued on completed orders, not necessarily unpaid</span>
+                  <span className="mt-1 block text-xs text-ink-muted" data-testid="b360-fees-hint">Accrued on completed orders, not necessarily unpaid</span>
                 </div>
 
                 <div className="bg-warning-soft p-3 rounded-xl border border-warning/30">
@@ -719,7 +719,7 @@ export function Business360DetailPage() {
               </div>
             )}
             {!isCommercialLoading && !isCommercialError && (
-              <p className="text-xs text-brand-muted" data-testid="b360-billing-note">
+              <p className="text-xs text-ink-muted" data-testid="b360-billing-note">
                 Weekly bills due stay here even after a restaurant moves to prepaid billing. Prepaid fees are collected from the wallet
                 as orders complete; wallet top-ups are the restaurant&apos;s own funds, not fees. See Finance → Restaurant Billing → Wallet
                 for wallet commissions collected and the balance.
@@ -729,12 +729,12 @@ export function Business360DetailPage() {
 
           {/* D. Recent Operations & Summaries */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-                <h2 className="text-base font-bold text-brand-navy">Recent Operations</h2>
+            <div className="lg:col-span-2 bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-line/60 pb-3">
+                <h2 className="text-base font-bold text-ink">Recent Operations</h2>
                 <button
                   onClick={() => handleTabChange('activity')}
-                  className="text-xs font-semibold text-brand-primary hover:underline"
+                  className="text-xs font-semibold text-accent hover:underline"
                 >
                   View All
                 </button>
@@ -752,20 +752,20 @@ export function Business360DetailPage() {
                   operationsList.slice(0, 5).map((op: any) => (
                     <div
                       key={op.id}
-                      className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between text-xs"
+                      className="p-3 rounded-xl bg-counter/50 border border-line/60 flex items-center justify-between text-xs"
                     >
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-brand-primary">{op.code}</span>
-                          <span className="font-semibold text-brand-navy">{op.title}</span>
+                          <span className="font-mono font-bold text-accent">{op.code}</span>
+                          <span className="font-semibold text-ink">{op.title}</span>
                         </div>
-                        <span className="text-brand-muted text-xs">
+                        <span className="text-ink-muted text-xs">
                           Customer: {op.customerName} {op.details && `(${op.details})`}
                         </span>
                       </div>
                       <div className="text-right">
-                        <div className="font-bold text-brand-navy">Rs. {op.amount.toLocaleString()}</div>
-                        <span className="text-xs text-brand-muted">{op.timestamp}</span>
+                        <div className="font-bold text-ink">Rs. {op.amount.toLocaleString()}</div>
+                        <span className="text-xs text-ink-muted">{op.timestamp}</span>
                       </div>
                     </div>
                   ))
@@ -775,66 +775,66 @@ export function Business360DetailPage() {
 
             <div className="space-y-4">
               {/* WhatsApp Summary */}
-              <div className="bg-paper rounded-2xl border border-brand-border/80 p-4 space-y-3 text-xs">
-                <div className="flex items-center justify-between border-b border-brand-border/60 pb-2">
-                  <span className="font-bold text-brand-navy flex items-center gap-1.5">
+              <div className="bg-paper rounded-2xl border border-line/80 p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-line/60 pb-2">
+                  <span className="font-bold text-ink flex items-center gap-1.5">
                     <MessageSquare className="w-4 h-4 text-accent-strong" /> WhatsApp State
                   </span>
                   <StatusBadge status={whatsappConn.status} />
                 </div>
-                <div className="space-y-1.5 text-brand-slate">
+                <div className="space-y-1.5 text-ink">
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Number:</span>
+                    <span className="text-ink-muted">Number:</span>
                     <span className="font-mono font-semibold">
                       {whatsappConn.number || 'Not configured'}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Method:</span>
+                    <span className="text-ink-muted">Method:</span>
                     <span className="font-semibold">
                       {whatsappConn.connectionMethod || 'Not configured'}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Last Incoming:</span>
+                    <span className="text-ink-muted">Last Incoming:</span>
                     <span className="font-semibold">{whatsappConn.lastIncomingAt || 'Never'}</span>
                   </div>
-                  <div className="flex justify-between pt-1 border-t border-brand-border/40">
-                    <span className="text-brand-muted">AI Handled:</span>
+                  <div className="flex justify-between pt-1 border-t border-line/40">
+                    <span className="text-ink-muted">AI Handled:</span>
                     <span className="font-bold text-accent-strong">{whatsappConn.aiRepliesCount}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Human Handled:</span>
+                    <span className="text-ink-muted">Human Handled:</span>
                     <span className="font-bold text-ink">{whatsappConn.humanRepliesCount}</span>
                   </div>
                 </div>
               </div>
 
               {/* AI Summary */}
-              <div className="bg-paper rounded-2xl border border-brand-border/80 p-4 space-y-3 text-xs">
-                <div className="flex items-center justify-between border-b border-brand-border/60 pb-2">
-                  <span className="font-bold text-brand-navy flex items-center gap-1.5">
+              <div className="bg-paper rounded-2xl border border-line/80 p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-line/60 pb-2">
+                  <span className="font-bold text-ink flex items-center gap-1.5">
                     <Cpu className="w-4 h-4 text-ink" /> AI Bot State
                   </span>
                   <span className="px-2 py-0.5 rounded bg-counter text-ink text-xs font-bold">
                     {aiUsage.model}
                   </span>
                 </div>
-                <div className="space-y-1.5 text-brand-slate">
+                <div className="space-y-1.5 text-ink">
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Conversations:</span>
+                    <span className="text-ink-muted">Conversations:</span>
                     <span className="font-bold">{aiUsage.conversationsCount}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">AI Responses:</span>
+                    <span className="text-ink-muted">AI Responses:</span>
                     <span className="font-bold">{aiUsage.messagesCount}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Failed Responses:</span>
+                    <span className="text-ink-muted">Failed Responses:</span>
                     <span className="font-bold text-danger">{aiUsage.failedCount}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Human Takeovers:</span>
+                    <span className="text-ink-muted">Human Takeovers:</span>
                     <span className="font-bold text-warning">{aiUsage.humanTakeoversCount}</span>
                   </div>
                 </div>
@@ -846,23 +846,23 @@ export function Business360DetailPage() {
 
       {/* TAB 2: USERS */}
       {activeTab === 'users' && (
-        <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+        <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-line/60 pb-3">
             <div>
-              <h2 className="text-base font-bold text-brand-navy">Business Users & Membership</h2>
-              <p className="text-xs text-brand-muted">Authorized staff members and access roles for {business.name}</p>
+              <h2 className="text-base font-bold text-ink">Business Users & Membership</h2>
+              <p className="text-xs text-ink-muted">Authorized staff members and access roles for {business.name}</p>
             </div>
           </div>
 
           {usersList.length === 0 ? (
-            <p className="text-xs text-brand-muted py-6 text-center">
+            <p className="text-xs text-ink-muted py-6 text-center">
               No users or staff members assigned to this store yet.
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-brand-border text-xs font-bold text-brand-muted">
+                  <tr className="border-b border-line text-xs font-bold text-ink-muted">
                     <th className="py-2.5 px-3">User</th>
                     <th className="py-2.5 px-3">Phone</th>
                     <th className="py-2.5 px-3">Role</th>
@@ -871,21 +871,21 @@ export function Business360DetailPage() {
                     <th className="py-2.5 px-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-brand-border/50">
+                <tbody className="divide-y divide-line/50">
                   {usersList.map((u) => (
-                    <tr key={u.id} className="hover:bg-brand-bg/60 transition-colors">
+                    <tr key={u.id} className="hover:bg-counter/60 transition-colors">
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2.5">
                           <div className="w-7 h-7 rounded-full bg-accent flex items-center justify-center font-bold text-white text-xs">
                             {u.name.charAt(0)}
                           </div>
                           <div>
-                            <div className="font-semibold text-brand-navy">{u.name}</div>
-                            <div className="text-xs text-brand-muted">{u.email}</div>
+                            <div className="font-semibold text-ink">{u.name}</div>
+                            <div className="text-xs text-ink-muted">{u.email}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-3 font-mono text-brand-slate">
+                      <td className="py-3 px-3 font-mono text-ink">
                         {u.phone || '—'}
                       </td>
                       <td className="py-3 px-3">
@@ -894,19 +894,19 @@ export function Business360DetailPage() {
                             Owner
                           </span>
                         ) : (
-                          <span className="font-medium text-brand-slate capitalize">{u.role}</span>
+                          <span className="font-medium text-ink capitalize">{u.role}</span>
                         )}
                       </td>
                       <td className="py-3 px-3">
                         <StatusBadge status={u.status} />
                       </td>
-                      <td className="py-3 px-3 text-brand-muted">
+                      <td className="py-3 px-3 text-ink-muted">
                         {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Not available'}
                       </td>
                       <td className="py-3 px-3 text-right">
                         <button
                           onClick={() => setSelectedUserDetail(u)}
-                          className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-paper hover:bg-brand-bg rounded-lg border border-brand-border"
+                          className="px-2.5 py-1 text-xs font-semibold text-ink bg-paper hover:bg-counter rounded-lg border border-line"
                         >
                           View User
                         </button>
@@ -923,11 +923,11 @@ export function Business360DetailPage() {
       {/* TAB 3: WHATSAPP */}
       {activeTab === 'whatsapp' && (
         <div className="space-y-6">
-          <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+          <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-line/60 pb-3">
               <div>
-                <h2 className="text-base font-bold text-brand-navy">WhatsApp Gateway Connection</h2>
-                <p className="text-xs text-brand-muted">Live socket transport & session state</p>
+                <h2 className="text-base font-bold text-ink">WhatsApp Gateway Connection</h2>
+                <p className="text-xs text-ink-muted">Live socket transport & session state</p>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -943,12 +943,12 @@ export function Business360DetailPage() {
                     }
                   }}
                   disabled={isReconnectingWhatsApp}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-paper hover:bg-brand-bg rounded-xl border border-brand-border disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-ink bg-paper hover:bg-counter rounded-lg border border-line disabled:opacity-50 transition-colors"
                 >
                   {isReconnectingWhatsApp ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-primary" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
                   ) : (
-                    <RefreshCw className="w-3.5 h-3.5 text-brand-muted" />
+                    <RefreshCw className="w-3.5 h-3.5 text-ink-muted" />
                   )}
                   Reconnect
                 </button>
@@ -966,7 +966,7 @@ export function Business360DetailPage() {
                     }
                   }}
                   disabled={isDisconnectingWhatsApp}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-danger bg-danger-soft hover:bg-danger-soft rounded-xl border border-danger/30 disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-danger bg-danger-soft hover:bg-danger-soft rounded-lg border border-danger/30 disabled:opacity-50 transition-colors"
                 >
                   {isDisconnectingWhatsApp ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-danger" />
@@ -1043,25 +1043,25 @@ export function Business360DetailPage() {
             )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block font-medium">Status</span>
+              <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                <span className="text-ink-muted block font-medium">Status</span>
                 <StatusBadge status={whatsappConn.status} className="mt-1" />
               </div>
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block font-medium">Connected Phone Number</span>
-                <span className="font-mono font-bold text-brand-navy text-sm mt-1 block">
+              <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                <span className="text-ink-muted block font-medium">Connected Phone Number</span>
+                <span className="font-mono font-bold text-ink text-sm mt-1 block">
                   {whatsappConn.number || 'Not configured'}
                 </span>
               </div>
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block font-medium">Connection Method</span>
-                <span className="font-semibold text-brand-navy mt-1 block">
+              <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                <span className="text-ink-muted block font-medium">Connection Method</span>
+                <span className="font-semibold text-ink mt-1 block">
                   {whatsappConn.connectionMethod || 'Not configured'}
                 </span>
               </div>
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block font-medium">Connected Since</span>
-                <span className="font-semibold text-brand-navy mt-1 block">
+              <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                <span className="text-ink-muted block font-medium">Connected Since</span>
+                <span className="font-semibold text-ink mt-1 block">
                   {whatsappConn.connectedSince ? new Date(whatsappConn.connectedSince).toLocaleDateString() : '—'}
                 </span>
               </div>
@@ -1069,10 +1069,10 @@ export function Business360DetailPage() {
           </div>
 
           {/* Diagnostic Problems */}
-          <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-            <h2 className="text-base font-bold text-brand-navy">Recent Diagnostic Problems</h2>
+          <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+            <h2 className="text-base font-bold text-ink">Recent Diagnostic Problems</h2>
             {(whatsappConn.recentErrors || []).length === 0 ? (
-              <p className="text-xs text-brand-muted py-4 text-center">No active WhatsApp errors reported.</p>
+              <p className="text-xs text-ink-muted py-4 text-center">No active WhatsApp errors reported.</p>
             ) : (
               <div className="space-y-2.5">
                 {(whatsappConn.recentErrors || []).map((err: any) => (
@@ -1083,9 +1083,9 @@ export function Business360DetailPage() {
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-bold text-danger">{err.type || 'ERROR'}</span>
-                        <span className="text-xs text-brand-muted">{err.timestamp || '—'}</span>
+                        <span className="text-xs text-ink-muted">{err.timestamp || '—'}</span>
                       </div>
-                      <p className="font-semibold text-brand-navy mt-1">{err.message}</p>
+                      <p className="font-semibold text-ink mt-1">{err.message}</p>
                     </div>
                     <button
                       onClick={() => setSelectedWaError(err as WhatsAppErrorItem)}
@@ -1104,7 +1104,7 @@ export function Business360DetailPage() {
       {/* TAB 4: AI & KNOWLEDGE */}
       {activeTab === 'ai_knowledge' && (
         <div className="space-y-6">
-          <div className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-brand-border bg-paper p-1">
+          <div className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-line bg-paper p-1">
             {([
               ['overview', 'AI Overview'],
               ['knowledge', 'Knowledge'],
@@ -1116,8 +1116,8 @@ export function Business360DetailPage() {
                 onClick={() => handleAiSubTabChange(key)}
                 className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
                   aiSubTab === key
-                    ? 'bg-brand-primary text-white'
-                    : 'text-brand-muted hover:bg-brand-bg hover:text-brand-navy'
+                    ? 'bg-accent text-white'
+                    : 'text-ink-muted hover:bg-counter hover:text-ink'
                 }`}
               >
                 {label}
@@ -1129,28 +1129,28 @@ export function Business360DetailPage() {
             <BusinessUsageApiPanel businessId={business.id} businessName={business.name} />
           ) : aiSubTab === 'knowledge' ? (
             <div className="space-y-6">
-              <div className="rounded-2xl border border-brand-border/80 bg-paper p-5">
-                <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+              <div className="rounded-2xl border border-line/80 bg-paper p-5">
+                <div className="flex items-center justify-between border-b border-line/60 pb-3">
                   <div>
-                    <h2 className="text-base font-bold text-brand-navy">Knowledge Sources</h2>
-                    <p className="text-xs text-brand-muted">Sources, generation state, active chunks, and indexing status.</p>
+                    <h2 className="text-base font-bold text-ink">Knowledge Sources</h2>
+                    <p className="text-xs text-ink-muted">Sources, generation state, active chunks, and indexing status.</p>
                   </div>
-                  <span className="text-xs text-brand-muted">{aiUsage.knowledgeSources.length} sources</span>
+                  <span className="text-xs text-ink-muted">{aiUsage.knowledgeSources.length} sources</span>
                 </div>
                 <div className="mt-4 space-y-2">
                   {aiUsage.knowledgeSources.length === 0 ? (
-                    <p className="text-sm text-brand-muted">No knowledge sources configured.</p>
+                    <p className="text-sm text-ink-muted">No knowledge sources configured.</p>
                   ) : (
                     aiUsage.knowledgeSources.map((source: any) => (
                       <div
                         key={source.id}
-                        className="flex items-center justify-between rounded-xl border border-brand-border/60 bg-brand-bg/40 p-3 text-xs"
+                        className="flex items-center justify-between rounded-xl border border-line/60 bg-counter/40 p-3 text-xs"
                       >
                         <div className="flex items-center gap-2.5">
-                          <BookOpen className="h-4 w-4 text-brand-primary" />
+                          <BookOpen className="h-4 w-4 text-accent" />
                           <div>
-                            <div className="font-bold text-brand-navy">{source.name}</div>
-                            <div className="text-xs text-brand-muted">
+                            <div className="font-bold text-ink">{source.name}</div>
+                            <div className="text-xs text-ink-muted">
                               {source.type} &bull; {source.itemCount} active chunks
                               {source.generationId ? ` &bull; gen ${String(source.generationId).slice(0, 8)}` : ''}
                             </div>
@@ -1172,15 +1172,15 @@ export function Business360DetailPage() {
             </div>
           ) : (
             <div className="space-y-6">
-              <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+              <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-line/60 pb-3">
                   <div>
-                    <h2 className="text-base font-bold text-brand-navy">AI Engine Status</h2>
-                    <p className="text-xs text-brand-muted">Model: {aiUsage.model}</p>
+                    <h2 className="text-base font-bold text-ink">AI Engine Status</h2>
+                    <p className="text-xs text-ink-muted">Model: {aiUsage.model}</p>
                   </div>
                   <button
                     onClick={() => toggleAi(business.id)}
-                    className={`px-4 py-2 text-xs font-semibold rounded-xl text-white ${
+                    className={`px-4 py-2 text-xs font-semibold rounded-lg text-white ${
                       business.aiEnabled ? 'bg-danger hover:bg-danger' : 'bg-accent hover:bg-accent-strong'
                     }`}
                   >
@@ -1189,45 +1189,45 @@ export function Business360DetailPage() {
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                    <span className="text-brand-muted block">Total AI Messages</span>
-                    <span className="text-lg font-bold text-brand-navy">{aiUsage.messagesCount}</span>
+                  <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                    <span className="text-ink-muted block">Total AI Messages</span>
+                    <span className="text-lg font-bold text-ink">{aiUsage.messagesCount}</span>
                   </div>
-                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                    <span className="text-brand-muted block">Avg Response Time</span>
-                    <span className="text-lg font-bold text-brand-navy">
+                  <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                    <span className="text-ink-muted block">Avg Response Time</span>
+                    <span className="text-lg font-bold text-ink">
                       {aiUsage.avgResponseTimeMs == null ? 'Not available' : `${aiUsage.avgResponseTimeMs} ms`}
                     </span>
                   </div>
-                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                    <span className="text-brand-muted block">Tokens Consumed</span>
-                    <span className="text-lg font-bold text-brand-navy">
+                  <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                    <span className="text-ink-muted block">Tokens Consumed</span>
+                    <span className="text-lg font-bold text-ink">
                       {aiUsage.tokensUsed == null ? 'Not available' : aiUsage.tokensUsed.toLocaleString()}
                     </span>
                   </div>
-                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                    <span className="text-brand-muted block">Human Takeovers</span>
+                  <div className="bg-counter/50 p-3 rounded-xl border border-line/60">
+                    <span className="text-ink-muted block">Human Takeovers</span>
                     <span className="text-lg font-bold text-warning">{aiUsage.humanTakeoversCount}</span>
                   </div>
                 </div>
               </div>
 
               {/* AI Tools Usage Table */}
-              <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-3">
-                <h2 className="text-base font-bold text-brand-navy">AI Tools Execution Calls</h2>
+              <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-3">
+                <h2 className="text-base font-bold text-ink">AI Tools Execution Calls</h2>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-brand-border font-bold text-brand-muted">
+                      <tr className="border-b border-line font-bold text-ink-muted">
                         <th className="py-2.5 px-3">Tool Name</th>
                         <th className="py-2.5 px-3 text-right">Execution Calls</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-brand-border/50">
+                    <tbody className="divide-y divide-line/50">
                       {aiUsage.toolBreakdown.map((t: any) => (
                         <tr key={t.toolName}>
-                          <td className="py-2.5 px-3 font-semibold text-brand-navy">{t.toolName}</td>
-                          <td className="py-2.5 px-3 text-right font-bold text-brand-primary">
+                          <td className="py-2.5 px-3 font-semibold text-ink">{t.toolName}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-accent">
                             {t.callsCount.toLocaleString()}
                           </td>
                         </tr>
@@ -1245,11 +1245,11 @@ export function Business360DetailPage() {
       {activeTab === 'plan_access' && (
         <div className="space-y-6">
           {/* Top Subscription Summary */}
-          <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+          <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-line/60 pb-3">
               <div>
-                <h2 className="text-base font-bold text-brand-navy">Subscription & Plan Entitlement</h2>
-                <p className="text-xs text-brand-muted">Active tier parameters and core feature access</p>
+                <h2 className="text-base font-bold text-ink">Subscription & Plan Entitlement</h2>
+                <p className="text-xs text-ink-muted">Active tier parameters and core feature access</p>
               </div>
               {apiDetail?.plan_access?.requested_plan && (
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-semibold bg-warning-soft text-warning border border-warning/30">
@@ -1260,30 +1260,30 @@ export function Business360DetailPage() {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Current Plan</span>
+              <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+                <span className="text-ink-muted font-medium block">Current Plan</span>
                 <span className="text-lg font-bold text-ink mt-1 block">
                   {activeSub?.plan_name || 'No active plan'}
                 </span>
               </div>
 
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Access Status</span>
-                <span className="text-lg font-bold text-brand-navy mt-1 block capitalize">
+              <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+                <span className="text-ink-muted font-medium block">Access Status</span>
+                <span className="text-lg font-bold text-ink mt-1 block capitalize">
                   {activeSub?.status || '—'}
                 </span>
               </div>
 
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Billing Cycle</span>
-                <span className="text-lg font-bold text-brand-navy mt-1 block capitalize">
+              <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+                <span className="text-ink-muted font-medium block">Billing Cycle</span>
+                <span className="text-lg font-bold text-ink mt-1 block capitalize">
                   {activeSub?.billing_cycle || '—'}
                 </span>
               </div>
 
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Subscription Amount</span>
-                <span className="text-lg font-bold text-brand-navy mt-1 block">
+              <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+                <span className="text-ink-muted font-medium block">Subscription Amount</span>
+                <span className="text-lg font-bold text-ink mt-1 block">
                   {activeSub?.amount !== undefined
                     ? activeSub.amount === 0
                       ? 'Free (Rs. 0)'
@@ -1292,8 +1292,8 @@ export function Business360DetailPage() {
                 </span>
               </div>
 
-              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted font-medium block">Trial / Period Ends</span>
+              <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+                <span className="text-ink-muted font-medium block">Trial / Period Ends</span>
                 <span className="text-lg font-bold text-accent-strong mt-1 block">
                   {activeSub?.trial_ends_at
                     ? new Date(activeSub.trial_ends_at).toLocaleDateString()
@@ -1323,11 +1323,11 @@ export function Business360DetailPage() {
           )}
 
           {/* Feature Access & Overrides */}
-          <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+          <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-line/60 pb-3">
               <div>
-                <h2 className="text-base font-bold text-brand-navy">Feature Access & Overrides</h2>
-                <p className="text-xs text-brand-muted">
+                <h2 className="text-base font-bold text-ink">Feature Access & Overrides</h2>
+                <p className="text-xs text-ink-muted">
                   Effective Access = plan entitlement after explicit SuperAdmin override.
                 </p>
               </div>
@@ -1336,7 +1336,7 @@ export function Business360DetailPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-brand-border text-xs font-bold text-brand-muted">
+                  <tr className="border-b border-line text-xs font-bold text-ink-muted">
                     <th className="py-3 px-4">Feature</th>
                     <th className="py-3 px-4">Plan Access ({activeSub?.plan_name || 'No active plan'})</th>
                     <th className="py-3 px-4">Admin Override</th>
@@ -1386,16 +1386,16 @@ export function Business360DetailPage() {
 
       {/* TAB 6: ACTIVITY */}
       {activeTab === 'activity' && (
-        <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+        <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-line/60 pb-3">
             <div>
-              <h2 className="text-base font-bold text-brand-navy">Recent Business Activity</h2>
-              <p className="text-xs text-brand-muted">Recent operational activity and event log for {business.name}</p>
+              <h2 className="text-base font-bold text-ink">Recent Business Activity</h2>
+              <p className="text-xs text-ink-muted">Recent operational activity and event log for {business.name}</p>
             </div>
           </div>
 
           {activityLogsList.length === 0 ? (
-            <p className="text-xs text-brand-muted py-6 text-center">
+            <p className="text-xs text-ink-muted py-6 text-center">
               No recent activity recorded for this business yet.
             </p>
           ) : (
@@ -1403,20 +1403,20 @@ export function Business360DetailPage() {
               {activityLogsList.map((act: any) => (
                 <div
                   key={act.id}
-                  className="p-3.5 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-start gap-3 text-xs"
+                  className="p-3.5 rounded-xl bg-counter/50 border border-line/60 flex items-start gap-3 text-xs"
                 >
                   <div className="w-8 h-8 rounded-full bg-line text-ink flex items-center justify-center font-bold shrink-0 mt-0.5">
                     <Clock className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-brand-navy">
+                      <span className="font-bold text-ink">
                         {act.actorName} ({act.actorRole})
                       </span>
-                      <span className="text-xs text-brand-muted font-mono">{act.timestamp}</span>
+                      <span className="text-xs text-ink-muted font-mono">{act.timestamp}</span>
                     </div>
-                    <p className="font-semibold text-brand-primary mt-0.5">{act.action}</p>
-                    <p className="text-brand-muted mt-1 leading-relaxed">{act.details}</p>
+                    <p className="font-semibold text-accent mt-0.5">{act.action}</p>
+                    <p className="text-ink-muted mt-1 leading-relaxed">{act.details}</p>
                   </div>
                 </div>
               ))}
@@ -1427,51 +1427,51 @@ export function Business360DetailPage() {
 
       {/* TAB 7: SETTINGS — READ ONLY FACTUAL CONFIGURATION */}
       {activeTab === 'settings' && (
-        <div className="bg-paper rounded-2xl border border-brand-border/80 p-5 space-y-6">
-          <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">Business Configuration</h2>
-            <p className="text-xs text-brand-muted">Authoritative profile details and system parameters (read-only)</p>
+        <div className="bg-paper rounded-2xl border border-line/80 p-5 space-y-6">
+          <div className="border-b border-line/60 pb-3">
+            <h2 className="text-base font-bold text-ink">Business Configuration</h2>
+            <p className="text-xs text-ink-muted">Authoritative profile details and system parameters (read-only)</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Business Name</span>
-              <span className="font-bold text-brand-navy text-sm mt-1 block">{business.name}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+              <span className="text-ink-muted font-medium block">Business Name</span>
+              <span className="font-bold text-ink text-sm mt-1 block">{business.name}</span>
             </div>
 
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Business Type</span>
-              <span className="font-bold text-brand-navy text-sm mt-1 block capitalize">{business.type}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+              <span className="text-ink-muted font-medium block">Business Type</span>
+              <span className="font-bold text-ink text-sm mt-1 block capitalize">{business.type}</span>
             </div>
 
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Registered Phone</span>
-              <span className="font-mono font-bold text-brand-navy text-sm mt-1 block">{business.phone}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+              <span className="text-ink-muted font-medium block">Registered Phone</span>
+              <span className="font-mono font-bold text-ink text-sm mt-1 block">{business.phone}</span>
             </div>
 
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60 sm:col-span-2">
-              <span className="text-brand-muted font-medium block">Physical Address</span>
-              <span className="font-medium text-brand-navy mt-1 block">{business.address}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60 sm:col-span-2">
+              <span className="text-ink-muted font-medium block">Physical Address</span>
+              <span className="font-medium text-ink mt-1 block">{business.address}</span>
             </div>
 
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Timezone</span>
-              <span className="font-medium text-brand-navy mt-1 block">{business.timezone}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+              <span className="text-ink-muted font-medium block">Timezone</span>
+              <span className="font-medium text-ink mt-1 block">{business.timezone}</span>
             </div>
 
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Operational Currency</span>
-              <span className="font-bold text-brand-navy mt-1 block">{business.currency}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+              <span className="text-ink-muted font-medium block">Operational Currency</span>
+              <span className="font-bold text-ink mt-1 block">{business.currency}</span>
             </div>
 
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Business ID</span>
-              <span className="font-mono font-semibold text-brand-navy mt-1 block">{business.id}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+              <span className="text-ink-muted font-medium block">Business ID</span>
+              <span className="font-mono font-semibold text-ink mt-1 block">{business.id}</span>
             </div>
 
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Registered Date</span>
-              <span className="font-medium text-brand-navy mt-1 block">{business.joinedAt}</span>
+            <div className="bg-counter/50 p-4 rounded-xl border border-line/60">
+              <span className="text-ink-muted font-medium block">Registered Date</span>
+              <span className="font-medium text-ink mt-1 block">{business.joinedAt}</span>
             </div>
           </div>
         </div>

@@ -226,7 +226,7 @@ export function FinanceCosts() {
       ) : (
         <div className="space-y-3">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Card className="border-accent/30 bg-accent-soft/20 shadow-xs" data-testid="card-managed">
+            <Card className="border-accent/30 bg-accent-soft/20 shadow-subtle" data-testid="card-managed">
               <CardContent className="space-y-1.5 p-5">
                 <div className="flex items-center justify-between">
                   <Badge variant="outline" className="border-accent/30 bg-accent-soft text-xs font-semibold text-accent-strong">OrderPilot expense</Badge>
@@ -240,7 +240,7 @@ export function FinanceCosts() {
               </CardContent>
             </Card>
 
-            <Card className="border-purple-200/90 bg-purple-50/20 shadow-xs" data-testid="card-byok">
+            <Card className="border-purple-200/90 bg-purple-50/20 shadow-subtle" data-testid="card-byok">
               <CardContent className="space-y-1.5 p-5">
                 <div className="flex items-center justify-between">
                   <Badge variant="outline" className="border-purple-200 bg-purple-50 text-xs font-semibold text-purple-800">Not an OrderPilot expense</Badge>
@@ -332,7 +332,7 @@ export function FinanceCosts() {
       </div>
 
       {/* Restaurants */}
-      <div className="overflow-hidden rounded-2xl border border-line bg-paper shadow-xs">
+      <div className="overflow-hidden rounded-2xl border border-line bg-paper shadow-subtle">
         <div className="flex flex-col gap-3 border-b border-line bg-counter p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-sm font-bold text-ink">Cost Contributors by Restaurant</h3>

@@ -11,6 +11,7 @@ import { Switch } from '../../components/ui/switch';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../../components/ui/sheet';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { useInAppShell } from '../../components/layout/appShellContext';
 import { toast as sonnerToast } from 'sonner';
 import { ManageDealGroupsModal } from './ManageDealGroupsModal';
 import { formatPKR, cn } from '../../lib/utils';
@@ -28,10 +29,14 @@ import {
 
 interface DealsManagementSectionProps {
   onBackToMenu: () => void;
+  openNewSignal?: number;
 }
 
 // onBackToMenu is kept for callers; the Menu page's Dishes / Deals switch now does the job.
-export function DealsManagementSection(_props: DealsManagementSectionProps) {
+export function DealsManagementSection({ openNewSignal }: DealsManagementSectionProps) {
+  const inAppShell = useInAppShell();
+  const hasTopbarNewButton = inAppShell && openNewSignal !== undefined;
+  const lastCreateSignalRef = useRef(openNewSignal ?? 0);
   const {
     deals,
     groups,
@@ -193,6 +198,14 @@ export function DealsManagementSection(_props: DealsManagementSectionProps) {
     resetForm();
     setEditorOpen(true);
   };
+
+  useEffect(() => {
+    if (openNewSignal && openNewSignal > lastCreateSignalRef.current) {
+      lastCreateSignalRef.current = openNewSignal;
+      openNewDeal();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openNewSignal]);
 
   const handleEdit = (deal: MenuDeal) => {
     setFieldErrors({});
@@ -469,24 +482,26 @@ export function DealsManagementSection(_props: DealsManagementSectionProps) {
         </div>
       )}
 
-      {/* Header: what deals are, and the one action */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <h2 className="text-lg font-semibold text-ink">Deals</h2>
-          <p className="text-sm text-ink-muted">
-            Bundles of dishes sold at one price. They appear on your web menu, and the assistant offers them on WhatsApp.
-          </p>
+      {/* Header: standalone mode keeps heading + description */}
+      {!inAppShell && (
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-lg font-semibold text-ink">Deals</h2>
+            <p className="text-sm text-ink-muted">
+              Bundles of dishes sold at one price. They appear on your web menu, and the assistant offers them on WhatsApp.
+            </p>
+          </div>
+          <Button type="button" onClick={openNewDeal} data-testid="deal-new">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New deal
+          </Button>
         </div>
-        <Button type="button" onClick={openNewDeal} data-testid="deal-new">
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          New deal
-        </Button>
-      </div>
+      )}
 
       {/* The list is the page */}
-      <section aria-label="Your deals" className="space-y-4 rounded-xl border border-line bg-paper p-4 sm:p-5" data-testid="deals-list">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by group">
+      <section aria-label="Your deals" className="space-y-3 rounded-xl border border-line bg-paper p-4" data-testid="deals-list">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by group">
             <button type="button" onClick={() => setSelectedGroupFilter('all')} aria-pressed={selectedGroupFilter === 'all'} className={chip(selectedGroupFilter === 'all')}>
               All ({deals.length})
             </button>
@@ -507,7 +522,15 @@ export function DealsManagementSection(_props: DealsManagementSectionProps) {
             </button>
           </div>
 
-          <SearchInput value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search deals" className="w-full sm:w-56" />
+          <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+            <SearchInput value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search deals" className="w-full sm:w-56" />
+            {inAppShell && !hasTopbarNewButton && (
+              <Button type="button" onClick={openNewDeal} data-testid="deal-new">
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                New deal
+              </Button>
+            )}
+          </div>
         </div>
 
         {filteredDeals.length > 0 && (
@@ -558,10 +581,12 @@ export function DealsManagementSection(_props: DealsManagementSectionProps) {
               <>
                 <h3 className="text-base font-semibold text-ink">No deals yet</h3>
                 <p className="text-sm text-ink-muted">A deal is several dishes sold together at one price.</p>
-                <Button type="button" onClick={openNewDeal}>
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Create your first deal
-                </Button>
+                {!hasTopbarNewButton && (
+                  <Button type="button" onClick={openNewDeal}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Create your first deal
+                  </Button>
+                )}
               </>
             ) : (
               <>

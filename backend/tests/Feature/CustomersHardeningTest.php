@@ -714,4 +714,40 @@ class CustomersHardeningTest extends TestCase
         $this->assertLessThanOrEqual(10, $queryCount);
         $this->assertCount(20, $res->json('data'));
     }
+
+    public function test_customer_directory_filters_list_and_segment_counts_by_date_range(): void
+    {
+        Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Current Month VIP',
+            'phone' => '+923001119001',
+            'total_orders' => 5,
+            'total_spend' => 6000,
+            'last_active_at' => now()->startOfMonth()->addHours(2),
+            'is_test' => false,
+        ]);
+
+        Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Older Customer',
+            'phone' => '+923001119002',
+            'total_orders' => 2,
+            'total_spend' => 1500,
+            'last_active_at' => now()->subMonths(2),
+            'is_test' => false,
+        ]);
+
+        $start = now()->startOfMonth()->toDateString();
+        $end = now()->toDateString();
+
+        $res = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->getJson("/api/v1/customers?start_date={$start}&end_date={$end}");
+
+        $res->assertStatus(200);
+        $res->assertJsonCount(1, 'data');
+        $this->assertSame('Current Month VIP', $res->json('data.0.name'));
+        $this->assertSame(1, $res->json('meta.segment_counts.vip'));
+        $this->assertSame(0, $res->json('meta.segment_counts.regulars'));
+    }
 }

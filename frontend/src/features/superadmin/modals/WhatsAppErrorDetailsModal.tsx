@@ -20,57 +20,57 @@ export function WhatsAppErrorDetailsModal({ error, isOpen, onClose }: WhatsAppEr
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-paper rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-border space-y-4">
-        <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-200">
+      <div className="bg-paper rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-line space-y-4">
+        <div className="flex items-center justify-between border-b border-line/60 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-danger-soft text-danger">
               <AlertCircle className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-brand-navy">WhatsApp Diagnostic Log</h2>
-              <p className="text-xs text-brand-muted">{error.timestamp}</p>
+              <h2 className="text-base font-bold text-ink">WhatsApp Diagnostic Log</h2>
+              <p className="text-xs text-ink-muted">{error.timestamp}</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-brand-muted hover:text-brand-navy">
+          <button onClick={onClose} className="p-1 rounded-lg text-ink-muted hover:text-ink">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="space-y-3 text-xs">
           <div>
-            <span className="text-brand-muted font-medium block mb-1">Issue Category</span>
+            <span className="text-ink-muted font-medium block mb-1">Issue Category</span>
             <span className="font-mono font-bold text-danger px-2 py-0.5 rounded bg-danger-soft border border-danger/30">
               {error.type.replace('_', ' ')}
             </span>
           </div>
 
           <div>
-            <span className="text-brand-muted font-medium block mb-1">Symptom Summary</span>
-            <p className="font-semibold text-brand-navy bg-brand-bg p-2.5 rounded-lg border border-brand-border">
+            <span className="text-ink-muted font-medium block mb-1">Symptom Summary</span>
+            <p className="font-semibold text-ink bg-counter p-2.5 rounded-lg border border-line">
               {error.message}
             </p>
           </div>
 
           <div>
-            <span className="text-brand-muted font-medium block mb-1">Technical Stack Trace / Context</span>
+            <span className="text-ink-muted font-medium block mb-1">Technical Stack Trace / Context</span>
             <pre className="font-mono text-xs text-ink bg-ink text-slate-100 p-3 rounded-xl border border-slate-800 overflow-x-auto whitespace-pre-wrap leading-relaxed">
               {error.details}
             </pre>
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-3 border-t border-brand-border/60">
+        <div className="flex items-center justify-between pt-3 border-t border-line/60">
           <button
             onClick={handleCopy}
-            className="px-3 py-1.5 text-xs font-semibold text-brand-navy bg-paper hover:bg-brand-bg rounded-xl border border-brand-border flex items-center gap-1.5"
+            className="px-3 py-1.5 text-xs font-semibold text-ink bg-paper hover:bg-counter rounded-lg border border-line flex items-center gap-1.5"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-accent-strong" /> : <Copy className="w-3.5 h-3.5 text-brand-primary" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-accent-strong" /> : <Copy className="w-3.5 h-3.5 text-accent" />}
             {copied ? 'Copied Log' : 'Copy Log to Clipboard'}
           </button>
           <button
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-white bg-brand-navy hover:bg-brand-navy-hover rounded-xl"
+            className="px-4 py-2 text-xs font-semibold text-white bg-ink hover:bg-ink-muted rounded-lg"
           >
             Close
           </button>

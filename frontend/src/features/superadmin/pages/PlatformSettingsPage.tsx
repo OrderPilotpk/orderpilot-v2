@@ -140,7 +140,7 @@ export function PlatformSettingsPage() {
             settingsQuery.refetch();
             modelsQuery.refetch();
           }}
-          className="mt-3 rounded-xl border-danger/30 text-danger text-xs"
+          className="mt-3 rounded-lg border-danger/30 text-danger text-xs"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
         </Button>
@@ -180,7 +180,7 @@ export function PlatformSettingsPage() {
             type="button"
             disabled={saveSettingsMutation.isPending}
             onClick={() => saveSettingsMutation.mutate()}
-            className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs font-semibold h-9 px-4"
+            className="bg-accent hover:bg-accent-strong text-white rounded-lg text-xs font-semibold h-9 px-4"
           >
             <Save className="mr-1.5 h-3.5 w-3.5" />
             {saveSettingsMutation.isPending ? 'Saving…' : 'Save Settings'}
@@ -430,7 +430,7 @@ export function PlatformSettingsPage() {
           type="button"
           disabled={!selectedModel || !modelReason.trim() || setDefaultMutation.isPending}
           onClick={() => setDefaultMutation.mutate()}
-          className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs font-semibold h-9 px-4"
+          className="bg-accent hover:bg-accent-strong text-white rounded-lg text-xs font-semibold h-9 px-4"
         >
           {setDefaultMutation.isPending ? 'Updating Global Model…' : 'Apply Global Model Change'}
         </Button>
@@ -502,7 +502,7 @@ export function PlatformSettingsPage() {
             variant="outline"
             disabled={!form.aiRuntime.managedCredential.configured || testManagedMutation.isPending}
             onClick={() => testManagedMutation.mutate()}
-            className="rounded-xl border-line text-xs font-semibold h-9 px-4 hover:bg-counter"
+            className="rounded-lg border-line text-xs font-semibold h-9 px-4 hover:bg-counter"
           >
             <RefreshCw
               className={`mr-1.5 h-3.5 w-3.5 ${testManagedMutation.isPending ? 'animate-spin' : ''}`}

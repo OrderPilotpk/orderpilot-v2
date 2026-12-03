@@ -12,8 +12,10 @@ import {
   User,
 } from 'lucide-react';
 import { InquiryStatus } from '../../types';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function InquiriesPage() {
+  const inAppShell = useInAppShell();
   const { inquiries, createInquiry, vertical } = useInquiries();
   const { openInquiryDetail } = useUIStore();
 
@@ -114,31 +116,33 @@ export function InquiriesPage() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Inquiries
-          </h1>
-          <p className="text-sm text-ink-muted mt-1">
-            Operational inquiry intake, customer follow-up & service request tracking.
-          </p>
-        </div>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6'}>
+      {/* Standalone mode keeps the page header above the card */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+              Inquiries
+            </h1>
+            <p className="text-sm text-ink-muted mt-1">
+              Operational inquiry intake, customer follow-up & service request tracking.
+            </p>
+          </div>
 
-        <Button
-          size="sm"
-          onClick={() => setIsCreateModalOpen(true)}
-          className="rounded-xl bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-2 shadow-xs px-4 h-10"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Inquiry</span>
-        </Button>
-      </div>
+          <Button
+            size="sm"
+            onClick={() => setIsCreateModalOpen(true)}
+            className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-2 shadow-subtle px-4 h-10"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Inquiry</span>
+          </Button>
+        </div>
+      )}
 
       {/* Filter Tabs & Search Bar */}
       <Card className="rounded-2xl border border-line bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-line flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="p-3.5 sm:px-4 border-b border-line flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Status Tabs */}
           <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
             {(
@@ -154,9 +158,9 @@ export function InquiriesPage() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`text-xs px-3.5 py-1.5 rounded-xl font-semibold transition-all flex items-center gap-2 border ${
+                className={`text-xs px-3.5 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-2 border ${
                   activeTab === tab.id
-                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-subtle'
                     : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
                 }`}
               >
@@ -172,9 +176,9 @@ export function InquiriesPage() {
             ))}
           </div>
 
-          {/* Search & Service Filter */}
-          <div className="flex items-center gap-3">
-            <div className="relative w-full sm:w-64">
+          {/* Search, Service Filter & New Inquiry inside AppShell */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative w-full sm:w-56">
               <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
               <Input
                 value={searchQuery}
@@ -196,6 +200,17 @@ export function InquiriesPage() {
                 </option>
               ))}
             </select>
+
+            {inAppShell && (
+              <Button
+                size="sm"
+                onClick={() => setIsCreateModalOpen(true)}
+                className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs font-semibold gap-2 shadow-subtle px-4 h-10 shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Inquiry</span>
+              </Button>
+            )}
           </div>
         </div>
 
@@ -323,7 +338,7 @@ export function InquiriesPage() {
 
       {/* Manual Inquiry Modal */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="bg-paper rounded-2xl max-w-md w-full p-6 shadow-2xl border border-line space-y-4 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3.5 border-b border-line">
               <h3 className="text-lg font-bold text-ink flex items-center gap-2">
@@ -415,14 +430,14 @@ export function InquiriesPage() {
                   variant="outline"
                   size="sm"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="rounded-xl border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs"
+                  className="rounded-lg border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs"
                 >
                   Cancel
                 </Button>
                 <Button
                   type="submit"
                   size="sm"
-                  className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-4 text-xs shadow-xs"
+                  className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-4 text-xs shadow-subtle"
                 >
                   Save Inquiry
                 </Button>

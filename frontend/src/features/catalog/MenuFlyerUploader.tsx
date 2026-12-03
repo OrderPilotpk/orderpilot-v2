@@ -173,7 +173,7 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-ink-subtle hover:text-ink hover:bg-counter transition-colors"
+            className="p-2 rounded-lg text-ink-subtle hover:text-ink hover:bg-counter transition-colors"
             title="Close Flyer Section"
           >
             <X className="w-5 h-5" />

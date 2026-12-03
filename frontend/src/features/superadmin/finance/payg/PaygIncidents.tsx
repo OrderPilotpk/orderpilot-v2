@@ -108,7 +108,7 @@ export function PaygIncidents() {
         <div role="group" aria-label="Incident status filter" className="flex flex-wrap gap-1">
           {FILTERS.map((f) => (
             <button key={f.value} type="button" aria-pressed={status === f.value} onClick={() => set({ istatus: f.value === 'unresolved' ? null : f.value, ipage: null })}
-              className={`rounded-full border px-3 py-1 text-xs font-medium ${status === f.value ? 'border-emerald-600 bg-accent-soft text-accent-strong' : 'border-line text-ink-muted'}`}>
+              className={`rounded-lg border px-3 py-1 text-xs font-medium ${status === f.value ? 'border-emerald-600 bg-accent-soft text-accent-strong' : 'border-line text-ink-muted'}`}>
               {f.label}
             </button>
           ))}

@@ -54,7 +54,7 @@ export function SuperAdminDashboard() {
 
         <button
           onClick={handleRefresh}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-ink bg-paper hover:bg-counter rounded-xl transition-all border border-line shadow-xs shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-ink bg-paper hover:bg-counter rounded-lg transition-all border border-line shadow-subtle shrink-0"
         >
           <RefreshCw className="w-3.5 h-3.5 text-accent" />
           Refresh Stats

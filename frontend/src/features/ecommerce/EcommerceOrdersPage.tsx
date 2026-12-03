@@ -18,8 +18,10 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { EcommerceOrderStatus } from '../../types';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function EcommerceOrdersPage() {
+  const inAppShell = useInAppShell();
   const { orders } = useEcommerce();
   const { openOrderDetail } = useUIStore();
 
@@ -58,23 +60,25 @@ export function EcommerceOrdersPage() {
   });
 
   return (
-    <div className="space-y-6 sm:space-y-8">
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6 sm:space-y-8'}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Ecommerce Orders
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
-              {orders.length} Total Orders
-            </span>
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                Ecommerce Orders
+              </h1>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
+                {orders.length} Total Orders
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Incoming WhatsApp orders, inventory reservation, and fulfillment dispatch.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Incoming WhatsApp orders, inventory reservation, and fulfillment dispatch.
-          </p>
         </div>
-      </div>
+      )}
 
       {/* Filter Tabs & Search Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -93,9 +97,9 @@ export function EcommerceOrdersPage() {
               key={item.key}
               onClick={() => setStatusFilter(item.key)}
               className={cn(
-                'px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border',
+                'px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border',
                 statusFilter === item.key
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-subtle'
                   : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
               )}
             >
@@ -133,8 +137,57 @@ export function EcommerceOrdersPage() {
         </div>
       </div>
 
+      {/* Orders Mobile Cards */}
+      <div className="md:hidden space-y-3">
+        {filteredOrders.length === 0 ? (
+          <div className="rounded-xl border border-line bg-paper p-8 text-center text-sm text-ink-subtle">
+            No orders match the selected filters or search query.
+          </div>
+        ) : (
+          filteredOrders.map((order) => {
+            const badge = statusColors[order.status] || statusColors.new;
+            return (
+              <div
+                key={order.id}
+                onClick={() => openOrderDetail(order.id)}
+                className="rounded-xl border border-line bg-paper p-3.5 space-y-2.5 cursor-pointer hover:border-line-strong"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-bold text-sm text-accent">{order.orderNumber}</span>
+                    <span className="ml-2 text-xs text-ink-subtle">{timeAgo(order.createdAt)}</span>
+                    <p className="font-semibold text-sm text-ink truncate mt-0.5">{order.customerName}</p>
+                    <p className="text-xs text-ink-muted truncate">{order.customerPhone}{order.area ? ` · ${order.area}` : ''}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="font-bold text-sm text-ink tabular-nums block">{formatPKR(order.total)}</span>
+                    <span className={`mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border inline-block ${badge.bg} ${badge.text}`}>
+                      {badge.label}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-line" onClick={(e) => e.stopPropagation()}>
+                  <span className="text-xs text-ink-muted capitalize">
+                    {order.paymentMethod.toUpperCase()} · {order.paymentStatus === 'paid' ? 'Paid' : 'Pending'} · {order.fulfillmentType}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openOrderDetail(order.id)}
+                    className="rounded-lg border-line text-ink hover:bg-counter text-xs gap-1"
+                  >
+                    <Eye className="w-4 h-4 stroke-[1.75]" />
+                    <span>View</span>
+                  </Button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
       {/* Orders Table */}
-      <div className="border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+      <div className="hidden md:block border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow className="border-b border-line bg-counter">
@@ -258,7 +311,7 @@ export function EcommerceOrdersPage() {
                           size="sm"
                           variant="outline"
                           onClick={() => openOrderDetail(order.id)}
-                          className="h-8 px-2.5 rounded-xl border-line text-ink hover:bg-counter text-xs gap-1"
+                          className="h-8 px-2.5 rounded-lg border-line text-ink hover:bg-counter text-xs gap-1"
                           title="View Order"
                         >
                           <Eye className="w-3.5 h-3.5" />

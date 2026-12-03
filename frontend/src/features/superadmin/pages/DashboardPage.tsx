@@ -253,7 +253,7 @@ export function DashboardPage() {
                     type="button"
                     aria-pressed={growthTimeframe === tf}
                     onClick={() => setGrowthTimeframe(tf)}
-                    className={`min-h-11 rounded-md px-3 text-sm font-medium sm:min-h-9 ${growthTimeframe === tf ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink'}`}
+                    className={`min-h-11 rounded-lg px-3 text-sm font-medium sm:min-h-9 ${growthTimeframe === tf ? 'bg-ink text-white' : 'text-ink-muted hover:text-ink'}`}
                   >
                     {tf === '7d' ? '7 days' : tf === '14d' ? '14 days' : '30 days'}
                   </button>

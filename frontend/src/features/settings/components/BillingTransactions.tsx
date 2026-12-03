@@ -126,7 +126,7 @@ export function BillingTransactions() {
               type="button"
               aria-pressed={view === k.key}
               onClick={() => { setView(k.key); setPage(1); }}
-              className={`text-sm px-3.5 py-2 min-h-10 rounded-full border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 ${view === k.key ? 'bg-ink text-white border-ink' : 'bg-paper text-ink border-line hover:bg-counter'}`}
+              className={`text-sm px-3.5 py-2 min-h-10 rounded-lg border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 ${view === k.key ? 'bg-ink text-white border-ink' : 'bg-paper text-ink border-line hover:bg-counter'}`}
             >
               {k.label}
             </button>

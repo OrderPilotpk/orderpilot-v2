@@ -19,10 +19,18 @@ class CustomerController extends Controller
     public function index(Request $request): JsonResponse
     {
         $perPage = (int) $request->query('per_page', 20);
+        $startDate = $request->query('start_date') ? (string) $request->query('start_date') : null;
+        $endDate = $request->query('end_date') ? (string) $request->query('end_date') : null;
+
         $customers = $this->customerService->listCustomers(
             filters: [
                 'search' => $request->query('search'),
                 'filter' => $request->query('filter'),
+                'channel' => $request->query('channel'),
+                'order_type' => $request->query('order_type'),
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'sort' => $request->query('sort'),
             ],
             perPage: $perPage
         );
@@ -39,6 +47,7 @@ class CustomerController extends Controller
                 'current_page' => $customers->currentPage(),
                 'last_page' => $customers->lastPage(),
                 'per_page' => $customers->perPage(),
+                'segment_counts' => $this->customerService->getSegmentCounts(false, $startDate, $endDate),
             ]
         );
     }
@@ -131,6 +140,16 @@ class CustomerController extends Controller
             : $customer->conversations()->where('channel', '!=', 'test')->latest('last_message_at')->value('id');
 
         $isVip = $totalOrders >= 5 || $totalSpent >= 5000;
+        $isAtRisk = ! $isVip && $totalOrders >= 1 && (! $customer->last_active_at || $customer->last_active_at->lt(now()->subDays(30)));
+        $segment = $isVip
+            ? 'vip'
+            : ($isAtRisk
+                ? 'at_risk'
+                : ($totalOrders >= 2
+                    ? 'regular'
+                    : ($totalOrders === 1
+                        ? 'new'
+                        : ($hasConversation ? 'enquired' : 'added'))));
 
         $tags = [];
         if ($isVip) {
@@ -163,6 +182,7 @@ class CustomerController extends Controller
             'totalSpent' => $totalSpent,
             'lastOrderDate' => $lastOrderDate,
             'isVip' => $isVip,
+            'segment' => $segment,
             'notes' => $customer->notes ?? '',
             'tags' => $tags,
             'hasConversation' => $hasConversation,

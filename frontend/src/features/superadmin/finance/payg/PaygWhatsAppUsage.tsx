@@ -35,7 +35,7 @@ export function PaygWhatsAppUsage() {
         <div role="group" aria-label="Reporting month (UTC)" className="inline-flex rounded-lg border border-line p-0.5">
           {([[0, 'This month'], [-1, 'Last month']] as const).map(([value, label]) => (
             <button key={value} type="button" aria-pressed={offset === value} onClick={() => setOffset(value)}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium ${offset === value ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>{label}</button>
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium ${offset === value ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>{label}</button>
           ))}
         </div>
         <span className="text-sm text-ink-muted" data-testid="wa-index-period">{period.label} (UTC calendar month)</span>

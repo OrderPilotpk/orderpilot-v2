@@ -16,6 +16,11 @@ export function useCustomers(options: CustomersQueryOptions & { enabled?: boolea
       perPage: options.perPage ?? 20,
       search: options.search ?? '',
       filter: options.filter ?? 'all',
+      channel: options.channel ?? 'all',
+      orderType: options.orderType ?? 'all',
+      startDate: options.startDate ?? null,
+      endDate: options.endDate ?? null,
+      sort: options.sort ?? 'last_active',
     },
   ];
 
@@ -27,6 +32,11 @@ export function useCustomers(options: CustomersQueryOptions & { enabled?: boolea
         perPage: options.perPage,
         search: options.search,
         filter: options.filter,
+        channel: options.channel,
+        orderType: options.orderType,
+        startDate: options.startDate,
+        endDate: options.endDate,
+        sort: options.sort,
       }),
     enabled: options.enabled ?? true,
     staleTime: 30000,
@@ -73,6 +83,7 @@ export function useCustomers(options: CustomersQueryOptions & { enabled?: boolea
   return {
     customers: customersQuery.data?.data ?? [],
     total: customersQuery.data?.meta?.total ?? 0,
+    segmentCounts: customersQuery.data?.meta?.segment_counts,
     currentPage: customersQuery.data?.meta?.current_page ?? 1,
     lastPage: customersQuery.data?.meta?.last_page ?? 1,
     perPage: customersQuery.data?.meta?.per_page ?? (options.perPage ?? 20),

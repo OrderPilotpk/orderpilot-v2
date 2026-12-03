@@ -18,6 +18,7 @@ import { workspaceApi } from '../../api/workspace.api';
 import { FAQItem } from '../../types';
 import { format12HourTime } from '../../lib/utils';
 import { DeliveryZonesManager } from '../settings/components/DeliveryZonesManager';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 const sectionClass = 'space-y-4 rounded-xl border border-line bg-paper p-5';
 const sectionHeadClass = 'flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between';
@@ -30,6 +31,7 @@ const linkButtonClass =
   'inline-flex min-h-[44px] items-center rounded text-sm font-medium text-accent hover:text-accent-strong hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
 export function KnowledgePage() {
+  const inAppShell = useInAppShell();
   const navigate = useNavigate();
   const {
     faqs,
@@ -309,13 +311,15 @@ export function KnowledgePage() {
   const formatWhen = (value?: string | null) => (value ? new Date(value).toLocaleString() : 'Never');
 
   return (
-    <div className="max-w-5xl space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold text-ink">Knowledge</h1>
-        <p className="mt-1 text-base text-ink-muted">
-          What the WhatsApp assistant knows when it answers customers: your business details, delivery areas, one web page and your FAQs.
-        </p>
-      </header>
+    <div className={inAppShell ? 'max-w-5xl space-y-4' : 'max-w-5xl space-y-6'}>
+      {!inAppShell && (
+        <header>
+          <h1 className="text-2xl font-semibold text-ink">Knowledge</h1>
+          <p className="mt-1 text-base text-ink-muted">
+            What the WhatsApp assistant knows when it answers customers: your business details, delivery areas, one web page and your FAQs.
+          </p>
+        </header>
+      )}
 
       {isRestaurant && (
         <section className={sectionClass} aria-labelledby="knowledge-business-title">
@@ -345,84 +349,112 @@ export function KnowledgePage() {
 
       <DeliveryZonesManager />
 
-      <section className={sectionClass} aria-labelledby="knowledge-web-title">
-        <div className={sectionHeadClass}>
-          <div>
-            <h2 id="knowledge-web-title" className="text-lg font-semibold text-ink">Web page</h2>
-            <p className="text-sm text-ink-muted">One public page, such as your menu or about page, that the assistant may read from.</p>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className={sectionClass} aria-labelledby="knowledge-web-title">
+          <div className={sectionHeadClass}>
+            <div>
+              <h2 id="knowledge-web-title" className="text-lg font-semibold text-ink">Web page</h2>
+              <p className="text-sm text-ink-muted">One public page, such as your menu or about page, that the assistant may read from.</p>
+            </div>
           </div>
-        </div>
 
-        {sourcesError && (
-          <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
-            {requestErrorMessage(sourcesError, 'Knowledge sources')}
-          </p>
-        )}
-        {isLoadingSources && <p className="text-sm text-ink-muted">Loading sources…</p>}
-        {!sourcesError && !isLoadingSources && sources.length === 0 && (
-          <p className="text-sm text-ink-muted" data-testid="knowledge-sources-empty">No web page added yet.</p>
-        )}
+          {sourcesError && (
+            <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">
+              {requestErrorMessage(sourcesError, 'Knowledge sources')}
+            </p>
+          )}
+          {isLoadingSources && <p className="text-sm text-ink-muted">Loading sources…</p>}
+          {!sourcesError && !isLoadingSources && sources.length === 0 && (
+            <p className="text-sm text-ink-muted" data-testid="knowledge-sources-empty">No web page added yet.</p>
+          )}
 
-        {sources.length > 0 && (
-          <ul className="divide-y divide-line rounded-lg border border-line">
-            {sources.map((source) => (
-              <li key={source.id} className="space-y-2 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-base font-medium text-ink">{source.title || source.name}</p>
-                    <p className="break-all text-sm text-ink-muted">{source.url || 'Added by hand'}</p>
+          {sources.length > 0 && (
+            <ul className="divide-y divide-line rounded-lg border border-line">
+              {sources.map((source) => (
+                <li key={source.id} className="space-y-2 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-base font-medium text-ink">{source.title || source.name}</p>
+                      <p className="break-all text-sm text-ink-muted">{source.url || 'Added by hand'}</p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {renderStatusBadge(source.indexing_status || source.status)}
+                      {canMutate && (
+                        <button type="button" onClick={() => resyncSource(source.id)} className={iconButtonClass} aria-label={`Read ${source.title || source.name || 'this page'} again`}>
+                          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                      {canMutate && (
+                        <button type="button" onClick={() => setSourceToDelete(source)} className={iconButtonClass} aria-label={`Delete ${source.title || source.name || 'this source'}`}>
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    {renderStatusBadge(source.indexing_status || source.status)}
-                    {canMutate && (
-                      <button type="button" onClick={() => resyncSource(source.id)} className={iconButtonClass} aria-label={`Read ${source.title || source.name || 'this page'} again`}>
-                        <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
-                    {canMutate && (
-                      <button type="button" onClick={() => setSourceToDelete(source)} className={iconButtonClass} aria-label={`Delete ${source.title || source.name || 'this source'}`}>
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
-                  <div><dt className="text-ink-muted">Used in replies</dt><dd className="text-ink">{source.serving_status || 'unavailable'}</dd></div>
-                  <div><dt className="text-ink-muted">Sections read</dt><dd className="tabular-nums text-ink">{source.active_chunk_count ?? 0}</dd></div>
-                  <div><dt className="text-ink-muted">Searchable sections</dt><dd className="tabular-nums text-ink">{source.compatible_searchable_chunk_count ?? 0}</dd></div>
-                  <div><dt className="text-ink-muted">Last read</dt><dd className="text-ink">{formatWhen(source.last_successful_index_at)}</dd></div>
-                  <div><dt className="text-ink-muted">Last attempt</dt><dd className="text-ink">{formatWhen(source.last_attempt_at)}</dd></div>
-                </dl>
-                {source.last_error && <p className="text-sm text-danger">Last attempt failed: {source.last_error}</p>}
-              </li>
-            ))}
-          </ul>
-        )}
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
+                    <div><dt className="text-ink-muted">Used in replies</dt><dd className="text-ink">{source.serving_status || 'unavailable'}</dd></div>
+                    <div><dt className="text-ink-muted">Sections read</dt><dd className="tabular-nums text-ink">{source.active_chunk_count ?? 0}</dd></div>
+                    <div><dt className="text-ink-muted">Searchable sections</dt><dd className="tabular-nums text-ink">{source.compatible_searchable_chunk_count ?? 0}</dd></div>
+                    <div><dt className="text-ink-muted">Last read</dt><dd className="text-ink">{formatWhen(source.last_successful_index_at)}</dd></div>
+                    <div><dt className="text-ink-muted">Last attempt</dt><dd className="text-ink">{formatWhen(source.last_attempt_at)}</dd></div>
+                  </dl>
+                  {source.last_error && <p className="text-sm text-danger">Last attempt failed: {source.last_error}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="flex-1">
-            <label htmlFor="knowledge-web-url" className={labelClass}>Public web page address</label>
-            <Input
-              id="knowledge-web-url"
-              value={websiteUrl}
-              onChange={(e) => setWebsiteUrl(e.target.value)}
-              placeholder="https://example.com/menu"
-              className="h-11 text-base"
-            />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <label htmlFor="knowledge-web-url" className={labelClass}>Public web page address</label>
+              <Input
+                id="knowledge-web-url"
+                value={websiteUrl}
+                onChange={(e) => setWebsiteUrl(e.target.value)}
+                placeholder="https://example.com/menu"
+                className="h-11 text-base"
+              />
+            </div>
+            <Button
+              onClick={handleSyncWebsite}
+              disabled={!canMutate || isSyncingWebsite || websiteSource?.indexing_status === 'processing'}
+              className="h-11 w-full gap-2 sm:w-auto"
+            >
+              {(isSyncingWebsite || websiteSource?.indexing_status === 'processing') && (
+                <RefreshCw className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              )}
+              {isSyncingWebsite || websiteSource?.indexing_status === 'processing' ? 'Reading the page…' : websiteSource ? 'Read the page again' : 'Add web page'}
+            </Button>
           </div>
-          <Button
-            onClick={handleSyncWebsite}
-            disabled={!canMutate || isSyncingWebsite || websiteSource?.indexing_status === 'processing'}
-            className="h-11 w-full gap-2 sm:w-auto"
-          >
-            {(isSyncingWebsite || websiteSource?.indexing_status === 'processing') && (
-              <RefreshCw className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            )}
-            {isSyncingWebsite || websiteSource?.indexing_status === 'processing' ? 'Reading the page…' : websiteSource ? 'Read the page again' : 'Add web page'}
-          </Button>
-        </div>
-        {websiteSource?.last_error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{websiteSource.last_error}</p>}
-      </section>
+          {websiteSource?.last_error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{websiteSource.last_error}</p>}
+        </section>
+
+        <section className={sectionClass} aria-labelledby="knowledge-instructions-title">
+          <div className={sectionHeadClass}>
+            <div>
+              <h2 id="knowledge-instructions-title" className="text-lg font-semibold text-ink">Instructions for the assistant</h2>
+              <p id="knowledge-instructions-help" className="text-sm text-ink-muted">Short rules it follows in every reply, such as tone and language.</p>
+            </div>
+            <span role="status" className="text-sm font-medium text-success">{savedInstructions ? 'Saved' : ''}</span>
+          </div>
+          <textarea
+            rows={4}
+            value={instructions}
+            disabled={!canMutate}
+            onChange={(e) => setInstructions(e.target.value)}
+            aria-labelledby="knowledge-instructions-title"
+            aria-describedby="knowledge-instructions-help"
+            placeholder={`Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item.`}
+            className={`${fieldClass} resize-y py-2.5`}
+          />
+          {instructionsError && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{instructionsError}</p>}
+          <div className="flex justify-end">
+            <Button type="button" onClick={handleSaveInstructions} disabled={!canMutate} className="h-11 w-full sm:w-auto">
+              Save instructions
+            </Button>
+          </div>
+        </section>
+      </div>
 
       <section className={sectionClass} aria-labelledby="knowledge-faq-title">
         <div className={sectionHeadClass}>
@@ -475,32 +507,6 @@ export function KnowledgePage() {
             ))}
           </ul>
         )}
-      </section>
-
-      <section className={sectionClass} aria-labelledby="knowledge-instructions-title">
-        <div className={sectionHeadClass}>
-          <div>
-            <h2 id="knowledge-instructions-title" className="text-lg font-semibold text-ink">Instructions for the assistant</h2>
-            <p id="knowledge-instructions-help" className="text-sm text-ink-muted">Short rules it follows in every reply, such as tone and language.</p>
-          </div>
-          <span role="status" className="text-sm font-medium text-success">{savedInstructions ? 'Saved' : ''}</span>
-        </div>
-        <textarea
-          rows={4}
-          value={instructions}
-          disabled={!canMutate}
-          onChange={(e) => setInstructions(e.target.value)}
-          aria-labelledby="knowledge-instructions-title"
-          aria-describedby="knowledge-instructions-help"
-          placeholder={`Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item.`}
-          className={`${fieldClass} resize-y py-2.5`}
-        />
-        {instructionsError && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{instructionsError}</p>}
-        <div className="flex justify-end">
-          <Button type="button" onClick={handleSaveInstructions} disabled={!canMutate} className="h-11 w-full sm:w-auto">
-            Save instructions
-          </Button>
-        </div>
       </section>
 
       <Dialog open={bizModalOpen} onOpenChange={setBizModalOpen}>

@@ -234,7 +234,7 @@ export function TenantsManagementPage() {
                         onClick={() => handleToggleAi(b.id)}
                         disabled={isTogglingAi}
                         title="Toggle AI Bot Auto-Replies"
-                        className="text-xs font-semibold text-accent bg-accent-soft hover:bg-accent-soft rounded-xl h-8 px-3"
+                        className="text-xs font-semibold text-accent bg-accent-soft hover:bg-accent-soft rounded-lg h-8 px-3"
                       >
                         <Bot className="w-3.5 h-3.5 mr-1" />
                         AI Bot
@@ -246,7 +246,7 @@ export function TenantsManagementPage() {
                         onClick={() => handleToggleStatus(b.id)}
                         disabled={isTogglingStatus}
                         title={b.is_active ? 'Suspend Store' : 'Activate Store'}
-                        className={`text-xs font-semibold rounded-xl h-8 px-3 ${
+                        className={`text-xs font-semibold rounded-lg h-8 px-3 ${
                           b.is_active
                             ? 'text-danger bg-danger-soft hover:bg-danger-soft'
                             : 'text-accent bg-accent-soft hover:bg-accent-soft'
@@ -262,7 +262,7 @@ export function TenantsManagementPage() {
                         onClick={() => handleImpersonate(b.id)}
                         disabled={isImpersonating}
                         title="Impersonate Store View"
-                        className="text-xs font-semibold rounded-xl border-line text-ink hover:bg-counter h-8 px-3"
+                        className="text-xs font-semibold rounded-lg border-line text-ink hover:bg-counter h-8 px-3"
                       >
                         <UserCheck className="w-3.5 h-3.5 mr-1 text-accent" />
                         Login As

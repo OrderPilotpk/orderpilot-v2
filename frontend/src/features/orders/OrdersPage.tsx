@@ -3,6 +3,7 @@ import { OrdersKanban } from './OrdersKanban';
 import { OrdersTable } from './OrdersTable';
 import { QuickOrderModal } from './QuickOrderModal';
 import { useUIStore } from '../../store/ui.store';
+import { useInAppShell } from '../../components/layout/appShellContext';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
 import { useDateFilterStore } from '../../store/dateFilter.store';
@@ -53,6 +54,7 @@ function FilterSelect({ id, label, value, options, onChange }: { id: string; lab
 const optionLabel = (options: Array<{ value: string; label: string }>, value: string) => options.find((option) => option.value === value)?.label ?? value;
 
 export function OrdersPage() {
+  const inAppShell = useInAppShell();
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -107,31 +109,52 @@ export function OrdersPage() {
     cn('inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors sm:min-h-9', active ? 'bg-ink text-paper' : 'text-ink-muted hover:bg-counter hover:text-ink');
 
   return (
-    <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-ink sm:text-3xl">Orders</h1>
-          <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-muted" data-testid="orders-connection">
-            <span className={cn('h-2 w-2 rounded-full', isWhatsAppConnected ? 'bg-success' : 'bg-danger')} aria-hidden="true" />
-            {isWhatsAppConnected ? 'WhatsApp orders arrive here automatically.' : 'WhatsApp is offline: WhatsApp orders will not arrive until it is reconnected.'}
-          </p>
-        </div>
-
-        <div className="flex w-full items-center gap-2 sm:w-auto">
-          <div role="group" aria-label="Orders view" className="flex rounded-xl border border-line bg-paper p-1">
-            <button type="button" aria-pressed={viewMode === 'board'} onClick={() => setViewMode('board')} className={segment(viewMode === 'board')}>Board</button>
-            <button type="button" aria-pressed={viewMode === 'table'} onClick={() => setViewMode('table')} className={segment(viewMode === 'table')}>List</button>
+    <div className={inAppShell ? 'space-y-3' : 'space-y-4'}>
+      {!inAppShell && (
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-ink sm:text-3xl">Orders</h1>
+            <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-muted" data-testid="orders-connection">
+              <span className={cn('h-2 w-2 rounded-full', isWhatsAppConnected ? 'bg-success' : 'bg-danger')} aria-hidden="true" />
+              {isWhatsAppConnected ? 'WhatsApp orders arrive here automatically.' : 'WhatsApp is offline: WhatsApp orders will not arrive until it is reconnected.'}
+            </p>
           </div>
-          <Button onClick={() => setQuickOrderModalOpen(true)} className="ml-auto sm:ml-0">New order</Button>
-        </div>
-      </header>
 
-      <TableRequestsPanel />
-      <OpenTablesPanel />
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div role="group" aria-label="Orders view" className="flex rounded-xl border border-line bg-paper p-1">
+              <button type="button" aria-pressed={viewMode === 'board'} onClick={() => setViewMode('board')} className={segment(viewMode === 'board')}>Board</button>
+              <button type="button" aria-pressed={viewMode === 'table'} onClick={() => setViewMode('table')} className={segment(viewMode === 'table')}>List</button>
+            </div>
+            <Button onClick={() => setQuickOrderModalOpen(true)} className="ml-auto sm:ml-0">New order</Button>
+          </div>
+        </header>
+      )}
 
-      {/* Search is always in reach; everything else that narrows the list sits behind one Filters button. */}
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1 sm:max-w-md">
+      {/* Search is always in reach; filters and primary view/order controls sit cleanly on one compact bar inside AppShell. */}
+      <div className="flex flex-wrap items-center gap-2">
+        {inAppShell ? (
+          <div className="-mt-1.5 flex w-full items-center justify-between gap-2 order-1 sm:mt-0 sm:contents">
+            {viewMode === 'board' ? (
+              <p className="text-xs text-ink-muted sm:order-3 sm:hidden md:block sm:text-sm" data-testid="orders-counts">
+                <span className="font-semibold tabular-nums text-ink">{activeOrdersCount}</span> active · <span className="font-semibold tabular-nums text-ink">{completedCount}</span> completed
+              </p>
+            ) : (
+              <span className="sm:hidden" />
+            )}
+            <div role="group" aria-label="Orders view" className="flex rounded-xl border border-line bg-paper p-1 sm:order-4 sm:ml-auto">
+              <button type="button" aria-pressed={viewMode === 'board'} onClick={() => setViewMode('board')} className={segment(viewMode === 'board')}>Board</button>
+              <button type="button" aria-pressed={viewMode === 'table'} onClick={() => setViewMode('table')} className={segment(viewMode === 'table')}>List</button>
+            </div>
+          </div>
+        ) : (
+          viewMode === 'board' && (
+            <p className="hidden text-sm text-ink-muted md:block" data-testid="orders-counts">
+              <span className="font-semibold tabular-nums text-ink">{activeOrdersCount}</span> active · <span className="font-semibold tabular-nums text-ink">{completedCount}</span> completed
+            </p>
+          )
+        )}
+
+        <div className="min-w-0 flex-1 order-2 sm:order-1 sm:max-w-sm">
           <SearchInput value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search orders" />
         </div>
         <Button
@@ -139,17 +162,21 @@ export function OrdersPage() {
           aria-expanded={filtersOpen}
           aria-controls="orders-filters"
           onClick={() => setFiltersOpen((open) => !open)}
-          className="shrink-0 gap-2"
+          className="shrink-0 gap-1.5 px-2.5 sm:px-3 order-3 sm:order-2"
         >
           <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          Filters{activeFilters.length > 0 ? ` (${activeFilters.length})` : ''}
+          <span>Filters{activeFilters.length > 0 ? ` (${activeFilters.length})` : ''}</span>
         </Button>
-        {viewMode === 'board' && (
-          <p className="ml-auto hidden text-sm text-ink-muted sm:block" data-testid="orders-counts">
-            <span className="font-semibold tabular-nums text-ink">{activeOrdersCount}</span> active · <span className="font-semibold tabular-nums text-ink">{completedCount}</span> completed
-          </p>
+        {inAppShell && (
+          <Button onClick={() => setQuickOrderModalOpen(true)} aria-label="New order" className="order-4 shrink-0 px-3 sm:order-5 sm:px-4">
+            <span className="sm:hidden">+ Order</span>
+            <span className="hidden sm:inline">New order</span>
+          </Button>
         )}
       </div>
+
+      <TableRequestsPanel />
+      <OpenTablesPanel />
 
       {filtersOpen && (
         <div id="orders-filters" role="group" aria-label="Order filters" className="grid gap-3 rounded-xl border border-line bg-paper p-3 sm:grid-cols-3">

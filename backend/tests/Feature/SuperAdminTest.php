@@ -560,6 +560,6 @@ class SuperAdminTest extends TestCase
 
         $this->assertNotEmpty($slug);
         $this->assertEquals(strtolower($slug), $slug);
-        $this->assertStringStartsWith('john-cenas-business-8ucsq-', $slug);
+        $this->assertSame('john-cenas-business-8ucsq', $slug);
     }
 }

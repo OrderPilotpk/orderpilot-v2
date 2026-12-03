@@ -4,6 +4,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { getKitchenReadyContext } from './kitchenOrderPolicy';
+import { PrepCheckCircle } from './KitchenOrderCard';
 import { AGE_TONE_TEXT, AGE_TONE_WORD, fulfillmentLabel, ticketAgeLabel, ticketAgeMinutes, ticketAgeTone } from './kitchenTicketUi';
 
 interface KitchenTicketDrawerProps {
@@ -13,6 +14,8 @@ interface KitchenTicketDrawerProps {
   onStartPreparing?: (order: KitchenOrder) => void;
   onMarkReady?: (order: KitchenOrder) => void;
   isActionPending?: boolean;
+  checkedItemIds?: string[];
+  onToggleItem?: (orderId: string, itemId: string) => void;
 }
 
 const STATUS_WORD: Record<string, string> = { confirmed: 'To prepare', preparing: 'Preparing', ready: 'Ready' };
@@ -25,12 +28,16 @@ export function KitchenTicketDrawer({
   onStartPreparing,
   onMarkReady,
   isActionPending,
+  checkedItemIds = [],
+  onToggleItem,
 }: KitchenTicketDrawerProps) {
   if (!order) return null;
 
   const minutes = ticketAgeMinutes(order.placedAt || order.createdAt);
   const tone = ticketAgeTone(minutes, order.status);
   const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const canCheckItems = order.status !== 'ready' && Boolean(onToggleItem);
+  const checkedSet = new Set(checkedItemIds);
 
   return (
     <Sheet open={open} onOpenChange={(val) => !val && onClose()}>
@@ -56,30 +63,44 @@ export function KitchenTicketDrawer({
           <section aria-labelledby="ticket-items">
             <h3 id="ticket-items" className="mb-2 text-base font-semibold text-ink">Dishes ({itemCount})</h3>
             <ul className="divide-y divide-line rounded-lg border border-line">
-              {order.items.map((item, idx) => (
-                <li key={item.id || idx} className="space-y-1 p-3">
-                  <p className="text-base text-ink">
-                    <span className="inline-block min-w-[2rem] font-semibold tabular-nums">{item.quantity}×</span>
-                    <span className="font-medium">{item.name}</span>
-                  </p>
-                  {item.variant && <p className="pl-8 text-sm text-ink-muted">Variant: {item.variant}</p>}
-                  {item.addOns && item.addOns.length > 0 && (
-                    <p className="pl-8 text-sm text-ink-muted">
-                      <span className="font-medium text-ink">Add-ons: </span>
-                      {item.addOns.map((addon) => (typeof addon === 'string' ? addon : addon.name)).filter(Boolean).join(', ')}
-                    </p>
-                  )}
-                  {item.dealComponents && item.dealComponents.length > 0 && (
-                    <p className="pl-8 text-sm text-ink-muted"><span className="font-medium text-ink">Deal includes: </span>{item.dealComponents.map((component) => `${component.quantity || 1}× ${component.name || 'Item'}`).join(', ')}</p>
-                  )}
-                  {item.specialInstructions && (
-                    <div className="ml-8 mt-1.5 rounded-lg border border-warning/40 bg-warning-soft px-2.5 py-1.5">
-                      <p className="text-xs font-semibold text-warning">Special instruction</p>
-                      <p className="text-sm font-medium text-ink">{item.specialInstructions}</p>
+              {order.items.map((item, idx) => {
+                const isChecked = canCheckItems && checkedSet.has(item.id);
+                return (
+                  <li key={item.id || idx} className={cn('space-y-1 p-3 transition-colors', isChecked && 'opacity-70')}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className={cn('text-base text-ink', isChecked && 'text-ink-muted line-through')}>
+                          <span className="inline-block min-w-[2rem] font-semibold tabular-nums">{item.quantity}×</span>
+                          <span className="font-medium">{item.name}</span>
+                        </p>
+                        {item.variant && <p className={cn('pl-8 text-sm text-ink-muted', isChecked && 'line-through')}>Variant: {item.variant}</p>}
+                        {item.addOns && item.addOns.length > 0 && (
+                          <p className={cn('pl-8 text-sm text-ink-muted', isChecked && 'line-through')}>
+                            <span className="font-medium text-ink">Add-ons: </span>
+                            {item.addOns.map((addon) => (typeof addon === 'string' ? addon : addon.name)).filter(Boolean).join(', ')}
+                          </p>
+                        )}
+                        {item.dealComponents && item.dealComponents.length > 0 && (
+                          <p className={cn('pl-8 text-sm text-ink-muted', isChecked && 'line-through')}><span className="font-medium text-ink">Deal includes: </span>{item.dealComponents.map((component) => `${component.quantity || 1}× ${component.name || 'Item'}`).join(', ')}</p>
+                        )}
+                        {item.specialInstructions && (
+                          <div className="ml-8 mt-1.5 rounded-lg border border-warning/40 bg-warning-soft px-2.5 py-1.5">
+                            <p className="text-xs font-semibold text-warning">Special instruction</p>
+                            <p className="text-sm font-medium text-ink">{item.specialInstructions}</p>
+                          </div>
+                        )}
+                      </div>
+                      {canCheckItems && onToggleItem && (
+                        <PrepCheckCircle
+                          checked={isChecked}
+                          itemName={item.name}
+                          onToggle={() => onToggleItem(order.id, item.id)}
+                        />
+                      )}
                     </div>
-                  )}
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         </div>

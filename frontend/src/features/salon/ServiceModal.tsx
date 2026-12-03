@@ -154,7 +154,7 @@ export function ServiceModal({ isOpen, onClose, serviceToEdit }: ServiceModalPro
                   key={mins}
                   type="button"
                   onClick={() => setDurationMinutes(mins)}
-                  className={`p-2 rounded-xl text-xs font-semibold border transition-all ${
+                  className={`p-2 rounded-lg text-xs font-semibold border transition-all ${
                     durationMinutes === mins
                       ? 'bg-accent text-white border-accent'
                       : 'bg-paper text-ink border-line hover:bg-counter'
@@ -222,10 +222,10 @@ export function ServiceModal({ isOpen, onClose, serviceToEdit }: ServiceModalPro
           </div>
 
           <div className="pt-2 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose} className="rounded-xl border-line text-ink hover:bg-counter">
+            <Button type="button" variant="outline" onClick={onClose} className="rounded-lg border-line text-ink hover:bg-counter">
               Cancel
             </Button>
-            <Button type="submit" className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold">
+            <Button type="submit" className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold">
               {serviceToEdit ? 'Save Changes' : 'Create Service'}
             </Button>
           </div>

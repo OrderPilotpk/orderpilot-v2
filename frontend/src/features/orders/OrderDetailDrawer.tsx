@@ -488,7 +488,7 @@ export function OrderDetailDrawer() {
               <img
                 src={receiptBlobUrl}
                 alt="Payment Receipt"
-                className="max-h-[70vh] w-auto object-contain rounded-lg shadow-xs"
+                className="max-h-[70vh] w-auto object-contain rounded-lg shadow-subtle"
               />
             )}
           </div>
@@ -611,7 +611,7 @@ export function OrderDetailDrawer() {
                 queryClient.invalidateQueries({ queryKey: ['order', order.id] });
                 setRejectModalOpen(false);
               }}
-              className="rounded-xl font-semibold h-10 px-4 text-xs"
+              className="rounded-lg font-semibold h-10 px-4 text-xs"
             >
               {isRejectingPayment ? 'Rejecting...' : 'Confirm Rejection'}
             </Button>

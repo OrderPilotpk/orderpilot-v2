@@ -465,14 +465,14 @@ export function ProductFormModal({
               type="button"
               variant="outline"
               onClick={onClose}
-              className="rounded-xl border-line text-ink hover:bg-counter"
+              className="rounded-lg border-line text-ink hover:bg-counter"
             >
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={isSubmitting}
-              className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold px-5 shadow-xs"
+              className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold px-5 shadow-subtle"
             >
               {isSubmitting ? 'Saving...' : productToEdit ? 'Update Product' : 'Add Product'}
             </Button>

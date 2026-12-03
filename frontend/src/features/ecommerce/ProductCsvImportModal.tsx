@@ -178,7 +178,7 @@ export function ProductCsvImportModal({
                 <Button
                   onClick={handleDownloadTemplate}
                   variant="outline"
-                  className="gap-2 text-xs font-semibold rounded-xl border-line text-ink hover:bg-counter"
+                  className="gap-2 text-xs font-semibold rounded-lg border-line text-ink hover:bg-counter"
                 >
                   <Download className="w-4 h-4 text-accent" />
                   <span>Download CSV Template (.csv)</span>
@@ -186,12 +186,12 @@ export function ProductCsvImportModal({
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <Button variant="outline" onClick={handleClose} className="rounded-xl border-line text-ink hover:bg-counter text-xs">
+                <Button variant="outline" onClick={handleClose} className="rounded-lg border-line text-ink hover:bg-counter text-xs">
                   Cancel
                 </Button>
                 <Button
                   onClick={() => setStep(2)}
-                  className="rounded-xl bg-accent hover:bg-accent-strong text-white text-xs gap-1.5 shadow-xs font-semibold"
+                  className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs gap-1.5 shadow-subtle font-semibold"
                 >
                   <span>Continue to Upload</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -207,7 +207,7 @@ export function ProductCsvImportModal({
                 onClick={() => setStep(3)}
                 className="p-8 rounded-2xl border-2 border-dashed border-accent/30 hover:border-accent bg-accent-soft/20 text-center cursor-pointer transition-colors space-y-3"
               >
-                <div className="w-12 h-12 rounded-full bg-paper shadow-xs flex items-center justify-center mx-auto text-accent">
+                <div className="w-12 h-12 rounded-full bg-paper shadow-subtle flex items-center justify-center mx-auto text-accent">
                   <UploadCloud className="w-6 h-6" />
                 </div>
                 <div>
@@ -227,14 +227,14 @@ export function ProductCsvImportModal({
                 <Button
                   variant="outline"
                   onClick={() => setStep(1)}
-                  className="rounded-xl border-line text-ink hover:bg-counter text-xs gap-1.5"
+                  className="rounded-lg border-line text-ink hover:bg-counter text-xs gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
                 </Button>
                 <Button
                   onClick={() => setStep(3)}
-                  className="rounded-xl bg-accent hover:bg-accent-strong text-white text-xs gap-1.5 shadow-xs font-semibold"
+                  className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs gap-1.5 shadow-subtle font-semibold"
                 >
                   <span>Validate & Preview</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -311,7 +311,7 @@ export function ProductCsvImportModal({
                 <Button
                   variant="outline"
                   onClick={() => setStep(2)}
-                  className="rounded-xl border-line text-ink hover:bg-counter text-xs gap-1.5"
+                  className="rounded-lg border-line text-ink hover:bg-counter text-xs gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
@@ -319,7 +319,7 @@ export function ProductCsvImportModal({
                 <Button
                   onClick={handleStartImport}
                   disabled={isImporting}
-                  className="rounded-xl bg-accent hover:bg-accent-strong text-white text-xs font-semibold px-5 shadow-xs"
+                  className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs font-semibold px-5 shadow-subtle"
                 >
                   {isImporting ? 'Importing Products...' : `Import ${sampleCSVRows.length} Products`}
                 </Button>
@@ -343,7 +343,7 @@ export function ProductCsvImportModal({
               </div>
               <Button
                 onClick={handleClose}
-                className="rounded-xl bg-accent hover:bg-accent-strong text-white text-xs font-semibold px-6 shadow-xs"
+                className="rounded-lg bg-accent hover:bg-accent-strong text-white text-xs font-semibold px-6 shadow-subtle"
               >
                 Done & View Products
               </Button>
