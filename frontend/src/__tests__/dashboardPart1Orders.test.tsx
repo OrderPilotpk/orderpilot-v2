@@ -42,14 +42,24 @@ function makeOrder(over: Partial<Order> = {}): Order {
 describe('the order as a kitchen chit', () => {
   afterEach(() => cleanup());
 
-  it('shows the first two item lines and counts the rest instead of hiding them', () => {
+  it('shows the first three item lines and counts the rest instead of hiding them', () => {
+    const four = makeOrder().items.concat([{ id: 'i4', menuItemId: 'm4', name: 'Brownie', price: 300, quantity: 1 }] as Order['items']);
+    render(<OrderBoardCard order={makeOrder({ items: four })} />);
+    const lines = screen.getByTestId('order-card-lines-o1');
+
+    expect(within(lines).getAllByRole('listitem')).toHaveLength(4); // three lines and "+1 more"
+    expect(lines.textContent).toMatch(/2×\s*Zinger Burger/);
+    expect(lines.textContent).toContain('Cola');
+    expect(lines.textContent).toContain('+1 more');
+    expect(lines.textContent).not.toContain('Brownie');
+  });
+
+  it('shows all of a three-line order without a "more" line', () => {
     render(<OrderBoardCard order={makeOrder()} />);
     const lines = screen.getByTestId('order-card-lines-o1');
 
-    expect(within(lines).getAllByRole('listitem')).toHaveLength(3); // two lines and "+1 more"
-    expect(lines.textContent).toMatch(/2×\s*Zinger Burger/);
-    expect(lines.textContent).toContain('+1 more');
-    expect(lines.textContent).not.toContain('Cola');
+    expect(within(lines).getAllByRole('listitem')).toHaveLength(3);
+    expect(lines.textContent).not.toContain('more');
   });
 
   it('says so when an order has no items, and shows every line once the slip is opened', () => {

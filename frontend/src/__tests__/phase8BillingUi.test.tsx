@@ -7,6 +7,7 @@ import { useWorkspaceStore } from '../store/workspace.store';
 import { walletBillingApi, type WalletLedgerRow } from '../features/settings/api/walletBillingApi';
 import { billingSummaryApi, type BillingSummary, type BillingSummaryEntitlement, type CommissionTerms } from '../features/settings/api/billingSummaryApi';
 import { whatsappUsageApi, utcMonthBefore, utcMonthKey, type WhatsAppUsage } from '../features/settings/api/whatsappUsageApi';
+import { USAGE_REFRESH } from '../features/settings/components/BillingWhatsAppUsage';
 import { WalletBillingSettings } from '../features/settings/components/WalletBillingSettings';
 import { AppShell } from '../components/layout/AppShell';
 import { mapWorkspace } from '../api/workspace.api';
@@ -620,19 +621,18 @@ describe('WhatsApp usage', () => {
     return screen.findByTestId('billing-whatsapp-usage');
   };
 
-  it('shows the free allowance, billable messages, the estimate as an estimate and who Meta bills; never a wallet charge', async () => {
+  it('shows the free allowance used and left, billed messages, the estimate as an estimate and who Meta bills; never a wallet charge', async () => {
     await open();
     const number = await screen.findByTestId('usage-number');
-    expect(within(number).getByTestId('allowance').textContent).toBe('840');                 // counted so far, not an authoritative "used / 1,000"
-    expect(number.textContent).not.toMatch(/free left|\/ 1,000|remaining/i);               // and never a remaining allowance
-    expect(screen.getByText('(UTC calendar month)')).toBeTruthy();                           // the period is labelled for what it is
+    expect(within(number).getByTestId('allowance').textContent).toBe('840');
+    expect(within(number).getByTestId('allowance-remaining').textContent).toBe('160 of 1,000 left');      // straight from the server
+    expect(within(number).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('840');
+    expect(number.textContent).toContain('The limit is set by Meta');
+    expect(screen.getByTestId('usage-disclaimer').textContent).toContain('UTC calendar months');   // the period is labelled for what it is
     expect(within(number).getByTestId('delivered-by-category').textContent).toContain('20');
     expect(within(number).getByTestId('billable').textContent).toBe('20');
-    expect(within(number).getByTestId('estimate').textContent).toBe('≈ USD 0.16');
-    expect(number.textContent).toContain('Estimate');
-    expect(within(number).getByTestId('meta-bills').textContent).toBe('Recorded as billed to you (not verified)');
-    expect(number.textContent).toContain('OrderPilot does not charge you for these messages');
-    expect(number.textContent).toContain('not verified against your Meta account');
+    expect(within(number).getByTestId('estimate').textContent).toBe('≈ USD 0.16 (estimate)');
+    expect(within(number).getByTestId('meta-bills').textContent).toBe('Meta bills your own Messaging account for this number.');
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain("Meta's own invoice is the final amount");
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain('separate from OrderPilot commission');
     expect(screen.getByTestId('usage-disclaimer').textContent).toContain('nothing here is charged to your OrderPilot wallet');
@@ -653,6 +653,9 @@ describe('WhatsApp usage', () => {
 
   it('follows the server across a UTC month change while open, but a chosen earlier month stays put', async () => {
     // Server: 23:59:30 UTC on 31 Dec. The device clock is 3 days wrong (behind); only elapsed time is taken from it.
+    // The refresh timer is off here: this test counts exactly the reads caused by the month change.
+    const refresh = USAGE_REFRESH.intervalMs;
+    USAGE_REFRESH.intervalMs = 0;
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.setSystemTime(new Date('2026-12-28T23:59:30Z'));
     summaryApi.get.mockResolvedValue(summary({ server_time: '2026-12-31T23:59:30+00:00' }));
@@ -677,6 +680,36 @@ describe('WhatsApp usage', () => {
     await vi.waitFor(() => expect(screen.getByText('November 2026')).toBeTruthy());
     const pinnedCalls = usageApi.get.mock.calls.filter((c) => c.length === 1);
     expect(pinnedCalls.every(([period]) => (period as unknown as { key: string }).key === '2026-11')).toBe(true);
+    USAGE_REFRESH.intervalMs = refresh;
+  });
+
+  it('re-reads the figures every 10 seconds while the screen is open, so new replies appear without a refresh', async () => {
+    expect(USAGE_REFRESH.intervalMs).toBe(10_000);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    usageApi.get.mockResolvedValue(usage());
+    openRestaurant('a', 'owner', access());
+    wrap(<WalletBillingSettings />, '/settings?tab=billing_usage&section=whatsapp');
+    await vi.waitFor(() => expect(screen.getByTestId('usage-number')).toBeTruthy());
+    const reads = () => usageApi.get.mock.calls.filter((c) => c.length === 0).length;
+    const before = reads();
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(reads()).toBeGreaterThan(before);
+    const afterFirst = reads();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads()).toBeGreaterThan(afterFirst);   // and again on the next tick
+  });
+
+  it('shows when the last delivery report from Meta arrived, or says plainly that none has', async () => {
+    const withReports = (reports: { last_received_at: string | null; last_hour: number }) =>
+      usage({ numbers: [{ ...usage().numbers[0], delivery_reports: reports, sent_by_orderpilot: 9 }] });
+    usageApi.get.mockResolvedValue(withReports({ last_received_at: new Date(Date.now() - 4 * 60_000).toISOString(), last_hour: 7 }));
+    await open();
+    expect((await screen.findByTestId('delivery-reports')).textContent).toContain('Last delivery report from Meta: 4 minutes ago (7 in the last hour)');
+    expect(screen.getByTestId('delivery-reports').textContent).toContain('OrderPilot has sent 9 replies from this number this month');
+    cleanup();
+    usageApi.get.mockResolvedValue(withReports({ last_received_at: null, last_hour: 0 }));
+    await open();
+    expect((await screen.findByTestId('delivery-reports')).textContent).toContain('No delivery report from Meta has reached OrderPilot yet');
   });
 
   it('month helpers are exact at UTC boundaries', () => {
@@ -693,9 +726,9 @@ describe('WhatsApp usage', () => {
       numbers: [{ ...usage().numbers[0], estimated_meta_charges: {}, estimated_complete: false, meta_bills: 'not_confirmed', unknown_pricing: 3 }],
     }));
     await open();
-    expect((await screen.findByTestId('usage-coverage')).textContent).toContain('still in progress');
-    expect(screen.getByTestId('estimate').textContent).toBe('Not priced yet');
-    expect(screen.getByText('Estimate — incomplete')).toBeTruthy();
+    await screen.findByTestId('usage-number');
+    expect(screen.queryByTestId('usage-coverage')).toBeNull();          // the running month needs no warning banner
+    expect(screen.getByTestId('estimate').textContent).toBe('Not priced yet');   // billed but unpriced: never shown as zero
     expect(screen.getByText(/3 delivered messages without clear pricing/)).toBeTruthy();
     cleanup();
     usageApi.get.mockResolvedValue(usage({ numbers: [] }));
@@ -712,7 +745,8 @@ describe('WhatsApp usage', () => {
     await open();
     expect((await screen.findByTestId('usage-unavailable')).textContent).toContain('Usage unavailable');
     expect(screen.queryByTestId('usage-empty')).toBeNull();
-    expect(screen.getByTestId('usage-coverage').textContent).toContain('capture is off');
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('not counting WhatsApp messages right now');
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('this is not a zero');
     cleanup();
     usageApi.get.mockRejectedValue(new Error('down'));
     await open();
@@ -833,9 +867,12 @@ describe('commission channels and discount basis', () => {
     wrap(<WalletBillingSettings />);
 
     const card = await screen.findByTestId('commission-card');
-    expect(screen.getByTestId('commission-channels-sentence').textContent).toBe('Commission applies to: WhatsApp, Dine-in (table QR). Not charged: Web menu.');
-    expect(screen.getByTestId('commission-discount-basis').textContent).toContain('before deals and discounts');
-    expect(screen.getByTestId('commission-channel-whatsapp_ai').textContent).toBe('WhatsApp: charged, open');
+    // The per-channel list says which channels are charged, so the server's sentence is not repeated next to it.
+    expect(screen.queryByTestId('commission-channels-sentence')).toBeNull();
+    // The discount basis is stated once, and it is the restaurant's own (before discounts here), never a fixed "after any discount".
+    expect(screen.getByTestId('commission-basis').textContent).toContain('before any discount');
+    expect(screen.getByTestId('commission-basis').textContent).not.toContain('after any discount');
+    expect(screen.getByTestId('commission-channel-whatsapp_ai').textContent).toBe('WhatsApp: charged');
     expect(screen.getByTestId('commission-channel-web').textContent).toBe('Web menu: free');
     expect(screen.getByTestId('commission-channel-table_qr').textContent).toBe('Dine-in (table QR): charged, paused: add funds to take orders again');
     expect(card.textContent).not.toMatch(/PREPAID_TOP_UP_REQUIRED|table_qr|whatsapp_ai/);
@@ -864,6 +901,8 @@ describe('commission channels and discount basis', () => {
   });
 
   it('the how-charges sentence no longer claims WhatsApp only when channels are known', () => {
-    expect(commissionSentence(channelTerms(), (m: number) => `Rs. ${m / 100}`)).toBe('You pay 5% on the value of the menu items after any discount (delivery is not charged), on completed orders. AI costs are included.');
+    // channelTerms() charges before discounts, so the sentence must say so (it used to say "after any discount" regardless).
+    expect(commissionSentence(channelTerms(), (m: number) => `Rs. ${m / 100}`)).toBe('You pay 5% on the value of the menu items before any discount (delivery is not charged), on completed orders. AI costs are included.');
+    expect(commissionSentence({ ...channelTerms(), discount_basis: 'after_discount' }, (m: number) => `Rs. ${m / 100}`)).toBe('You pay 5% on the value of the menu items after any discount (delivery is not charged), on completed orders. AI costs are included.');
   });
 });

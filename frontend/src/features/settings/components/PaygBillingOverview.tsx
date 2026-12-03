@@ -141,7 +141,7 @@ export function TrialCard() {
               </p>
             </div>
           )}
-          <p className="text-sm text-ink rounded-xl bg-counter border border-line p-3 mt-auto" data-testid="trial-promise">No commission is charged on orders placed during your free trial.</p>
+          <p className="text-sm text-ink rounded-xl bg-counter border border-line p-3" data-testid="trial-promise">No commission is charged on orders placed during your free trial.</p>
         </>
       ) : (
         <>

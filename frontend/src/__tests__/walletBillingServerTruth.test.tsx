@@ -216,15 +216,15 @@ describe('WhatsApp usage: never an invented allowance, never zero for unknown', 
     const lines = await screen.findAllByTestId('usage-summary-number');
     expect(lines).toHaveLength(2);
     expect(lines[0].textContent).toContain('+92 300 1234567');
-    expect(lines[0].textContent).toContain('840 service messages counted so far');
+    expect(lines[0].textContent).toContain('840 of 1,000 free service messages used');
     expect(lines[1].textContent).toContain('Meta number ID pn-2');
-    expect(lines[1].textContent).toContain('30 service messages counted so far');
+    expect(lines[1].textContent).toContain('30 of 1,000 free service messages used');
     expect(screen.getByTestId('usage-summary-numbers').textContent).not.toContain('870');   // 840 + 30: never added up
     fireEvent.click(screen.getByTestId('open-whatsapp-usage'));
     const cards = await screen.findAllByTestId('usage-number');
     expect(cards.map((c) => within(c).getByTestId('allowance').textContent)).toEqual(['840', '30']);
     expect(within(cards[0]).getByTestId('number-label').textContent).toBe('+92 300 1234567');
-    expect(cards[0].textContent).toContain('Meta number ID pn-1');
+    expect(within(cards[0]).getByTestId('number-label').getAttribute('title')).toBe('Meta number ID pn-1');   // kept, but out of the way
   });
 
   it('the dashboard says what it can and cannot know, and never calls the UTC month Meta\'s billing month', async () => {
@@ -232,86 +232,129 @@ describe('WhatsApp usage: never an invented allowance, never zero for unknown', 
     mount();
     await waitFor(() => expect(screen.getByTestId('whatsapp-usage-summary').textContent).toContain('December 2026 (UTC)'));
     fireEvent.click(screen.getByTestId('open-whatsapp-usage'));
-    expect(await screen.findByText('(UTC calendar month)')).toBeTruthy();
-    expect(screen.getByTestId('billing-whatsapp-usage').textContent).toContain('it is not a limit on how many messages you can send');
+    expect((await screen.findByTestId('usage-disclaimer')).textContent).toContain('UTC calendar months');
+    expect(screen.getByTestId('usage-disclaimer').textContent).toContain('it is not a limit on how many messages you can send');
     expect(screen.getByTestId('billing-whatsapp-usage').textContent).not.toMatch(/Meta's billing month|messaging tier|buy more/i);
   });
 
-  it('when no number has been verified as the restaurant\'s, no Meta billing link is offered, and the card says why', async () => {
+  it('offers exactly one "Add payment method" link to Meta, with safe link attributes, the free limit and why it matters', async () => {
     open();
-    usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1'), number('pn-2', { meta_bills: 'orderpilot' })] }));
-    mount('/billing?section=whatsapp');
-    expect(await screen.findByTestId('meta-billing-unverified')).toBeTruthy();
-    expect(screen.queryByTestId('open-meta-billing')).toBeNull();
-    expect(screen.queryByRole('link', { name: /Meta Billing/i })).toBeNull();
-    const text = screen.getByTestId('meta-billing-card').textContent!;
-    expect(text).toContain('not paid from your OrderPilot wallet');
-    expect(text).toContain('cannot see whether a payment method is set up');
-    expect(text).not.toMatch(/card is attached|payment method is attached|verified owner/i);
-  });
-
-  it('a number the backend marks as verified direct-billed gets exactly one external action to Meta, with safe link attributes and honest wording', async () => {
-    open();
-    usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1', { ownership_verified: true })] }));
+    usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1', { meta_bills: 'not_confirmed' })] }));
     mount('/billing?section=whatsapp');
     const link = (await screen.findByTestId('open-meta-billing')) as HTMLAnchorElement;
+    expect(link.textContent).toContain('Add payment method');
     expect(link.getAttribute('href')).toBe(META_BILLING_HUB_URL);
     expect(META_BILLING_HUB_URL).toBe('https://business.facebook.com/latest/billing_hub/payment_methods/');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(screen.getAllByTestId('open-meta-billing')).toHaveLength(1);
-    const text = screen.getByTestId('meta-billing-verified').textContent!;
-    expect(text).toContain('Choose the correct Messaging account');
-    expect(text).toContain('enter payment details only on Meta');
-    expect(text).toContain('does not add a card');
+    const text = screen.getByTestId('meta-billing-card').textContent!;
+    expect(text).toContain('1,000 service messages per number are free each month');   // the server's limit, not a constant
+    expect(text).toContain('stop delivering your replies');
+    expect(text).toContain('never takes these charges from your OrderPilot wallet');
+    expect(text).toContain('OrderPilot never sees your card');
+    expect(text).not.toMatch(/card is attached|payment method is attached|verified owner/i);
+  });
+
+  it('shows Meta\'s four message types with what is billed, and the banner warns when 20% or less of the free messages are left', async () => {
+    open();
+    mount('/billing?section=whatsapp');
+    const card = await screen.findByTestId('usage-number');
+    expect(within(card).getByTestId('type-marketing').textContent).toContain('0');
+    expect(within(card).getByTestId('type-utility').textContent).toContain('20');
+    expect(within(card).getByTestId('type-utility').textContent).toContain('20 billed');
+    expect(within(card).getByTestId('type-authentication').textContent).toContain('0');
+    expect(within(card).getByTestId('allowance').textContent).toBe('840');                // the service tile
+    expect(within(card).getByTestId('delivered').textContent).toBe('860');                // the total
+    expect(screen.getByTestId('meta-billing-card').getAttribute('data-urgency')).toBe('low');   // 160 of 1,000 left
+    expect(screen.getByTestId('meta-billing-title').textContent).toContain('running out');
     cleanup();
+    usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1', { free_service_allowance: { '2026-12': { allowance_limit: 1000, service_delivered: 10, allowance_used: 10, allowance_remaining: 990, evidence_complete: true } } })] }));
+    mount('/billing?section=whatsapp');
+    await screen.findByTestId('usage-number');
+    expect(screen.getByTestId('meta-billing-card').getAttribute('data-urgency')).toBe('calm');
+    expect(screen.getByTestId('meta-billing-title').textContent).toBe('Add a payment method to your WhatsApp account on Meta');
+  });
+
+  it('when Meta\'s own counts cover the month, the "counting started partway" notice goes, and the figures say they come from Meta', async () => {
+    open();
+    const meta = { covered: true, synced_at: new Date(Date.now() - 20 * 60_000).toISOString(), data_until: null, cost_reported: true, failing: false, free_tier_service: 840, free_entry_point: 0 };
+    usageApi.get.mockResolvedValue(usage({ evidence_coverage: { status: 'before_first_retained_evidence', complete: false, note: null }, numbers: [number('pn-1', { meta })] }));
+    mount();
+    expect((await screen.findByTestId('usage-summary-number')).textContent).not.toContain('counting started');
+    cleanup();
+    mount('/billing?section=whatsapp');
+    const card = await screen.findByTestId('usage-number');
+    expect(screen.queryByTestId('usage-coverage')).toBeNull();
+    expect(within(card).getByTestId('count-caption').textContent).not.toContain('earlier messages not included');
+    expect(within(card).getByTestId('meta-updated').textContent).toContain('Updated from Meta 20 minutes ago');
+    expect(within(card).getByTestId('estimate').textContent).toBe('≈ USD 0.16 (from Meta)');
+    cleanup();
+    // Meta not covering every number keeps the honest notice; a failed read says the figures are from delivery reports only.
+    usageApi.get.mockResolvedValue(usage({
+      evidence_coverage: { status: 'before_first_retained_evidence', complete: false, note: null },
+      numbers: [number('pn-1', { meta }), number('pn-2', { meta: { ...meta, covered: false, failing: true, cost_reported: false } })],
+    }));
+    mount('/billing?section=whatsapp');
+    const cards = await screen.findAllByTestId('usage-number');
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('Counting started partway');
+    expect(within(cards[1]).getByTestId('meta-failing').textContent).toContain('delivery reports only');
+    expect(within(cards[1]).getByTestId('estimate').textContent).toBe('≈ USD 0.16 (estimate)');
+  });
+
+  it('a number Meta bills to OrderPilot gets no payment action: the restaurant has nothing to add', async () => {
+    open();
     usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1', { ownership_verified: true, meta_bills: 'orderpilot' })] }));
     mount('/billing?section=whatsapp');
-    expect(await screen.findByTestId('meta-billing-unverified')).toBeTruthy();   // verified ownership of an OrderPilot-billed number is no direct-billing action
+    expect(await screen.findByTestId('meta-billing-orderpilot')).toBeTruthy();
+    expect(screen.queryByTestId('open-meta-billing')).toBeNull();
+    expect(screen.queryByRole('link', { name: /payment method|Meta Billing/i })).toBeNull();
+    cleanup();
+    // A mix: at least one number may need the restaurant's own payment method, so the action is offered once.
+    usageApi.get.mockResolvedValue(usage({ numbers: [number('pn-1', { meta_bills: 'orderpilot' }), number('pn-2', { meta_bills: 'you_directly' })] }));
+    mount('/billing?section=whatsapp');
+    expect(await screen.findAllByTestId('open-meta-billing')).toHaveLength(1);
   });
 });
 
 describe('what each coverage state allows the usage screens to show', () => {
   const cov = (status: string, complete = false, note: string | null = null) => ({ status, complete, note });
-  const noRemaining = (text: string) => expect(text).not.toMatch(/free left|\/ 1,000|remaining/i);
-
   it.each([
-    ['period_in_progress', 'provisional', 'Counted so far this month (provisional)', '(provisional)', 'Provisional'],
-    ['before_first_retained_evidence', 'incomplete', 'Observed only, not a total', '(observed only, incomplete)', 'not totals'],
-    ['out_of_retention', 'incomplete', 'Observed only, not a total', '(observed only, incomplete)', 'not totals'],
-  ])('%s: the observed counts are shown, labelled as %s, never as a total or an allowance', async (status, mode, caption, summaryTag, notice) => {
+    ['before_first_retained_evidence'],
+    ['out_of_retention'],
+  ])('%s: the counted messages are shown with one line saying earlier messages are not included', async (status) => {
     open();
     usageApi.get.mockResolvedValue(usage({ evidence_coverage: cov(status, false, 'A backend note.') }));
     mount();
     const line = await screen.findByTestId('usage-summary-number');
-    expect(line.textContent).toContain('840 service messages counted so far');
-    expect(line.textContent).toContain(summaryTag);
-    expect(screen.getByTestId('usage-summary-numbers').getAttribute('data-mode')).toBe(mode);
+    expect(line.textContent).toContain('840 of 1,000 free service messages used');
+    expect(line.textContent).toContain('(counting started this month)');
+    expect(screen.getByTestId('usage-summary-numbers').getAttribute('data-mode')).toBe('incomplete');
     cleanup();
     mount('/billing?section=whatsapp');
     const card = await screen.findByTestId('usage-number');
     expect(within(card).getByTestId('allowance').textContent).toBe('840');
     expect(within(card).getByTestId('delivered').textContent).toBe('860');
-    expect(within(card).getByTestId('count-caption').textContent).toBe(caption);
-    expect(screen.getByTestId('usage-coverage').getAttribute('data-mode')).toBe(mode);
-    expect(screen.getByTestId('usage-coverage').textContent).toContain(notice);
-    expect(screen.getByTestId('usage-coverage').textContent).toContain('A backend note.');
-    expect(within(card).getByText('Estimate — incomplete')).toBeTruthy();
-    noRemaining(screen.getByTestId('billing-whatsapp-usage').textContent!);
+    expect(within(card).getByTestId('count-caption').textContent).toContain('earlier messages not included');
+    expect(screen.getByTestId('usage-coverage').getAttribute('data-mode')).toBe('incomplete');
+    expect(screen.getByTestId('usage-coverage').textContent).toContain('Counting started partway through');
+    expect(screen.getAllByTestId('usage-coverage')).toHaveLength(1);    // one notice, not a stack of warnings
   });
 
-  it('complete period: counts are shown normally, with no coverage warning, and still no remaining allowance', async () => {
-    open();
-    usageApi.get.mockResolvedValue(usage({ evidence_coverage: cov('complete', true) }));
-    mount();
-    expect((await screen.findByTestId('usage-summary-number')).textContent).toContain('840 service messages counted');
-    expect(screen.getByTestId('usage-summary-number').textContent).not.toMatch(/so far|provisional|incomplete/);
-    cleanup();
-    mount('/billing?section=whatsapp');
-    const card = await screen.findByTestId('usage-number');
-    expect(within(card).getByTestId('count-caption').textContent).toBe('Eligible for the free tier (Meta decides)');
-    expect(screen.queryByTestId('usage-coverage')).toBeNull();
-    noRemaining(screen.getByTestId('billing-whatsapp-usage').textContent!);
+  it('the running month and a complete month: counts are shown plainly, with no coverage banner', async () => {
+    for (const coverage of [cov('period_in_progress'), cov('complete', true)]) {
+      open();
+      usageApi.get.mockResolvedValue(usage({ evidence_coverage: coverage }));
+      mount();
+      expect((await screen.findByTestId('usage-summary-number')).textContent).toContain('840 of 1,000 free service messages used');
+      expect(screen.getByTestId('usage-summary-number').textContent).not.toMatch(/incomplete|counting started/);
+      cleanup();
+      mount('/billing?section=whatsapp');
+      const card = await screen.findByTestId('usage-number');
+      expect(within(card).getByTestId('allowance-remaining').textContent).toBe('160 of 1,000 left');
+      expect(screen.queryByTestId('usage-coverage')).toBeNull();
+      cleanup();
+    }
   });
 
   it('capture on but nothing recorded yet: "not recorded yet", never a confirmed zero', async () => {
@@ -321,7 +364,7 @@ describe('what each coverage state allows the usage screens to show', () => {
     expect((await screen.findByTestId('usage-summary-none')).textContent).toContain('not a confirmed zero');
     cleanup();
     mount('/billing?section=whatsapp');
-    expect((await screen.findByTestId('usage-unconfirmed')).textContent).toContain('has been recorded');
+    expect((await screen.findByTestId('usage-unconfirmed')).textContent).toContain('not a confirmed zero');
     expect(screen.queryByTestId('usage-empty')).toBeNull();
   });
 
@@ -350,7 +393,7 @@ describe('what each coverage state allows the usage screens to show', () => {
     const page = screen.getByTestId('billing-whatsapp-usage');
     expect(within(page).queryByRole('button', { name: /add money|add funds|top.?up/i })).toBeNull();
     expect(page.textContent).not.toMatch(/increase.*(limit|tier|throughput)|buy more messages/i);
-    expect(screen.getByTestId('meta-billing-card').textContent).toContain('not paid from your OrderPilot wallet');
+    expect(screen.getByTestId('meta-billing-card').textContent).toContain('never takes these charges from your OrderPilot wallet');
   });
 });
 

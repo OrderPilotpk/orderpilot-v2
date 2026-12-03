@@ -19,7 +19,7 @@ import { WhatsAppUsageSummary } from './WhatsAppUsageSummary';
 
 const SECONDARY: Record<Exclude<BillingSection, 'overview'>, { title: string; hint: string }> = {
   transactions: { title: 'All wallet activity', hint: 'Every change to your wallet, newest first. Money held for an open order is not spent; it is released if the order is cancelled.' },
-  whatsapp: { title: 'WhatsApp message usage', hint: 'A report of your WhatsApp messages. Meta charges for messages are separate from OrderPilot commission.' },
+  whatsapp: { title: 'WhatsApp message usage', hint: 'How many WhatsApp messages your numbers sent, by type, and how many of the free ones are left.' },
   features: { title: 'Your features', hint: 'What is included in your plan, and any add-ons you have bought.' },
 };
 const isSection = (value: string | null): value is BillingSection =>
@@ -243,12 +243,12 @@ export function WalletBillingSettings() {
         {/* Second row: each card keeps its own natural height (self-start), so opening "How charges work" never stretches Recent activity. */}
         {/* Charges */}
         <div className="lg:col-span-5 lg:col-start-8 lg:row-start-2 lg:self-start"><ChargesSection onAddFunds={canSubmit && canTopUp ? openTopUp : undefined} /></div>
-        {/* Recent activity */}
-        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start"><RecentActivity onViewAll={() => goTo('transactions')} /></div>
+        {/* Recent activity, then WhatsApp message usage in the same column (it used to sit below everything, under the long charges card) */}
+        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start space-y-5">
+          <RecentActivity onViewAll={() => goTo('transactions')} />
+          <WhatsAppUsageSummary onOpen={() => goTo('whatsapp')} />
+        </div>
       </div>
-
-      {/* WhatsApp message usage: its own compact entry, so the report is not hidden behind a footer link */}
-      <WhatsAppUsageSummary onOpen={() => goTo('whatsapp')} />
 
       <p className="text-sm text-ink-muted flex flex-wrap items-center gap-x-4 gap-y-1" data-testid="billing-more">
         <span>More:</span>

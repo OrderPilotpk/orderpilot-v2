@@ -535,7 +535,7 @@ export function OrdersKanban({
           ref={boardRef}
           className="hidden md:block w-full overflow-x-auto overflow-y-hidden pb-4 pt-1 overscroll-x-contain h-[calc(100vh-260px)] min-h-[560px]"
         >
-          <div className="flex flex-nowrap gap-3 items-stretch min-w-max h-full pb-1">
+          <div className="flex flex-nowrap gap-3 items-stretch w-full h-full pb-1">
             {isFocusedView && focusedColumn ? (
               <KanbanLane
                 column={focusedColumn}
@@ -874,8 +874,10 @@ function KanbanLane({
     <div
       ref={setNodeRef}
       className={cn(
-        mobile ? 'w-full min-w-0' : 'w-[300px] min-w-[290px]',
-        'flex h-full shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-counter p-3 transition-colors',
+        // Desktop lanes share the board's width (four fit on a 1280 px screen) instead of a fixed 300 px: they shrink to 230 px, then
+        // the board scrolls sideways; on a wide screen they grow up to 340 px.
+        mobile ? 'w-full min-w-0 shrink-0' : 'w-[260px] min-w-[230px] max-w-[340px] shrink grow',
+        'flex h-full flex-col overflow-hidden rounded-xl border border-line bg-counter p-3 transition-colors',
         isOver && 'border-accent bg-accent-soft'
       )}
     >

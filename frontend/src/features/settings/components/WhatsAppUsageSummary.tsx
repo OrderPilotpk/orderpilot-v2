@@ -2,19 +2,19 @@ import { MessageSquare } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { useWorkspaceStore } from '../../../store/workspace.store';
-import { useCurrentWhatsAppUsage, useNumberLabel, usageMode, usageModeNotice } from './BillingWhatsAppUsage';
+import { effectiveUsageMode, useCurrentWhatsAppUsage, useNumberLabel, usageMode, usageModeNotice } from './BillingWhatsAppUsage';
 import { utcMonthKey } from '../api/whatsappUsageApi';
 
 /**
- * A compact WhatsApp-usage entry on the Wallet & Billing dashboard: one line per Meta number (never added up into an invented shared
- * quota), or an honest "unavailable or incomplete" when delivery evidence is not captured, with a link to the full report.
+ * A compact WhatsApp-usage entry on the Wallet & Billing dashboard: one line per Meta number (never added up into a shared quota),
+ * or an honest "unavailable" when messages are not being counted, with a link to the full report.
  */
 export function WhatsAppUsageSummary({ onOpen }: { onOpen: () => void }) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
   const usage = useCurrentWhatsAppUsage(workspaceId);
   const numberLabel = useNumberLabel();
   const data = usage.data;
-  const mode = data ? usageMode(data.evidence_coverage) : 'unavailable';
+  const mode = data ? effectiveUsageMode(usageMode(data.evidence_coverage), data.numbers, true) : 'unavailable';
   const key = data ? utcMonthKey(data.period.start) : null;
   const month = data ? new Intl.DateTimeFormat('en-PK', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(data.period.start)) : '';
 
@@ -27,20 +27,32 @@ export function WhatsAppUsageSummary({ onOpen }: { onOpen: () => void }) {
         </h2>
         {usage.isLoading && <p className="text-sm text-ink-muted">Loading usage…</p>}
         {usage.isError && <p className="text-sm text-warning" role="status" data-testid="usage-summary-error">Usage could not be loaded right now.</p>}
-        {data && mode === 'unavailable' && <p className="text-sm text-warning" role="status" data-testid="usage-summary-unavailable">Usage unavailable. OrderPilot is not recording Meta&apos;s delivery reports right now, so no figure is shown.</p>}
+        {data && mode === 'unavailable' && <p className="text-sm text-warning" role="status" data-testid="usage-summary-unavailable">Usage unavailable. OrderPilot is not counting WhatsApp messages right now, so no figure is shown.</p>}
         {data && mode === 'none_recorded' && <p className="text-sm text-warning" role="status" data-testid="usage-summary-none">{usageModeNotice('none_recorded', 'this month')}</p>}
         {data && (mode === 'provisional' || mode === 'incomplete' || mode === 'complete') && data.numbers.length === 0 && (
-          <p className="text-sm text-ink-muted" data-testid="usage-summary-none">No delivered WhatsApp messages observed so far this month{mode === 'complete' ? '' : ' (not a final zero)'}.</p>
+          <p className="text-sm text-ink-muted" data-testid="usage-summary-none">No WhatsApp messages delivered so far this month{mode === 'complete' ? '' : ' (not a final zero)'}.</p>
         )}
         {data && (mode === 'provisional' || mode === 'incomplete' || mode === 'complete') && data.numbers.length > 0 && (
           <ul className="space-y-0.5" data-testid="usage-summary-numbers" data-mode={mode}>
             {data.numbers.map((n) => {
-              const count = key ? n.free_service_allowance[key]?.service_delivered : undefined;
+              const allowance = key ? n.free_service_allowance[key] : undefined;
               return (
                 <li key={n.phone_number_id} className="text-sm text-ink break-words" data-testid="usage-summary-number">
                   <span className="font-medium text-ink">{numberLabel(n.phone_number_id).primary}</span>
-                  {': '}{typeof count === 'number' ? `${count.toLocaleString('en-PK')} service messages ${mode === 'complete' ? 'counted' : 'counted so far'}` : `${n.delivered.toLocaleString('en-PK')} delivered`}
-                  {mode === 'provisional' ? ' (provisional)' : mode === 'incomplete' ? ' (observed only, incomplete)' : ''}
+                  {': '}
+                  {allowance
+                    ? `${allowance.allowance_used.toLocaleString('en-PK')} of ${allowance.allowance_limit.toLocaleString('en-PK')} free service messages used`
+                    : `${n.delivered.toLocaleString('en-PK')} messages delivered`}
+                  {n.billable > 0 ? `, ${n.billable.toLocaleString('en-PK')} billed by Meta` : ''}
+                  {mode === 'incomplete' ? ' (counting started this month)' : ''}
+                  {allowance && allowance.allowance_limit > 0 && (
+                    <span className="block h-1.5 mt-1.5 rounded-full bg-counter overflow-hidden max-w-md" aria-hidden="true">
+                      <span
+                        className={`block h-full rounded-full ${allowance.allowance_remaining / allowance.allowance_limit <= 0.1 ? 'bg-danger' : allowance.allowance_remaining / allowance.allowance_limit <= 0.2 ? 'bg-warning' : 'bg-accent'}`}
+                        style={{ width: `${Math.max(Math.min(100, Math.round((allowance.allowance_used / allowance.allowance_limit) * 100)), allowance.allowance_used > 0 ? 2 : 0)}%` }}
+                      />
+                    </span>
+                  )}
                 </li>
               );
             })}
