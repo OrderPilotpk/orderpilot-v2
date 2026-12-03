@@ -53,6 +53,28 @@ Executed, with evidence:
 
 Not executed: the whole Feature and Unit suites on PostgreSQL in one run (a test clears the disposable-database guard variable and every later test errors, so individual files were run); receipt upload and owner verification, dine-in table settlement and a WhatsApp order on staging (the staging Meta app is off); any production check.
 
+## 3b. Status on 3 December 2026 (main `9434551e`)
+What is deployed to production (all from `main`, manual workflow runs, each green):
+- Backend `9d6a1e42` (2 Dec), dashboard `9434551e` (3 Dec). The production backend has now been deployed many times with the hardened workflow; the dry run on 28 Nov and the real runs since all passed. Earlier text saying the production workflows had never run is superseded.
+- Production flags set: `COMMERCIAL_PREPAID_BILLING_ENABLED=true`, `META_BILLING_CAPTURE_ENABLED=true`, and the TEMPORARY `REGISTRATION_AUTO_APPROVE=true` (a new restaurant is approved when its owner verifies the e-mail; set `PROD_REGISTRATION_AUTO_APPROVE=false` and redeploy the backend to restore manual approval).
+- Migrations run on production since 28 Nov: `whatsapp_meta_usage_points`, `whatsapp_meta_usage_syncs` (Meta pricing analytics), `whatsapp_message_sends` (a message counts when Meta accepts it). All additive.
+
+Shipped since the 28 Nov record: moving a Meta number from another workspace after the owner agrees and Meta confirms control (#182); reading Meta's own message counts hourly, counting a reply the moment it is sent, a usage screen with the free allowance, payment banner and 10 second refresh (#184 to #190); the denser dashboard under 1600 px and the order cards of the owner's design (#191); the auto-approve switch (#170); the December-proof test (#180).
+
+Gate status (section 4):
+- Gate 4 (flags): DONE, values above.
+- Gate 5 (RDS snapshot, PITR, restore rehearsal): NOT DONE. Production holds test data only (owner's statement), which lowers the risk but not the need.
+- Gate 6 (production secrets): NOT VERIFIED by this repo's tooling (the CLI user has no IAM access). Production mail delivery is untested: new-restaurant sign-up depends on the verification e-mail arriving.
+- Gate 7 (alarms, on-call, ECS counts, media CDN): NOT DONE.
+- Gate 8 (dry runs, audits): backend dry run done; storefront dry run done on 3 Dec; `composer audit` and `npm audit` run (5 `laravel/framework` 11.x advisories remain, fix only in Laravel 12).
+- Production walkthrough: WhatsApp connect, bot replies and the usage screen were seen working by the owner. Sign-up with e-mail verification, a real order completed with a commission entry, and dine-in on production are NOT confirmed.
+
+Not yet live:
+- **Public storefront on production.** AWS side created (bucket `orderpilot-webui-prod-074494041605`, CloudFront `E1EFDWGNX5KZS2`, role `GitHubActionsProdWebUIDeployRole`), GitHub settings added, dry run passed. The real run stopped at AWS login (`sts:AssumeRoleWithWebIdentity` refused): this repository has GitHub's immutable subject claim switched on, so the token's `sub` is `repo:OrderPilotpk@331537659/orderpilot-v2@1366380912:ref:refs/heads/main`, which the role's trust policy must accept. After that is fixed the same workflow is re-run, then the Cloudflare change last: replace the two `*` A records (currently Vercel addresses) with one `*` CNAME to the CloudFront domain, DNS only. Remove the temporary IAM user `orderpilot-prod-webui-setup` afterwards.
+- Staging (`develop` `a12568ea`) is 20 commits behind `main`; PR #193 brings it level.
+
+Open risks added or confirmed: the production SuperAdmin account is locked behind a 2FA the owner cannot use (reset needs `php artisan superadmin:reset-2fa` on a production container); GitHub Actions stopped for about a day on 30 Nov to 1 Dec for a billing reason (every deploy depends on it); a Settings test failed about half the time on `main` and could stop a dashboard deploy (fixed in #192); Meta now charges service messages per message after a monthly free allowance and may stop delivering without a payment method, and each restaurant's number needs one (credit-line sharing is not implemented).
+
 ## 4. Launch gates (conservative)
 Engineering gates (code or CI):
 1. PRs #144 and #145 merged to develop and staging deploys green, including the nginx image starting on staging. DONE 2026-11-27 (deploy of `2b116489` succeeded; the nginx change is exercised by that image build).
@@ -72,4 +94,4 @@ Deferred until after launch: BIZ-001 pricing consolidation, QUA-001/002 god clas
 All audits were read-only static reviews of develop at `49fe704d`. They did not run servers, tests or load. Executed evidence in this record: QA rounds 1 to 3 (API and browser, local stack), the recent test suites (storefront 345, dashboard 1676, backend on PostgreSQL with the known failures listed in `TESTING_STRATEGY.md`), CI on every merged PR, and staging deploys. Not verified anywhere: production configuration, live ECS counts, RDS settings, a production restore, real Meta/WhatsApp behaviour, real payments, load behaviour. Items marked UNVERIFIED in the registers must be closed with production evidence before the release recommendation is signed.
 
 ## 7. Release recommendation
-Not signed. The code and CI evidence supports launching the PAYG model with WhatsApp charged and web and dine-in free, provided the engineering gates 1 to 3 pass and the owner completes gates 4 to 8. Anything unchecked there is a go/no-go risk, not a footnote.
+Not signed (position on 3 Dec 2026: suitable for a small pilot with restaurants the owner knows, not for a general launch until gates 5 to 7 and the production walkthrough in 3b are done). The code and CI evidence supports launching the PAYG model with WhatsApp charged and web and dine-in free, provided the engineering gates 1 to 3 pass and the owner completes gates 4 to 8. Anything unchecked there is a go/no-go risk, not a footnote.
