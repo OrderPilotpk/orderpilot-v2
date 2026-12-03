@@ -526,17 +526,17 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
     });
 
     it('10. Save Profile when old cached settings exist: saved values do not temporarily revert to stale cached data', async () => {
-      const oldCachedWorkspace = {
-        ...dummyWorkspace,
-        description: 'Stale Old Description',
-      };
-      const newlySavedWorkspace = {
-        ...dummyWorkspace,
-        description: 'Brand New Updated Description',
-      };
-
-      (workspaceApi.getWorkspace as any).mockResolvedValue(oldCachedWorkspace);
-      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce(newlySavedWorkspace);
+      // A server that behaves like the real one: it returns the old description until the save, the new one after it, and the re-read
+      // after the save is slow, so the stale cache is the only data on screen during that window (this used to be timing luck).
+      let saved = false;
+      (workspaceApi.getWorkspace as any).mockImplementation(async () => {
+        if (saved) await new Promise((resolve) => setTimeout(resolve, 60));
+        return { ...dummyWorkspace, description: saved ? 'Brand New Updated Description' : 'Stale Old Description' };
+      });
+      (workspaceApi.updateWorkspace as any).mockImplementationOnce(async () => {
+        saved = true;
+        return { ...dummyWorkspace, description: 'Brand New Updated Description' };
+      });
 
       renderWithProviders(<SettingsPage />, ['/?tab=profile']);
 
@@ -554,7 +554,12 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
         expect(workspaceApi.updateWorkspace).toHaveBeenCalled();
       });
 
-      // Form value remains 'Brand New Updated Description' and does NOT revert to 'Stale Old Description'
+      // During the slow re-read the form keeps the new value and never shows the stale one...
+      expect(screen.getByDisplayValue('Brand New Updated Description')).toBeDefined();
+      expect(screen.queryByDisplayValue('Stale Old Description')).toBeNull();
+
+      // ...and once the re-read has landed it is still the new value.
+      await new Promise((resolve) => setTimeout(resolve, 150));
       expect(screen.getByDisplayValue('Brand New Updated Description')).toBeDefined();
       expect(screen.queryByDisplayValue('Stale Old Description')).toBeNull();
     });
