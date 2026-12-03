@@ -73,12 +73,19 @@ describe('deriveAlerts: what needs the owner right now', () => {
     expect(deriveAlerts([], conversations, new Set(['c9']))).toHaveLength(0);
   });
 
-  it('the usual ways a chat is handed to staff all count', () => {
-    for (const flag of [{ mode: 'human' }, { requiresHuman: true }, { human_takeover: true }, { isTakeoverActive: true }, { aiStatus: 'needs_attention' }]) {
+  it('a chat is waiting for a person when the assistant handed it over or hit a problem, even if the assistant is paused on it', () => {
+    for (const flag of [{ requiresHuman: true }, { aiStatus: 'needs_attention' }, { handlingMode: 'human', aiStatus: 'needs_attention' }]) {
       expect(needsStaff({ id: 'x', ...flag }), JSON.stringify(flag)).toBe(true);
     }
     expect(needsStaff({ id: 'x', mode: 'ai', aiStatus: 'normal' })).toBe(false);
     expect(needsStaff(null)).toBe(false);
+  });
+
+  it('a chat the team has already taken over is NOT waiting for a person (they are replying)', () => {
+    for (const flag of [{ mode: 'human' }, { human_takeover: true }, { isTakeoverActive: true }, { handlingMode: 'human' }]) {
+      expect(needsStaff({ id: 'x', aiStatus: 'normal', ...flag }), JSON.stringify(flag)).toBe(false);
+      expect(deriveAlerts([], [{ id: 'x', aiStatus: 'normal', ...flag }], new Set())).toHaveLength(0);
+    }
   });
 
   it('puts payments first, then orders, then chats, and the loudest sound follows', () => {

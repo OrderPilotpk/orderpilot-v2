@@ -7,7 +7,7 @@ import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { soundAlertService } from '../../services/soundAlert.service';
-import { AlertItem, ChatAlert, OrderAlert, alertPhrase, deriveAlerts, loudestKind, needsStaff } from './alertState';
+import { AlertItem, ChatAlert, IDLE_RETURN_MINUTES, OrderAlert, alertPhrase, deriveAlerts, idleDismissKey, loudestKind, needsStaff, staffHasChat } from './alertState';
 
 /** The chime repeats this often while something is waiting for the owner. */
 export const ALERT_REPEAT_MS = 5_000;
@@ -65,12 +65,23 @@ export function OrderAlertCenter() {
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [soundBlocked, setSoundBlocked] = useState(false);
-
-  // A dismissed chat is forgotten once it no longer needs staff, so it alerts again if it is flagged later.
+  // The chat open on screen in the inbox: an alert about it is not shown on top of it.
+  const openInboxChatId = useUIStore((s) => s.openInboxChatId);
+  // "Quiet for 15 minutes" appears with time passing, not only when the server data changes, so look again every 30 seconds.
+  const [minuteTick, setMinuteTick] = useState(0);
   useEffect(() => {
-    const stillFlagged = new Set((conversations as any[]).filter(needsStaff).map((c) => String(c.id)));
+    const timer = setInterval(() => setMinuteTick((n) => n + 1), 30_000);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  // A dismissal is forgotten once it no longer applies (the chat is not waiting any more / not the team's any more), so it alerts
+  // again if the same thing happens later.
+  useEffect(() => {
+    const waiting = new Set((conversations as any[]).filter(needsStaff).map((c) => String(c.id)));
+    const withStaff = new Set((conversations as any[]).filter((c) => staffHasChat(c) && !needsStaff(c)).map((c) => idleDismissKey(String(c.id))));
     setDismissedChats((current) => {
-      const next = new Set([...current].filter((id) => stillFlagged.has(id)));
+      const next = new Set([...current].filter((key) => waiting.has(key) || withStaff.has(key)));
 
       return next.size === current.size ? current : next;
     });
@@ -85,8 +96,15 @@ export function OrderAlertCenter() {
   }, [dismissedChats]);
 
   // Everything that needs the owner, then without what the owner has already opened with "View".
-  const pending = useMemo(() => deriveAlerts(orders, conversations as any[], dismissedChats), [orders, conversations, dismissedChats]);
-  const alerts = useMemo(() => pending.filter((a) => !viewedKeys.has(a.key)), [pending, viewedKeys]);
+  const pending = useMemo(
+    () => deriveAlerts(orders, conversations as any[], dismissedChats, Date.now()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orders, conversations, dismissedChats, minuteTick]
+  );
+  const alerts = useMemo(
+    () => pending.filter((a) => !viewedKeys.has(a.key) && !(a.kind === 'chat' && openInboxChatId !== '' && a.conversationId === openInboxChatId)),
+    [pending, viewedKeys, openInboxChatId]
+  );
 
   // A viewed alert is forgotten once it is no longer pending (the order was handled), so a later one of the same
   // kind is not hidden by mistake. An order that moves on (new order, then payment to verify) has a new key and
@@ -188,7 +206,7 @@ export function OrderAlertCenter() {
   const shown = showAll ? alerts : alerts.slice(0, COLLAPSED_COUNT);
   const hidden = alerts.length - shown.length;
 
-  const dismissChat = (id: string) => setDismissedChats((current) => new Set(current).add(id));
+  const dismissChat = (alert: ChatAlert) => setDismissedChats((current) => new Set(current).add(alert.reason === 'idle' ? idleDismissKey(alert.conversationId) : alert.conversationId));
   const markViewed = (key: string) => setViewedKeys((current) => new Set(current).add(key));
 
   return (
@@ -256,10 +274,11 @@ export function OrderAlertCenter() {
                   <ChatCard
                     alert={alert}
                     onOpen={() => {
-                      dismissChat(alert.conversationId);
+                      // A waiting chat is "seen" once opened. A quiet one is not: it stays until the team replies or hands it back.
+                      if (alert.reason === 'waiting') dismissChat(alert);
                       navigate(`/inbox?conversation=${alert.conversationId}`);
                     }}
-                    onDismiss={() => dismissChat(alert.conversationId)}
+                    onDismiss={() => dismissChat(alert)}
                   />
                 ) : (
                   <OrderCard
@@ -397,8 +416,20 @@ function ChatCard({ alert, onOpen, onDismiss }: { alert: ChatAlert; onOpen: () =
           <MessageCircle className="h-4 w-4" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-ink">Customer needs attention</p>
-          <p className="truncate text-sm text-ink-muted">{alert.customerName} is waiting for a reply from your team</p>
+          {alert.reason === 'idle' ? (
+            <>
+              <p className="text-sm font-semibold text-ink">This chat is still with you</p>
+              <p className="text-sm text-ink-muted">
+                You took over {alert.customerName}'s chat and have not replied for {alert.idleMinutes} minutes. Reply, or hand it back to the
+                assistant. After {IDLE_RETURN_MINUTES} minutes the assistant takes it back by itself.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-sm font-semibold text-ink">Customer needs attention</p>
+              <p className="truncate text-sm text-ink-muted">{alert.customerName} is waiting for a reply from your team</p>
+            </>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">

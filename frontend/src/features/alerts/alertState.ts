@@ -18,7 +18,19 @@ export interface ChatAlert {
   kind: 'chat';
   conversationId: string;
   customerName: string;
+  /** "waiting": the assistant handed the chat over and nobody has answered. "idle": the team took it over and has gone quiet. */
+  reason: 'waiting' | 'idle';
+  /** Minutes the team has been quiet (idle reminders only). */
+  idleMinutes?: number;
 }
+
+/** The team took a chat over and said nothing for this long: remind them. */
+export const IDLE_REMINDER_MINUTES = 15;
+/** ...and after this long the system gives the chat back to the assistant (the server does it; the text here says so). */
+export const IDLE_RETURN_MINUTES = 30;
+
+/** What the owner dismissed: a waiting chat by its id, an idle reminder as "idle:" + id, so dismissing one never hides the other. */
+export const idleDismissKey = (conversationId: string) => `idle:${conversationId}`;
 
 export type AlertItem = OrderAlert | ChatAlert;
 
@@ -26,14 +38,29 @@ export type AlertItem = OrderAlert | ChatAlert;
 export const ALERT_PRIORITY: AlertKind[] = ['payment', 'order', 'chat'];
 
 export function needsStaff(conversation: any): boolean {
+  // Waiting for a person means the assistant gave up or handed over and nobody has answered. A chat the team has already taken over
+  // (they are replying) is NOT waiting, even though it is in human mode.
+  return Boolean(conversation && (conversation.requiresHuman || conversation.aiStatus === 'needs_attention'));
+}
+
+/** The team has taken this chat over: the assistant is silent until they hand it back. */
+export function staffHasChat(conversation: any): boolean {
   return Boolean(
     conversation &&
       (conversation.mode === 'human' ||
-        conversation.requiresHuman ||
         conversation.human_takeover === true ||
         conversation.isTakeoverActive === true ||
-        conversation.aiStatus === 'needs_attention')
+        conversation.handlingMode === 'human')
   );
+}
+
+/** Whole minutes since the team last did something in a chat they took over; null if it is not theirs or the time is unknown. */
+export function minutesQuiet(conversation: any, nowMs: number): number | null {
+  if (!staffHasChat(conversation) || needsStaff(conversation)) return null;
+  const since = conversation.humanLastActivityAt ? new Date(conversation.humanLastActivityAt).getTime() : NaN;
+  if (Number.isNaN(since)) return null;
+
+  return Math.max(0, Math.floor((nowMs - since) / 60_000));
 }
 
 function chatName(conversation: any): string {
@@ -52,7 +79,7 @@ function chatName(conversation: any): string {
  * - a payment is an alert while its receipt is waiting for verification (and the order is not cancelled);
  * - a chat is an alert while it needs staff and the owner has not dismissed it.
  */
-export function deriveAlerts(orders: Order[], conversations: any[], dismissedChatIds: ReadonlySet<string>): AlertItem[] {
+export function deriveAlerts(orders: Order[], conversations: any[], dismissedChatIds: ReadonlySet<string>, nowMs: number = Date.now()): AlertItem[] {
   const alerts: AlertItem[] = [];
 
   for (const order of orders) {
@@ -65,8 +92,18 @@ export function deriveAlerts(orders: Order[], conversations: any[], dismissedCha
   }
 
   for (const conversation of conversations) {
-    if (needsStaff(conversation) && !dismissedChatIds.has(String(conversation.id))) {
-      alerts.push({ key: `chat:${conversation.id}`, kind: 'chat', conversationId: String(conversation.id), customerName: chatName(conversation) });
+    const id = String(conversation.id);
+
+    if (needsStaff(conversation)) {
+      if (!dismissedChatIds.has(id)) {
+        alerts.push({ key: `chat:${id}`, kind: 'chat', conversationId: id, customerName: chatName(conversation), reason: 'waiting' });
+      }
+      continue;
+    }
+
+    const quiet = minutesQuiet(conversation, nowMs);
+    if (quiet !== null && quiet >= IDLE_REMINDER_MINUTES && !dismissedChatIds.has(idleDismissKey(id))) {
+      alerts.push({ key: `chat-idle:${id}`, kind: 'chat', conversationId: id, customerName: chatName(conversation), reason: 'idle', idleMinutes: quiet });
     }
   }
 
