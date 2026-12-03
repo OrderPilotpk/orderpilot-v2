@@ -66,7 +66,7 @@ export function ChangePlanModal({ business, isOpen, onClose, onConfirm }: Change
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-200">
       <div className="bg-paper rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-line space-y-5">
         <div className="flex items-center justify-between border-b border-line pb-3">
           <div className="flex items-center gap-2.5">
@@ -131,14 +131,14 @@ export function ChangePlanModal({ business, isOpen, onClose, onConfirm }: Change
         <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-line">
           <button
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-ink-muted hover:text-ink bg-counter rounded-xl border border-line"
+            className="px-4 py-2 text-xs font-semibold text-ink-muted hover:text-ink bg-counter rounded-lg border border-line"
           >
             Cancel
           </button>
           <button
             onClick={handleAction}
             disabled={isAssigningPlan || plans.length === 0 || !selectedPlanId}
-            className="px-4 py-2 text-xs font-semibold text-white bg-accent hover:bg-accent-strong rounded-xl flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-4 py-2 text-xs font-semibold text-white bg-accent hover:bg-accent-strong rounded-lg flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Check className="w-4 h-4" />
             {isAssigningPlan ? 'Updating...' : 'Apply Plan Change'}

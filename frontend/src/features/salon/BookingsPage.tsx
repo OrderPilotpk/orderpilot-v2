@@ -24,8 +24,10 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { SalonBooking, SalonBookingStatus } from '../../types';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function BookingsPage() {
+  const inAppShell = useInAppShell();
   const { bookings, updateBookingStatus, rescheduleBooking } = useSalon();
   const { openBookingDetail } = useUIStore();
 
@@ -84,23 +86,25 @@ export function BookingsPage() {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8">
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6 sm:space-y-8'}>
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Bookings Management
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
-              {bookings.length} Total Bookings
-            </span>
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                Bookings Management
+              </h1>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
+                {bookings.length} Total Bookings
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Track appointments, confirm incoming slots, and assign barber chairs.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Track appointments, confirm incoming slots, and assign barber chairs.
-          </p>
         </div>
-      </div>
+      )}
 
       {/* Tabs & Search Ribbon */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -121,7 +125,7 @@ export function BookingsPage() {
                 onClick={() => setActiveTab(tab)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold capitalize tracking-wide transition-all whitespace-nowrap ${
                   activeTab === tab
-                    ? 'bg-paper text-ink shadow-xs'
+                    ? 'bg-paper text-ink shadow-subtle'
                     : 'text-ink-muted hover:text-ink'
                 }`}
               >
@@ -144,8 +148,79 @@ export function BookingsPage() {
         </div>
       </div>
 
+      {/* Bookings Mobile Cards */}
+      <div className="md:hidden space-y-3">
+        {filteredBookings.length === 0 ? (
+          <div className="rounded-xl border border-line bg-paper p-8 text-center text-sm text-ink-subtle">
+            No bookings found in this view.
+          </div>
+        ) : (
+          filteredBookings.map((booking) => (
+            <div
+              key={booking.id}
+              onClick={() => openBookingDetail(booking.id)}
+              className="rounded-xl border border-line bg-paper p-3.5 space-y-2.5 cursor-pointer hover:border-line-strong"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                    <Clock className="w-3.5 h-3.5 text-accent stroke-[1.75]" />
+                    <span>{booking.time} · {booking.date}</span>
+                  </div>
+                  <p className="font-semibold text-sm text-ink truncate mt-1">{booking.customerName}</p>
+                  <p className="text-xs text-ink-muted truncate">{booking.serviceName} · {booking.staffName}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="font-bold text-sm text-ink tabular-nums block">{formatPKR(booking.price)}</span>
+                  <span
+                    className={`mt-1 inline-block text-[11px] font-bold px-2 py-0.5 rounded-full capitalize ${
+                      booking.status === 'completed'
+                        ? 'bg-accent-soft text-accent border border-accent/30'
+                        : booking.status === 'in_progress'
+                        ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                        : booking.status === 'confirmed'
+                        ? 'bg-warning-soft text-warning border border-warning/30'
+                        : booking.status === 'pending'
+                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                        : 'bg-danger-soft text-danger border border-danger/30'
+                    }`}
+                  >
+                    {booking.status.replace('_', ' ')}
+                  </span>
+                </div>
+              </div>
+              {booking.status !== 'completed' && booking.status !== 'cancelled' && (
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-line" onClick={(e) => e.stopPropagation()}>
+                  {booking.status === 'pending' && (
+                    <Button size="sm" onClick={(e) => handleStatusChange(e, booking.id, 'confirmed')} className="rounded-lg text-xs font-semibold">
+                      Confirm
+                    </Button>
+                  )}
+                  {booking.status === 'confirmed' && (
+                    <Button size="sm" onClick={(e) => handleStatusChange(e, booking.id, 'in_progress')} className="rounded-lg text-xs font-semibold">
+                      Check In
+                    </Button>
+                  )}
+                  {booking.status === 'in_progress' && (
+                    <Button size="sm" onClick={(e) => handleStatusChange(e, booking.id, 'completed')} className="rounded-lg text-xs font-semibold">
+                      Complete
+                    </Button>
+                  )}
+                  <Button size="sm" variant="outline" onClick={(e) => handleOpenReschedule(e, booking)} className="rounded-lg text-xs">
+                    Reschedule
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={(e) => handleStatusChange(e, booking.id, 'cancelled')} className="rounded-lg border-danger/30 text-danger hover:bg-danger-soft text-xs">
+                    Cancel
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
       {/* Bookings Table */}
-      <div className="border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+      <div className="hidden md:block border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow className="border-b border-line bg-counter">
@@ -367,11 +442,11 @@ export function BookingsPage() {
                   type="button"
                   variant="outline"
                   onClick={() => setRescheduleBookingTarget(null)}
-                  className="rounded-xl border-line text-ink hover:bg-counter"
+                  className="rounded-lg border-line text-ink hover:bg-counter"
                 >
                   Cancel
                 </Button>
-                <Button type="submit" className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold">
+                <Button type="submit" className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold">
                   Save & Notify Client
                 </Button>
               </div>

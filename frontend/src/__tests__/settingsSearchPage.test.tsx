@@ -86,4 +86,13 @@ describe('Settings search', () => {
     expect(screen.queryByTestId('settings-search-empty')).toBeNull();
     expect(screen.getAllByRole('tab').length).toBeGreaterThan(3);
   });
+
+  it('opens the Business profile detail panel when tapped on mobile even when profile is already the default tab', async () => {
+    renderSettings();
+    const profileTab = await screen.findByRole('tab', { name: 'Business profile' });
+    expect(screen.getByTestId('settings-detail').className).toContain('max-lg:hidden');
+
+    fireEvent.click(profileTab);
+    expect(screen.getByTestId('settings-detail').className).not.toContain('max-lg:hidden');
+  });
 });

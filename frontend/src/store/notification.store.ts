@@ -180,10 +180,13 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
             ? `${cleanNumber} • ${o.customerName} • PKR ${o.total.toLocaleString()} • Receipt ready to review`
             : `${o.customerName} placed order #${cleanNumber} for PKR ${o.total.toLocaleString()} via WhatsApp`;
 
-          // Determine read state from existing in-memory notification or persisted read IDs
-          const isRead = existing
-            ? existing.read
-            : (readSet.has(notifId) || readSet.has(o.id) || readSet.has(cleanNumber));
+          // Historical completed/cancelled orders should never keep or surface an unread alert badge
+          const isFinishedOrder = o.status === 'completed' || o.status === 'cancelled';
+          const isRead = isFinishedOrder
+            ? true
+            : existing
+              ? existing.read
+              : (readSet.has(notifId) || readSet.has(o.id) || readSet.has(cleanNumber));
 
           return {
             id: existing ? existing.id : notifId,

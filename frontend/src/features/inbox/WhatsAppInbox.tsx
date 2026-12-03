@@ -1363,7 +1363,7 @@ export function WhatsAppInbox() {
   const menuItemClass = 'flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-ink hover:bg-counter sm:min-h-9';
 
   return (
-    <div className="relative flex h-[calc(100vh-108px)] overflow-hidden rounded-xl border border-line bg-paper" data-testid="inbox">
+    <div className="relative flex h-[calc(100dvh-88px)] min-h-[400px] overflow-hidden rounded-xl border border-line bg-paper sm:h-[calc(100dvh-116px)] sm:min-h-[500px]" data-testid="inbox">
       {/* Chat list */}
       <section
         aria-label="Chats"

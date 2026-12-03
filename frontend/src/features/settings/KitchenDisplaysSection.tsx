@@ -81,7 +81,7 @@ export function KitchenDisplaysSection() {
   }, [stations.data, pairingCode]);
 
   if (stations.isLoading) return <div className="rounded-xl border border-line bg-paper p-6 text-sm text-ink-muted">Loading kitchen displays…</div>;
-  if (stations.isError) return <div className="rounded-xl border border-danger/30 bg-danger-soft p-5"><p className="text-sm text-danger">Kitchen displays could not be loaded.</p><Button className="mt-3" variant="outline" onClick={() => stations.refetch()}>Retry</Button></div>;
+  if (stations.isError) return <div className="rounded-lg border border-danger/30 bg-danger-soft p-5"><p className="text-sm text-danger">Kitchen displays could not be loaded.</p><Button className="mt-3" variant="outline" onClick={() => stations.refetch()}>Retry</Button></div>;
 
   return <div className="space-y-4">
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><h2 className="text-lg font-bold">Kitchen displays</h2><p className="text-sm text-ink-muted">Connect a dedicated kitchen screen so staff can prepare orders without access to the full dashboard.</p></div><Button className="shrink-0" onClick={() => setCreateOpen(true)}>+ Add Kitchen Display</Button></div>

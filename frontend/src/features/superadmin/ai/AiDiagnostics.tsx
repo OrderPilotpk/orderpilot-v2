@@ -252,7 +252,7 @@ export function AiDiagnostics() {
               variant="outline"
               size="sm"
               onClick={() => diagnosticsQuery.refetch()}
-              className="mt-3 rounded-xl border-danger/30 text-xs text-danger"
+              className="mt-3 rounded-lg border-danger/30 text-xs text-danger"
             >
               <RefreshCw className="mr-1 h-3 w-3" /> Retry
             </Button>
@@ -346,7 +346,7 @@ export function AiDiagnostics() {
                         variant="outline"
                         size="sm"
                         onClick={() => setSelectedCall(call)}
-                        className="rounded-xl border-line text-xs h-7 px-2 font-semibold text-ink hover:bg-counter"
+                        className="rounded-lg border-line text-xs h-7 px-2 font-semibold text-ink hover:bg-counter"
                       >
                         <Eye className="mr-1 h-3 w-3" /> Telemetry
                       </Button>

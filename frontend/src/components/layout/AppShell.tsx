@@ -1,15 +1,26 @@
-import { lazy, Suspense } from 'react';
-import { Outlet } from 'react-router-dom';
-import { Eye, ArrowLeft, AlertTriangle } from 'lucide-react';
+import { lazy, Suspense, useRef, useState } from 'react';
+import { Outlet, Link, useLocation } from 'react-router-dom';
+import { Eye, ArrowLeft, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
+import { HeaderDateFilter } from './HeaderDateFilter';
+import { MobileBottomNav } from './MobileBottomNav';
 import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
 import { OrderAlertCenter } from '../../features/alerts/OrderAlertCenter';
 import { WhatsAppReconnectBanner } from './WhatsAppReconnectBanner';
 import { useWorkspaceStore } from '../../store/workspace.store';
+import { useUIStore } from '../../store/ui.store';
+import { getVerticalConfig } from '../../verticals/registry';
+import {
+  isPrimaryMobileTabPath,
+  normalizeAppPath,
+  resolvePageTitle,
+} from './navConfig';
+import { AppShellContext } from './appShellContext';
+import { cn } from '../../lib/utils';
 import { useSubscription } from '../../hooks/useSubscription';
 import { useAccessStatus } from '../../hooks/useAccessStatus';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { accessView, formatInZone, walletBannerView } from '../../lib/billingDisplay';
 import { BILLING_SUMMARY_STALE_MS, billingSummaryApi, billingSummaryKey } from '../../features/settings/api/billingSummaryApi';
 
@@ -44,6 +55,7 @@ const bannerAction = 'inline-flex min-h-[44px] shrink-0 items-center rounded-lg 
 
 export function AppShell() {
   const { currentWorkspace, currentUser } = useWorkspaceStore();
+  const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed);
   const { subscription } = useSubscription();
   const { access } = useAccessStatus();
   const isPrepaid = access?.billing_mode === 'prepaid';
@@ -68,17 +80,76 @@ export function AppShell() {
   });
   const walletBanner = walletBannerView(walletSummary.data);
   const canOpenBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const pullStartY = useRef<number | null>(null);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+
+  const cleanPath = normalizeAppPath(location.pathname);
+  const config = getVerticalConfig(currentWorkspace.vertical);
+  const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
+  const mobileTitle = resolvePageTitle(cleanPath, config, firstName);
+  const isPrimaryMobileTab = isPrimaryMobileTabPath(cleanPath, config.navItems, currentUser?.role);
+
+  const showMobileDateFilter =
+    cleanPath === '/orders' ||
+    cleanPath.startsWith('/analytics') ||
+    cleanPath === '/customers';
+  const mobileSubtitle =
+    cleanPath === '/' || cleanPath === '/dashboard'
+      ? new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })
+      : null;
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (typeof window !== 'undefined' && window.scrollY <= 0 && !pullRefreshing) {
+      pullStartY.current = e.touches[0]?.clientY ?? null;
+    } else {
+      pullStartY.current = null;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (pullStartY.current === null || pullRefreshing) return;
+    const currentY = e.touches[0]?.clientY ?? pullStartY.current;
+    const delta = currentY - pullStartY.current;
+    if (delta > 12 && typeof window !== 'undefined' && window.scrollY <= 0) {
+      setPullDistance(Math.min(72, Math.round(delta * 0.45)));
+    } else if (delta <= 0) {
+      setPullDistance(0);
+    }
+  };
+
+  const handleTouchEnd = async () => {
+    if (pullStartY.current === null) return;
+    const shouldRefresh = pullDistance >= 48 && !pullRefreshing;
+    pullStartY.current = null;
+    setPullDistance(0);
+    if (shouldRefresh) {
+      setPullRefreshing(true);
+      try {
+        await Promise.allSettled([
+          queryClient.invalidateQueries({ refetchType: 'active' }),
+          new Promise((resolve) => setTimeout(resolve, 400)),
+        ]);
+      } finally {
+        setPullRefreshing(false);
+      }
+    }
+  };
+
   const isImpersonating = Boolean(
     currentUser?.is_superadmin && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true'
   );
 
   return (
+    <AppShellContext.Provider value={true}>
     <div className="min-h-screen bg-counter text-ink flex">
       {/* Dynamic Unified Sidebar */}
       <Sidebar />
 
       {/* Main App Container */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+      <div className={cn('flex-1 flex flex-col min-w-0 transition-[padding] duration-200', sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-64')}>
         {showWalletBanner && !isImpersonating && (
           <div role="status" data-testid="wallet-banner" className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 bg-warning-soft px-4 py-2 text-sm text-ink">
             <div className="flex items-start gap-2">
@@ -89,9 +160,9 @@ export function AppShell() {
               </span>
             </div>
             {canOpenBilling && (
-              <a href="/billing" className={bannerAction}>
+              <Link to="/billing" className={bannerAction}>
                 Add Wallet Funds
-              </a>
+              </Link>
             )}
           </div>
         )}
@@ -118,9 +189,9 @@ export function AppShell() {
               </span>
             </div>
             {canOpenBilling && (
-              <a href="/billing" className={bannerAction}>
+              <Link to="/billing" className={bannerAction}>
                 Add Wallet Funds
-              </a>
+              </Link>
             )}
           </div>
         )}
@@ -136,9 +207,9 @@ export function AppShell() {
                   : 'Your subscription is in grace period. Please renew to avoid service disruption.'}
               </span>
             </div>
-            <a href="/billing" className={bannerAction}>
+            <Link to="/billing" className={bannerAction}>
               Renew / Manage Plan
-            </a>
+            </Link>
           </div>
         )}
         {isImpersonating && (
@@ -168,7 +239,42 @@ export function AppShell() {
         )}
         <Topbar />
         <WhatsAppReconnectBanner />
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={() => void handleTouchEnd()}
+          className="flex-1 p-4 pb-24 sm:px-6 sm:py-4 lg:pb-6 max-w-7xl w-full mx-auto"
+        >
+          {(pullDistance >= 20 || pullRefreshing) && (
+            <div
+              role="status"
+              className="mb-2 flex items-center justify-center gap-2 rounded-lg border border-line bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-strong lg:hidden"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5 stroke-[2]', pullRefreshing && 'animate-spin')} aria-hidden="true" />
+              <span>
+                {pullRefreshing
+                  ? 'Refreshing…'
+                  : pullDistance >= 48
+                    ? 'Release to refresh'
+                    : 'Pull down to refresh'}
+              </span>
+            </div>
+          )}
+          {(isPrimaryMobileTab || showMobileDateFilter) && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 lg:hidden">
+              <div className="min-w-0">
+                {isPrimaryMobileTab && (
+                  <h1 className="text-xl font-bold tracking-tight text-ink truncate">
+                    {mobileTitle}
+                  </h1>
+                )}
+                {mobileSubtitle && (
+                  <p className="text-xs text-ink-muted">{mobileSubtitle}</p>
+                )}
+              </div>
+              {showMobileDateFilter && <HeaderDateFilter />}
+            </div>
+          )}
           {/* New orders, payments and customers waiting for staff: a strip in the page, never a layer over it */}
           <OrderAlertCenter />
           <Suspense fallback={<RouteLoadingFallback />}>
@@ -176,6 +282,9 @@ export function AppShell() {
           </Suspense>
         </main>
       </div>
+
+      {/* Thumb-reach Mobile Bottom Navigation (< lg) */}
+      <MobileBottomNav />
 
       {/* Global Drawers */}
       <Suspense fallback={null}>
@@ -187,5 +296,6 @@ export function AppShell() {
         <CustomerDetailDrawer />
       </Suspense>
     </div>
+    </AppShellContext.Provider>
   );
 }

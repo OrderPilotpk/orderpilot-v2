@@ -6,11 +6,25 @@ import { cn } from '../../lib/utils';
 
 export function HeaderDateFilter() {
   const location = useLocation();
-  const isDashboard = location.pathname === '/' || location.pathname === '/dashboard';
-  const isAnalytics = location.pathname.startsWith('/analytics');
-  const scope: DateFilterScope = isAnalytics ? 'analytics' : 'orders';
+  const cleanPath = location.pathname.replace(/^\/app(?=\/|$)/, '') || '/';
+  const isDateFilteredRoute =
+    cleanPath === '/orders' ||
+    cleanPath.startsWith('/analytics') ||
+    cleanPath === '/customers';
+  const scope: DateFilterScope = cleanPath.startsWith('/analytics')
+    ? 'analytics'
+    : cleanPath === '/customers'
+      ? 'customers'
+      : 'orders';
+  const defaultPreset: DateFilterPreset = scope === 'customers' ? 'thisMonth' : 'today';
+  const scopeTitle =
+    scope === 'analytics'
+      ? 'Analytics Date Range'
+      : scope === 'customers'
+        ? 'Customers Date Range'
+        : 'Orders Date Range';
 
-  if (isDashboard) {
+  if (!isDateFilteredRoute) {
     return null;
   }
 
@@ -86,7 +100,7 @@ export function HeaderDateFilter() {
     { id: 'custom', label: 'Custom Range...' },
   ];
 
-  const isCustomOrNonToday = preset !== 'today' && preset !== 'all';
+  const isCustomOrNonDefault = preset !== defaultPreset && preset !== 'all';
 
   return (
     <div className="relative" ref={popoverRef}>
@@ -96,13 +110,13 @@ export function HeaderDateFilter() {
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
           'flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150  shrink-0',
-          isCustomOrNonToday
-            ? 'bg-brand-primary-light/40 border-brand-primary/40 text-brand-primary hover:bg-brand-primary-light/60'
-            : 'bg-brand-bg border-brand-border text-brand-slate hover:bg-counter hover:border-brand-border-dark'
+          isCustomOrNonDefault
+            ? 'bg-accent-soft/40 border-accent/40 text-accent hover:bg-accent-soft/60'
+            : 'bg-counter border-line text-ink hover:bg-counter hover:border-line-strong'
         )}
-        title={isAnalytics ? 'Filter Analytics by Date Range' : 'Filter Orders by Date Range'}
+        title={`Filter ${scope === 'analytics' ? 'Analytics' : scope === 'customers' ? 'Customers' : 'Orders'} by Date Range`}
       >
-        <Calendar className={cn('w-3.5 h-3.5 shrink-0', isCustomOrNonToday ? 'text-brand-primary' : 'text-brand-muted')} />
+        <Calendar className={cn('w-3.5 h-3.5 shrink-0', isCustomOrNonDefault ? 'text-accent' : 'text-ink-muted')} />
         <span className="hidden sm:inline">{getDisplayLabel(scope)}</span>
         <span className="sm:hidden">{getCompactDisplayLabel(scope)}</span>
         <ChevronDown className={cn('w-3 h-3 shrink-0 transition-transform', isOpen && 'rotate-180')} />
@@ -110,25 +124,28 @@ export function HeaderDateFilter() {
 
       {/* Popover Dropdown */}
       {isOpen && (
-        <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] bg-paper rounded-xl shadow-modal border border-brand-border z-50 p-3.5 animate-in fade-in zoom-in-95 duration-100">
-          <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-brand-border">
+        <div
+          data-testid="date-filter-popover"
+          className="absolute right-0 mt-2 w-[min(18rem,calc(100vw-1.5rem))] bg-paper rounded-xl shadow-modal border border-line z-50 p-3.5 animate-in fade-in zoom-in-95 duration-100"
+        >
+          <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-line">
             <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold text-brand-navy">
-                {isAnalytics ? 'Analytics Date Range' : 'Orders Date Range'}
+              <span className="text-xs font-bold text-ink">
+                {scopeTitle}
               </span>
-              <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-counter text-brand-muted">
+              <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-counter text-ink-muted">
                 {scope}
               </span>
             </div>
-            {preset !== 'today' && (
+            {preset !== defaultPreset && (
               <button
                 type="button"
                 onClick={() => {
-                  resetFilter(scope, 'today');
+                  resetFilter(scope, defaultPreset);
                   setIsOpen(false);
                 }}
-                className="flex items-center gap-1 text-[11px] font-semibold text-brand-muted hover:text-brand-navy"
-                title="Reset back to Today"
+                className="flex items-center gap-1 text-[11px] font-semibold text-ink-muted hover:text-ink"
+                title={scope === 'customers' ? 'Reset back to This Month' : 'Reset back to Today'}
               >
                 <RotateCcw className="w-3 h-3" />
                 Reset
@@ -146,7 +163,7 @@ export function HeaderDateFilter() {
                 className={cn(
                   'flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors text-left',
                   preset === item.id
-                    ? 'bg-brand-navy text-white font-bold'
+                    ? 'bg-ink text-white font-bold'
                     : 'bg-counter text-ink hover:bg-line'
                 )}
               >
@@ -158,7 +175,7 @@ export function HeaderDateFilter() {
 
           {/* Custom Date Inputs (when preset === 'custom') */}
           {preset === 'custom' && (
-            <form onSubmit={handleApplyCustom} className="pt-2 border-t border-brand-border/60 space-y-2.5">
+            <form onSubmit={handleApplyCustom} className="pt-2 border-t border-line/60 space-y-2.5">
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-semibold text-ink-muted mb-1">
@@ -168,7 +185,7 @@ export function HeaderDateFilter() {
                     type="date"
                     value={customStart}
                     onChange={(e) => setCustomStart(e.target.value)}
-                    className="w-full px-2 py-1 rounded-md border border-brand-border text-xs text-brand-navy focus:outline-none focus:border-brand-primary"
+                    className="w-full px-2 py-1 rounded-md border border-line text-xs text-ink focus:outline-none focus:border-accent"
                     required
                   />
                 </div>
@@ -180,7 +197,7 @@ export function HeaderDateFilter() {
                     type="date"
                     value={customEnd}
                     onChange={(e) => setCustomEnd(e.target.value)}
-                    className="w-full px-2 py-1 rounded-md border border-brand-border text-xs text-brand-navy focus:outline-none focus:border-brand-primary"
+                    className="w-full px-2 py-1 rounded-md border border-line text-xs text-ink focus:outline-none focus:border-accent"
                     required
                   />
                 </div>
@@ -188,7 +205,7 @@ export function HeaderDateFilter() {
 
               <button
                 type="submit"
-                className="w-full py-1.5 rounded-lg bg-brand-primary text-white font-bold text-xs hover:bg-brand-primary-dark transition-colors"
+                className="w-full py-1.5 rounded-lg bg-accent text-white font-bold text-xs hover:bg-accent-strong transition-colors"
               >
                 Apply Range
               </button>

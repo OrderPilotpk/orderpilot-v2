@@ -202,10 +202,10 @@ export function ClinicAppointmentDetailDrawer() {
                 </div>
               </div>
               <div className="flex justify-end gap-2">
-                <Button size="sm" variant="ghost" onClick={() => setIsRescheduling(false)} className="text-xs h-8 rounded-lg">
+                <Button size="sm" variant="ghost" onClick={() => setIsRescheduling(false)} className="text-xs rounded-lg">
                   Cancel
                 </Button>
-                <Button size="sm" type="submit" className="text-xs h-8 rounded-lg bg-accent hover:bg-accent-strong text-white font-bold">
+                <Button size="sm" type="submit" className="text-xs rounded-lg bg-accent hover:bg-accent-strong text-white font-bold">
                   Save Reschedule
                 </Button>
               </div>
@@ -222,7 +222,7 @@ export function ClinicAppointmentDetailDrawer() {
               {appointment.status === 'pending' && (
                 <Button
                   onClick={() => handleStatusAdvance('confirmed')}
-                  className="w-full text-xs gap-1.5 font-bold rounded-xl bg-accent hover:bg-accent-strong text-white h-11"
+                  className="w-full text-xs gap-1.5 font-bold rounded-lg bg-accent hover:bg-accent-strong text-white h-11"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Confirm Appointment</span>
@@ -232,7 +232,7 @@ export function ClinicAppointmentDetailDrawer() {
               {appointment.status === 'confirmed' && (
                 <Button
                   onClick={() => handleStatusAdvance('checked_in')}
-                  className="w-full text-xs gap-1.5 font-bold rounded-xl bg-purple-600 hover:bg-purple-700 text-white h-11"
+                  className="w-full text-xs gap-1.5 font-bold rounded-lg bg-purple-600 hover:bg-purple-700 text-white h-11"
                 >
                   <UserCheck className="w-4 h-4" />
                   <span>Check In Patient</span>
@@ -242,7 +242,7 @@ export function ClinicAppointmentDetailDrawer() {
               {appointment.status === 'checked_in' && (
                 <Button
                   onClick={() => handleStatusAdvance('completed')}
-                  className="w-full text-xs gap-1.5 font-bold rounded-xl bg-accent hover:bg-accent-strong text-white h-11"
+                  className="w-full text-xs gap-1.5 font-bold rounded-lg bg-accent hover:bg-accent-strong text-white h-11"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Mark Completed</span>
@@ -254,14 +254,14 @@ export function ClinicAppointmentDetailDrawer() {
                   <Button
                     variant="outline"
                     onClick={() => setIsRescheduling(!isRescheduling)}
-                    className="flex-1 text-xs h-9 rounded-xl border-line text-ink hover:bg-counter"
+                    className="flex-1 text-xs h-9 rounded-lg border-line text-ink hover:bg-counter"
                   >
                     Reschedule
                   </Button>
                   <Button
                     variant="outline"
                     onClick={() => handleStatusAdvance('cancelled')}
-                    className="text-xs text-danger hover:bg-danger-soft border-danger/30 h-9 rounded-xl"
+                    className="text-xs text-danger hover:bg-danger-soft border-danger/30 h-9 rounded-lg"
                   >
                     Cancel Appointment
                   </Button>

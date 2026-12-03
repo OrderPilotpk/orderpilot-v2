@@ -315,7 +315,7 @@ describe('Dashboard Hardening Frontend Tests', () => {
         React.createElement(router.MemoryRouter, null, React.createElement(Topbar))
       );
 
-    const { rerender } = render(topbarTree());
+    const { rerender, unmount } = render(topbarTree());
 
     // Navigate to /orders
     useLocationMock.mockReturnValue({
@@ -358,6 +358,7 @@ describe('Dashboard Hardening Frontend Tests', () => {
     expect(() => {
       rerender(topbarTree());
     }).not.toThrow();
+    unmount();
   });
 
   it('12. Dashboard requests canonical today preset and does not inherit stale analytics page filters', async () => {
@@ -445,5 +446,37 @@ describe('Dashboard Hardening Frontend Tests', () => {
     expect(conversations.length).toBe(2);
     expect(conversations[0].handlingMode).toBe('ai');
     expect(conversations[1].isTakeoverActive).toBe(true);
+  });
+
+  it('16. Customers scope defaults to thisMonth and Topbar renders HeaderDateFilter on /customers', () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [], meta: { total: 0 } }),
+    }) as any;
+
+    const store = useDateFilterStore.getState();
+    store.resetFilter('customers');
+    expect(store.getFilter('customers').preset).toBe('thisMonth');
+    expect(store.getDisplayLabel('customers')).toBe('This Month');
+
+    const useLocationMock = vi.mocked(router.useLocation);
+    useLocationMock.mockReturnValue({
+      pathname: '/customers',
+      search: '',
+      hash: '',
+      state: null,
+      key: 'cust-1',
+    });
+
+    const { container, unmount } = render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(router.MemoryRouter, null, React.createElement(Topbar))
+      )
+    );
+
+    expect(container.textContent).toContain('This Month');
+    unmount();
   });
 });

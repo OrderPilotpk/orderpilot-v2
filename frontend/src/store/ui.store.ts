@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 interface UIState {
   sidebarOpen: boolean;
+  sidebarCollapsed: boolean;
   selectedOrderId: string | null;
   orderDetailOpen: boolean;
   selectedBookingId: string | null;
@@ -20,6 +21,7 @@ interface UIState {
   isProductCSVImportModalOpen: boolean;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
+  toggleSidebarCollapsed: () => void;
   openOrderDetail: (orderId: string) => void;
   closeOrderDetail: () => void;
   openBookingDetail: (bookingId: string) => void;
@@ -38,8 +40,17 @@ interface UIState {
   setProductCSVImportModalOpen: (open: boolean) => void;
 }
 
+function loadSidebarCollapsed(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage?.getItem('orderpilot_sidebar_collapsed') === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export const useUIStore = create<UIState>((set) => ({
   sidebarOpen: false,
+  sidebarCollapsed: loadSidebarCollapsed(),
   selectedOrderId: null,
   orderDetailOpen: false,
   selectedBookingId: null,
@@ -58,6 +69,16 @@ export const useUIStore = create<UIState>((set) => ({
   isProductCSVImportModalOpen: false,
   toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
+  toggleSidebarCollapsed: () =>
+    set((state) => {
+      const next = !state.sidebarCollapsed;
+      try {
+        window.localStorage?.setItem('orderpilot_sidebar_collapsed', next ? 'true' : 'false');
+      } catch {
+        // ignore storage errors
+      }
+      return { sidebarCollapsed: next };
+    }),
   openOrderDetail: (orderId) => set({ selectedOrderId: orderId, orderDetailOpen: true }),
   closeOrderDetail: () => set({ orderDetailOpen: false, selectedOrderId: null }),
   openBookingDetail: (bookingId) => set({ selectedBookingId: bookingId, bookingDetailOpen: true }),

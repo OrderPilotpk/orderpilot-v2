@@ -67,7 +67,7 @@ export function AiModelCatalogPanel() {
           variant="outline"
           size="sm"
           onClick={() => modelsQuery.refetch()}
-          className="mt-3 rounded-xl border-danger/30 text-danger hover:bg-danger-soft text-xs"
+          className="mt-3 rounded-lg border-danger/30 text-danger hover:bg-danger-soft text-xs"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
         </Button>
@@ -101,7 +101,7 @@ export function AiModelCatalogPanel() {
               type="button"
               onClick={() => syncMutation.mutate()}
               disabled={syncMutation.isPending}
-              className="bg-accent hover:bg-accent-strong text-white text-xs font-semibold rounded-xl h-9 px-4"
+              className="bg-accent hover:bg-accent-strong text-white text-xs font-semibold rounded-lg h-9 px-4"
             >
               <RefreshCw
                 className={`mr-1.5 h-3.5 w-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`}
@@ -304,7 +304,7 @@ export function AiModelCatalogPanel() {
                 variant="outline"
                 size="sm"
                 onClick={() => setViewingPricingModel(null)}
-                className="rounded-xl text-xs h-9"
+                className="rounded-lg text-xs h-9"
               >
                 Close
               </Button>

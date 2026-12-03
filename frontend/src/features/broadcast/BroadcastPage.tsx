@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 type Audience = 'all' | 'active_30d' | 'inactive_60d' | 'vip';
 
@@ -22,6 +23,7 @@ const AUDIENCE_LABEL: Record<string, string> = Object.fromEntries(AUDIENCES.map(
  * never shows invented audience sizes or a fake "sent" confirmation: it lets the owner draft and preview only.
  */
 export function BroadcastPage() {
+  const inAppShell = useInAppShell();
   const currentWorkspace = useWorkspaceStore((s) => s.currentWorkspace);
   const { data: campaigns = [] } = useQuery({
     queryKey: ['broadcast-campaigns'],
@@ -42,11 +44,13 @@ export function BroadcastPage() {
     'w-full rounded-lg border border-line-strong bg-paper px-3 text-base text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30';
 
   return (
-    <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold text-ink">Broadcast</h1>
-        <p className="mt-1 text-base text-ink-muted">Draft a WhatsApp message for many customers at once.</p>
-      </header>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6'}>
+      {!inAppShell && (
+        <header>
+          <h1 className="text-2xl font-semibold text-ink">Broadcast</h1>
+          <p className="mt-1 text-base text-ink-muted">Draft a WhatsApp message for many customers at once.</p>
+        </header>
+      )}
 
       <div role="status" className="rounded-xl border border-warning/40 bg-warning-soft p-4" data-testid="broadcast-unavailable">
         <p className="font-semibold text-ink">Sending broadcasts is not available yet</p>

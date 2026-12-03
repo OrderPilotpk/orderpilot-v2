@@ -233,7 +233,7 @@ describe('settings: one level of sections', () => {
     expect(list.className).not.toContain('max-lg:hidden');
     expect(detail.className).toContain('max-lg:hidden');
     expect(within(list).getAllByRole('tab').map((t) => t.getAttribute('aria-label'))).toEqual(
-      ['Business profile', 'Table QR ordering', 'Kitchen displays', 'WhatsApp', 'Payments', 'AI preferences', 'Account'],
+      ['Business profile', 'WhatsApp', 'Payments', 'AI preferences', 'Account'],
     );
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Payments' }));

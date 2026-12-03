@@ -58,7 +58,7 @@ export function buildGoLive(input: GoLiveInput): GoLiveSummary {
   if (input.dineInEnabled && input.tableCount !== null) {
     steps.push({
       id: 'table', title: 'Make a table QR code', done: input.tableCount > 0,
-      detail: 'Create a table and print its QR code, so guests can order from their seat.', to: '/settings?tab=table_ordering', cta: 'Make a QR code',
+      detail: 'Create a table and print its QR code, so guests can order from their seat.', to: '/tables', cta: 'Make a QR code',
     });
   }
 

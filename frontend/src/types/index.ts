@@ -312,6 +312,8 @@ export interface CustomerRecentOrder {
   }>;
 }
 
+export type CustomerSegment = 'vip' | 'regular' | 'new' | 'at_risk' | 'enquired' | 'added';
+
 export interface Customer {
   id: string;
   name: string;
@@ -325,6 +327,7 @@ export interface Customer {
   totalSpent: number;
   lastOrderDate: string;
   isVip: boolean;
+  segment?: CustomerSegment;
   notes?: string | null;
   tags: string[];
   hasConversation?: boolean;

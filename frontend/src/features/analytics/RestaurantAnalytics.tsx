@@ -3,6 +3,7 @@ import { useAnalytics } from '../../hooks/useAnalytics';
 import { Button } from '../../components/ui/button';
 import { formatPKR, cn } from '../../lib/utils';
 import { Loader2, RefreshCw } from 'lucide-react';
+import { useInAppShell } from '../../components/layout/appShellContext';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import {
   assistantSentence,
@@ -19,6 +20,7 @@ import {
  * ranked lists for channels and dishes. A rate or comparison appears only when there is something real behind it.
  */
 export function RestaurantAnalytics() {
+  const inAppShell = useInAppShell();
   const { data, isLoading, error, refetch, filter, roleForbidden } = useAnalytics(undefined, { pollingInterval: 30000 });
 
   if (isLoading) {
@@ -92,13 +94,15 @@ export function RestaurantAnalytics() {
   const hourly = preset === 'today' || preset === 'yesterday';
 
   return (
-    <div className="space-y-6" data-testid="analytics-page">
-      <div>
-        <h1 className="text-2xl font-bold text-ink sm:text-3xl">Analytics</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          {periodTitle(preset)}. Change the period with the date control at the top of the page.
-        </p>
-      </div>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6'} data-testid="analytics-page">
+      {!inAppShell && (
+        <div>
+          <h1 className="text-2xl font-bold text-ink sm:text-3xl">Analytics</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            {periodTitle(preset)}. Change the period with the date control at the top of the page.
+          </p>
+        </div>
+      )}
 
       {/* The figures, each saying what it counts */}
       <section aria-label="Summary" className="rounded-xl border border-line bg-paper p-4 sm:p-6" data-testid="analytics-summary">

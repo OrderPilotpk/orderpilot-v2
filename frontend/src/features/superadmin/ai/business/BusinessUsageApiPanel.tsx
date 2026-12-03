@@ -147,7 +147,7 @@ export function BusinessUsageApiPanel({
             usageQuery.refetch();
             modelsQuery.refetch();
           }}
-          className="mt-3 rounded-xl border-danger/30 text-danger text-xs"
+          className="mt-3 rounded-lg border-danger/30 text-danger text-xs"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
         </Button>
@@ -199,7 +199,7 @@ export function BusinessUsageApiPanel({
           variant="outline"
           size="sm"
           onClick={refreshAll}
-          className="rounded-xl text-xs font-semibold h-8.5"
+          className="rounded-lg text-xs font-semibold h-9"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Refresh
         </Button>
@@ -298,7 +298,7 @@ export function BusinessUsageApiPanel({
           type="button"
           disabled={!reason.trim() || updateProviderMutation.isPending || (activeMode === 'business_api' && !isUsableCredential)}
           onClick={() => updateProviderMutation.mutate()}
-          className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs font-semibold h-9 px-4"
+          className="bg-accent hover:bg-accent-strong text-white rounded-lg text-xs font-semibold h-9 px-4"
         >
           {updateProviderMutation.isPending ? 'Saving Policy…' : 'Save Runtime Policy'}
         </Button>
@@ -324,7 +324,7 @@ export function BusinessUsageApiPanel({
         {activeMode === 'managed' && (
           <div className="rounded-xl border border-line bg-counter p-4 text-xs space-y-2">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4.5 w-4.5 text-accent" />
+              <ShieldCheck className="h-[18px] w-[18px] text-accent" />
               <span className="font-bold text-ink">Managed Platform Credential</span>
               <Badge className="bg-accent-soft text-accent-strong text-xs font-semibold py-0 px-2">
                 AWS Secrets Manager
@@ -391,7 +391,7 @@ export function BusinessUsageApiPanel({
                   setApiKeyInput('');
                   setShowKeyModal(true);
                 }}
-                className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs h-9 px-4 font-semibold"
+                className="bg-accent hover:bg-accent-strong text-white rounded-lg text-xs h-9 px-4 font-semibold"
               >
                 <KeyRound className="mr-1.5 h-3.5 w-3.5" />
                 {provider.credential.configured ? 'Replace API Key' : 'Add Gemini API Key'}
@@ -404,7 +404,7 @@ export function BusinessUsageApiPanel({
                     variant="outline"
                     onClick={() => testKeyMutation.mutate()}
                     disabled={testKeyMutation.isPending}
-                    className="rounded-xl border-line text-xs h-9 px-3.5 font-semibold text-ink hover:bg-counter"
+                    className="rounded-lg border-line text-xs h-9 px-3.5 font-semibold text-ink hover:bg-counter"
                   >
                     <RefreshCw
                       className={`mr-1.5 h-3.5 w-3.5 ${testKeyMutation.isPending ? 'animate-spin' : ''}`}
@@ -419,7 +419,7 @@ export function BusinessUsageApiPanel({
                       variant="outline"
                       disabled={isSavedModeBYOK}
                       onClick={() => setShowRemoveConfirm(true)}
-                      className="rounded-xl border-danger/30 text-xs h-9 px-3.5 font-semibold text-danger hover:bg-danger-soft disabled:opacity-50"
+                      className="rounded-lg border-danger/30 text-xs h-9 px-3.5 font-semibold text-danger hover:bg-danger-soft disabled:opacity-50"
                     >
                       <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove Key
                     </Button>
@@ -492,7 +492,7 @@ export function BusinessUsageApiPanel({
                   setApiKeyInput('');
                   setShowKeyModal(false);
                 }}
-                className="rounded-xl text-xs h-9"
+                className="rounded-lg text-xs h-9"
               >
                 Cancel
               </Button>
@@ -501,7 +501,7 @@ export function BusinessUsageApiPanel({
                 size="sm"
                 disabled={apiKeyInput.trim().length < 8 || saveKeyMutation.isPending}
                 onClick={() => saveKeyMutation.mutate()}
-                className="bg-accent hover:bg-accent-strong text-white rounded-xl text-xs h-9"
+                className="bg-accent hover:bg-accent-strong text-white rounded-lg text-xs h-9"
               >
                 {saveKeyMutation.isPending ? 'Saving & Encrypting…' : 'Save Key'}
               </Button>
@@ -529,7 +529,7 @@ export function BusinessUsageApiPanel({
                 variant="outline"
                 size="sm"
                 onClick={() => setShowRemoveConfirm(false)}
-                className="rounded-xl text-xs h-9"
+                className="rounded-lg text-xs h-9"
               >
                 Cancel
               </Button>
@@ -538,7 +538,7 @@ export function BusinessUsageApiPanel({
                 size="sm"
                 disabled={removeKeyMutation.isPending}
                 onClick={() => removeKeyMutation.mutate()}
-                className="bg-danger hover:bg-danger text-white rounded-xl text-xs h-9"
+                className="bg-danger hover:bg-danger text-white rounded-lg text-xs h-9"
               >
                 {removeKeyMutation.isPending ? 'Removing…' : 'Confirm Removal'}
               </Button>

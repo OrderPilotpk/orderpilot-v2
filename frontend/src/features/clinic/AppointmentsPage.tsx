@@ -24,8 +24,10 @@ import {
   Plus,
 } from 'lucide-react';
 import { ClinicAppointment, ClinicAppointmentStatus } from '../../types';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function AppointmentsPage() {
+  const inAppShell = useInAppShell();
   const { appointments, updateAppointmentStatus, rescheduleAppointment, createAppointment, staff, services } = useClinic();
   const { openAppointmentDetail } = useUIStore();
 
@@ -131,41 +133,43 @@ export function AppointmentsPage() {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Appointments
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
-              {appointments.length} Total
-            </span>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6 sm:space-y-8'}>
+      {/* Standalone header */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                Appointments
+              </h1>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
+                {appointments.length} Total
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Manage consultations, check in patients, and coordinate doctor schedules.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Manage consultations, check in patients, and coordinate doctor schedules.
-          </p>
+
+          <Button
+            size="sm"
+            onClick={() => setIsAddModalOpen(true)}
+            className="gap-1.5 font-semibold text-xs rounded-lg bg-accent hover:bg-accent-strong text-white self-start sm:self-auto shadow-subtle"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Appointment</span>
+          </Button>
         </div>
+      )}
 
-        <Button
-          size="sm"
-          onClick={() => setIsAddModalOpen(true)}
-          className="gap-1.5 font-semibold text-xs rounded-xl bg-accent hover:bg-accent-strong text-white self-start sm:self-auto shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Appointment</span>
-        </Button>
-      </div>
-
-      {/* Filter Tabs & Search Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Filter Tabs, Search Bar & Inline Action */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="flex items-center gap-1.5 p-1 bg-counter rounded-xl border border-line self-start">
           <button
             onClick={() => setActiveTab('today')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'today'
-                ? 'bg-paper text-ink shadow-xs'
+                ? 'bg-paper text-ink shadow-subtle'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -175,7 +179,7 @@ export function AppointmentsPage() {
             onClick={() => setActiveTab('upcoming')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'upcoming'
-                ? 'bg-paper text-ink shadow-xs'
+                ? 'bg-paper text-ink shadow-subtle'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -185,7 +189,7 @@ export function AppointmentsPage() {
             onClick={() => setActiveTab('completed')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'completed'
-                ? 'bg-paper text-ink shadow-xs'
+                ? 'bg-paper text-ink shadow-subtle'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -195,7 +199,7 @@ export function AppointmentsPage() {
             onClick={() => setActiveTab('cancelled')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'cancelled'
-                ? 'bg-paper text-ink shadow-xs'
+                ? 'bg-paper text-ink shadow-subtle'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
@@ -203,12 +207,24 @@ export function AppointmentsPage() {
           </button>
         </div>
 
-        <div className="w-full sm:w-72">
-          <SearchInput
-            placeholder="Search patient, phone, service, doctor..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
+        <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0">
+          <div className="w-full sm:w-64">
+            <SearchInput
+              placeholder="Search patient, phone, service, doctor..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          {inAppShell && (
+            <Button
+              size="sm"
+              onClick={() => setIsAddModalOpen(true)}
+              className="gap-1.5 font-semibold text-xs rounded-lg bg-accent hover:bg-accent-strong text-white shadow-subtle shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Appointment</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -420,10 +436,10 @@ export function AppointmentsPage() {
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <Button size="sm" variant="outline" type="button" onClick={() => setRescheduleTarget(null)} className="rounded-xl border-line text-ink hover:bg-counter">
+                <Button size="sm" variant="outline" type="button" onClick={() => setRescheduleTarget(null)} className="rounded-lg border-line text-ink hover:bg-counter">
                   Cancel
                 </Button>
-                <Button size="sm" type="submit" className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold">
+                <Button size="sm" type="submit" className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold">
                   Confirm Reschedule
                 </Button>
               </div>
@@ -509,10 +525,10 @@ export function AppointmentsPage() {
             </div>
 
             <div className="flex justify-end gap-2 pt-3">
-              <Button size="sm" variant="outline" type="button" onClick={() => setIsAddModalOpen(false)} className="rounded-xl border-line text-ink hover:bg-counter">
+              <Button size="sm" variant="outline" type="button" onClick={() => setIsAddModalOpen(false)} className="rounded-lg border-line text-ink hover:bg-counter">
                 Cancel
               </Button>
-              <Button size="sm" type="submit" className="rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold">
+              <Button size="sm" type="submit" className="rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold">
                 Book Appointment
               </Button>
             </div>

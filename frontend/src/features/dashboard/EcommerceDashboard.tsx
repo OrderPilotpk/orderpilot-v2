@@ -4,6 +4,7 @@ import { KPIStatCard } from '../../components/shared/KPIStatCard';
 import { Button } from '../../components/ui/button';
 import { Card, CardTitle } from '../../components/ui/card';
 import { formatPKR } from '../../lib/utils';
+import { useInAppShell } from '../../components/layout/appShellContext';
 import {
   ShoppingBag,
   Clock,
@@ -16,40 +17,43 @@ import {
 } from 'lucide-react';
 
 export function EcommerceDashboard() {
+  const inAppShell = useInAppShell();
   const navigate = useNavigate();
   const { currentWorkspace } = useWorkspaceStore();
 
   return (
-    <div className="space-y-6">
-      {/* Welcome & Store Identity Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-line">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              {currentWorkspace.name}
-            </h1>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-counter text-ink border border-line">
-              <Sparkles className="w-3 h-3 inline-block mr-1 text-ink-muted" />
-              Ecommerce Preview
-            </span>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6'}>
+      {/* Standalone header */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-line">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                {currentWorkspace.name}
+              </h1>
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-counter text-ink border border-line">
+                <Sparkles className="w-3 h-3 inline-block mr-1 text-ink-muted" />
+                Ecommerce Preview
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Store operations in {currentWorkspace.city || 'Pakistan'}.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Store operations in {currentWorkspace.city || 'Pakistan'}.
-          </p>
-        </div>
 
-        <div className="flex items-center gap-2.5">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => navigate('/settings')}
-            className="rounded-xl border-line text-ink hover:bg-counter text-xs font-semibold gap-1.5"
-          >
-            <Settings className="w-4 h-4" />
-            <span>Workspace Settings</span>
-          </Button>
+          <div className="flex items-center gap-2.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate('/settings')}
+              className="rounded-lg border-line text-ink hover:bg-counter text-xs font-semibold gap-1.5"
+            >
+              <Settings className="w-4 h-4" />
+              <span>Workspace Settings</span>
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Honest Non-Operational Notice */}
       <div className="p-4 sm:p-5 rounded-2xl bg-warning-soft/80 border border-warning/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -66,11 +70,22 @@ export function EcommerceDashboard() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {inAppShell && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate('/settings')}
+              className="gap-1.5 font-semibold text-xs rounded-lg border-warning/40 bg-paper text-ink hover:bg-counter h-8"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Workspace Settings</span>
+            </Button>
+          )}
           <Button
             size="sm"
             onClick={() => navigate('/inbox')}
-            className="bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-xl h-8 gap-1.5"
+            className="bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-lg h-8 gap-1.5"
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>WhatsApp Inbox</span>

@@ -263,9 +263,9 @@ export function BillingWhatsAppUsage() {
             <span className="rounded-xl bg-accent-soft text-accent border border-accent/30 p-2" aria-hidden="true"><MessageSquare className="w-4 h-4" /></span>
             {label}
           </p>
-          <div className="inline-flex rounded-full border border-line p-0.5 bg-counter" role="group" aria-label="Choose month">
-            <Button variant={pinned === null ? 'default' : 'ghost'} size="sm" className="rounded-full min-h-9" aria-pressed={pinned === null} onClick={() => setPinned(null)}>This month</Button>
-            <Button variant={pinned !== null ? 'default' : 'ghost'} size="sm" className="rounded-full min-h-9" aria-pressed={pinned !== null} onClick={chooseLastMonth} disabled={!current.data}>Last month</Button>
+          <div className="inline-flex rounded-lg border border-line p-0.5 bg-counter" role="group" aria-label="Choose month">
+            <Button variant={pinned === null ? 'default' : 'ghost'} size="sm" className="rounded-lg min-h-11 sm:min-h-9" aria-pressed={pinned === null} onClick={() => setPinned(null)}>This month</Button>
+            <Button variant={pinned !== null ? 'default' : 'ghost'} size="sm" className="rounded-lg min-h-11 sm:min-h-9" aria-pressed={pinned !== null} onClick={chooseLastMonth} disabled={!current.data}>Last month</Button>
           </div>
         </div>
         {usage.isLoading && <p className="text-xs text-ink-muted flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading usage…</p>}

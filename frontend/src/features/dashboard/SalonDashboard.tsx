@@ -4,6 +4,7 @@ import { Card, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { KPIStatCard } from '../../components/shared/KPIStatCard';
 import { formatPKR } from '../../lib/utils';
+import { useInAppShell } from '../../components/layout/appShellContext';
 import {
   CalendarDays,
   Users,
@@ -16,40 +17,43 @@ import {
 } from 'lucide-react';
 
 export function SalonDashboard() {
+  const inAppShell = useInAppShell();
   const navigate = useNavigate();
   const { currentWorkspace } = useWorkspaceStore();
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              {currentWorkspace.name}
-            </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-counter border border-line text-ink text-xs font-semibold">
-              <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
-              Salon Preview
-            </span>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6 sm:space-y-8'}>
+      {/* Standalone header */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                {currentWorkspace.name}
+              </h1>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-counter border border-line text-ink text-xs font-semibold">
+                <Sparkles className="w-3.5 h-3.5 text-ink-muted" />
+                Salon Preview
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Salon workspace in {currentWorkspace.city || 'Pakistan'}.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Salon workspace in {currentWorkspace.city || 'Pakistan'}.
-          </p>
-        </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => navigate('/settings')}
-            className="rounded-xl border-line text-ink hover:bg-counter text-xs font-semibold gap-1.5"
-          >
-            <Settings className="w-4 h-4" />
-            <span>Workspace Settings</span>
-          </Button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate('/settings')}
+              className="rounded-lg border-line text-ink hover:bg-counter text-xs font-semibold gap-1.5"
+            >
+              <Settings className="w-4 h-4" />
+              <span>Workspace Settings</span>
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Honest Non-Operational Notice */}
       <div className="p-4 sm:p-5 rounded-2xl bg-warning-soft/80 border border-warning/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -66,11 +70,22 @@ export function SalonDashboard() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {inAppShell && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate('/settings')}
+              className="gap-1.5 font-semibold text-xs rounded-lg border-warning/40 bg-paper text-ink hover:bg-counter h-8"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Workspace Settings</span>
+            </Button>
+          )}
           <Button
             size="sm"
             onClick={() => navigate('/inbox')}
-            className="bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-xl h-8 gap-1.5"
+            className="bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-lg h-8 gap-1.5"
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>WhatsApp Inbox</span>

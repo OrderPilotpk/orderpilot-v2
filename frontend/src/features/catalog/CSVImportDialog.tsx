@@ -484,7 +484,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                   variant="outline"
                   size="sm"
                   onClick={handleDownloadTemplate}
-                  className="gap-2 text-xs font-semibold bg-paper border-line text-ink hover:bg-counter rounded-xl h-10 px-4"
+                  className="gap-2 text-xs font-semibold bg-paper border-line text-ink hover:bg-counter rounded-lg h-10 px-4"
                 >
                   <Download className="w-4 h-4 text-accent" />
                   <span>Download orderpilot_menu_template.csv</span>
@@ -493,7 +493,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
             </div>
 
             <div className="flex justify-end pt-3 border-t border-line">
-              <Button onClick={() => setStep(2)} className="gap-2 rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-5 shadow-xs text-xs">
+              <Button onClick={() => setStep(2)} className="gap-2 rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-5 shadow-subtle text-xs">
                 <span>Continue to Upload</span>
                 <ArrowRight className="w-4 h-4" />
               </Button>
@@ -518,7 +518,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 Standard .csv, .xlsx, or .xls spreadsheet format accepted
               </p>
               <div className="mt-4">
-                <Button size="sm" variant="outline" type="button" onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }} className="rounded-xl border-line text-ink hover:bg-paper font-semibold text-xs h-9 px-4">
+                <Button size="sm" variant="outline" type="button" onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }} className="rounded-lg border-line text-ink hover:bg-paper font-semibold text-xs px-4">
                   Browse Files
                 </Button>
               </div>
@@ -532,7 +532,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
             )}
 
             {fileName && parsedRows.length > 0 && (
-              <div className="p-3.5 rounded-xl border border-line bg-paper flex items-center justify-between text-xs shadow-xs">
+              <div className="p-3.5 rounded-xl border border-line bg-paper flex items-center justify-between text-xs shadow-subtle">
                 <div className="flex items-center gap-2.5">
                   <FileText className="w-4 h-4 text-accent" />
                   <span className="font-semibold text-ink">{fileName}</span>
@@ -543,14 +543,14 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
             )}
 
             <div className="flex justify-between pt-3 border-t border-line">
-              <Button variant="outline" onClick={() => setStep(1)} className="gap-1.5 rounded-xl border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs">
+              <Button variant="outline" onClick={() => setStep(1)} className="gap-1.5 rounded-lg border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs">
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
               </Button>
               <Button
                 onClick={() => setStep(3)}
                 disabled={parsedRows.length === 0}
-                className="gap-2 rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-5 shadow-xs text-xs"
+                className="gap-2 rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold h-10 px-5 shadow-subtle text-xs"
               >
                 <span>Preview & Validate</span>
                 <ArrowRight className="w-4 h-4" />
@@ -578,7 +578,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
             </div>
 
             {duplicateCount > 0 && (
-              <div className="p-3 rounded-xl border border-warning/30 bg-warning-soft text-warning text-xs flex items-center justify-between shadow-xs">
+              <div className="p-3 rounded-xl border border-warning/30 bg-warning-soft text-warning text-xs flex items-center justify-between shadow-subtle">
                 <div className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-warning shrink-0" />
                   <span>
@@ -642,13 +642,13 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
             </div>
 
             <div className="flex justify-between pt-3 border-t border-line">
-              <Button variant="outline" onClick={() => setStep(2)} className="rounded-xl border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs">
+              <Button variant="outline" onClick={() => setStep(2)} className="rounded-lg border-line text-ink hover:bg-counter font-semibold h-10 px-4 text-xs">
                 Back
               </Button>
               <Button
                 onClick={handleStartImport}
                 disabled={isImporting || nonDuplicateItems.length === 0}
-                className="font-semibold gap-2 rounded-xl bg-accent hover:bg-accent-strong text-white h-10 px-5 shadow-xs text-xs disabled:opacity-50"
+                className="font-semibold gap-2 rounded-lg bg-accent hover:bg-accent-strong text-white h-10 px-5 shadow-subtle text-xs disabled:opacity-50"
               >
                 <span>
                   {isImporting
@@ -667,7 +667,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
         {/* STEP 4: Import Complete */}
         {step === 4 && (
           <div className="text-center py-6 space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent border border-accent/30 flex items-center justify-center mx-auto shadow-xs">
+            <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent border border-accent/30 flex items-center justify-center mx-auto shadow-subtle">
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <div>
@@ -679,7 +679,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 {skippedCount > 0 && ` (${skippedCount} duplicate items were skipped to prevent duplicate creation).`}
               </p>
             </div>
-            <Button onClick={handleClose} className="w-full max-w-xs mx-auto rounded-xl bg-accent hover:bg-accent-strong text-white font-semibold h-11 shadow-xs text-xs">
+            <Button onClick={handleClose} className="w-full max-w-xs mx-auto rounded-lg bg-accent hover:bg-accent-strong text-white font-semibold h-11 shadow-subtle text-xs">
               Done
             </Button>
           </div>

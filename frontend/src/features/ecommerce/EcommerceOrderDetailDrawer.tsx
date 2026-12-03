@@ -257,7 +257,7 @@ export function EcommerceOrderDetailDrawer() {
           <div className="space-y-2 pt-2 border-t border-line">
             {nextAction && (
               <Button
-                className="w-full font-bold gap-2 py-2.5 h-11 text-sm rounded-xl bg-accent hover:bg-accent-strong text-white shadow-xs"
+                className="w-full font-bold gap-2 py-2.5 h-11 text-sm rounded-lg bg-accent hover:bg-accent-strong text-white shadow-subtle"
                 onClick={async () => {
                   await updateOrderStatus({ id: order.id, status: nextAction.next });
                 }}
@@ -270,7 +270,7 @@ export function EcommerceOrderDetailDrawer() {
             {order.status !== 'cancelled' && order.status !== 'delivered' && (
               <Button
                 variant="outline"
-                className="w-full text-xs h-10 rounded-xl text-danger hover:bg-danger-soft border-danger/30"
+                className="w-full text-xs h-10 rounded-lg text-danger hover:bg-danger-soft border-danger/30"
                 onClick={async () => {
                   await updateOrderStatus({ id: order.id, status: 'cancelled' });
                 }}

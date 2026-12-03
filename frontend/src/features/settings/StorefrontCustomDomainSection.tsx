@@ -164,11 +164,11 @@ export function StorefrontCustomDomainSection({
   const isCleanupInProgress = currentStatus === 'pending_deactivation' || currentStatus === 'pending_deletion';
 
   return (
-    <div className="space-y-5 pt-7 border-t border-line">
+    <div className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-counter border border-line flex items-center justify-center text-ink-muted shrink-0">
-            <Globe2 className="w-4.5 h-4.5" />
+          <div className="w-9 h-9 rounded-lg bg-counter border border-line flex items-center justify-center text-ink-muted shrink-0">
+            <Globe2 className="w-[18px] h-[18px] stroke-[1.75]" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -300,8 +300,8 @@ export function StorefrontCustomDomainSection({
       <div>
         <label className="text-sm font-semibold text-ink">Custom Domain Hostname</label>
         <div className="mt-2 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_auto] items-start">
-          <div className="flex h-11 min-w-0 overflow-hidden rounded-[13px] border border-line-strong bg-paper focus-within:border-accent focus-within:ring-2 focus-within:ring-line">
-            <span className="inline-flex items-center px-4 text-sm text-ink-subtle bg-counter border-r border-line font-mono">https://</span>
+          <div className="flex min-h-11 sm:min-h-10 min-w-0 overflow-hidden rounded-lg border border-line-strong bg-paper focus-within:border-accent focus-within:ring-2 focus-within:ring-line">
+            <span className="inline-flex items-center px-3.5 text-sm text-ink-subtle bg-counter border-r border-line font-mono">https://</span>
             <Input
               value={customDomain}
               onChange={(e) => setCustomDomain(e.target.value)}
@@ -311,22 +311,21 @@ export function StorefrontCustomDomainSection({
               disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress}
             />
           </div>
-          <div className="flex h-11 gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex gap-2 flex-wrap sm:flex-nowrap">
             <Button
               type="button"
               onClick={handleSaveCustomDomain}
               disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress}
-              className="h-11 rounded-[13px] bg-ink px-5 text-sm font-semibold text-white hover:bg-ink/90 disabled:opacity-50"
             >
-              {isSavingCustomDomain ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Domain'}
+              {isSavingCustomDomain ? <Loader2 className="w-4 h-4 animate-spin stroke-[1.75]" /> : 'Save Domain'}
             </Button>
             <Button
               type="button"
+              variant="outline"
               onClick={handleVerifyCustomDomain}
               disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress || !storefrontDomainData?.hostname}
-              className="h-11 rounded-[13px] bg-accent px-5 text-sm font-semibold text-white hover:bg-accent disabled:opacity-50"
             >
-              <CheckCircle2 className="mr-1.5 w-3.5 h-3.5" />
+              <CheckCircle2 className="w-4 h-4 stroke-[1.75]" />
               Verify DNS
             </Button>
             {Boolean(currentHost && storefrontDomainData?.can_manage) && (
@@ -335,16 +334,16 @@ export function StorefrontCustomDomainSection({
                 variant="outline"
                 onClick={() => setIsDisconnectModalOpen(true)}
                 disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress}
-                className="h-11 rounded-[13px] border-danger/30 px-4 text-sm font-semibold text-danger hover:bg-danger-soft hover:text-danger hover:border-danger/30 transition-colors disabled:opacity-50"
+                className="border-danger/30 text-danger hover:bg-danger-soft hover:text-danger hover:border-danger/30"
               >
                 {isDisconnectingDomain ? (
                   <>
-                    <Loader2 className="mr-1.5 w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin stroke-[1.75]" />
                     Disconnecting...
                   </>
                 ) : (
                   <>
-                    <Unlink className="mr-1.5 w-3.5 h-3.5" />
+                    <Unlink className="w-4 h-4 stroke-[1.75]" />
                     Disconnect Domain
                   </>
                 )}
@@ -388,7 +387,7 @@ export function StorefrontCustomDomainSection({
         return (
           <div className="space-y-4">
             {/* STAGE 1: Verify Domain Ownership */}
-            <div className="rounded-[14px] border border-line bg-counter p-4 space-y-3">
+            <div className="rounded-xl border border-line bg-counter p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm font-bold text-ink">
                   {isCertIssued ? (
@@ -444,7 +443,7 @@ export function StorefrontCustomDomainSection({
             </div>
 
             {/* STAGE 2: Route Your Storefront */}
-            <div className={`rounded-[14px] border p-4 space-y-3 ${
+            <div className={`rounded-xl border p-4 space-y-3 ${
               isCertIssued ? 'border-line bg-counter' : 'border-line bg-counter opacity-75'
             }`}>
               <div className="flex items-center justify-between gap-3">

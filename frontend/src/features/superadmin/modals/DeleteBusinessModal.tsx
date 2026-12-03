@@ -44,22 +44,22 @@ export function DeleteBusinessModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-paper rounded-2xl max-w-md w-full p-6 shadow-2xl border border-brand-border space-y-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] animate-in fade-in duration-200">
+      <div className="bg-paper rounded-2xl max-w-md w-full p-6 shadow-2xl border border-line space-y-4">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+        <div className="flex items-center justify-between border-b border-line/60 pb-3">
           <div className="flex items-center gap-2.5">
             <div className={`p-2 rounded-xl ${mode === 'purge' ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>
               {mode === 'purge' ? <Trash2 className="w-5 h-5" /> : <Archive className="w-5 h-5" />}
             </div>
             <div>
-              <h2 className="text-base font-bold text-brand-navy">
+              <h2 className="text-base font-bold text-ink">
                 {mode === 'purge' ? 'Purge Business Permanently' : 'Archive Business Entry'}
               </h2>
-              <p className="text-xs text-brand-muted">{business.name}</p>
+              <p className="text-xs text-ink-muted">{business.name}</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-brand-muted hover:text-brand-navy">
+          <button onClick={onClose} className="p-1 rounded-lg text-ink-muted hover:text-ink">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -87,7 +87,7 @@ export function DeleteBusinessModal({
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-semibold text-brand-navy mb-1">
+            <label className="block text-xs font-semibold text-ink mb-1">
               1. Type store name: <span className="font-mono bg-counter px-1.5 py-0.5 rounded text-danger font-bold">{business.name}</span>
             </label>
             <div className="relative">
@@ -98,8 +98,8 @@ export function DeleteBusinessModal({
                 placeholder={business.name}
                 className={`w-full px-3 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 ${
                   isNameValid
-                    ? 'border-accent/30 focus:ring-accent/30 text-brand-navy'
-                    : 'border-brand-border focus:ring-danger/20 text-brand-navy'
+                    ? 'border-accent/30 focus:ring-accent/30 text-ink'
+                    : 'border-line focus:ring-danger/20 text-ink'
                 }`}
               />
               {isNameValid && (
@@ -109,7 +109,7 @@ export function DeleteBusinessModal({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-brand-navy mb-1">
+            <label className="block text-xs font-semibold text-ink mb-1">
               2. Type confirmation phrase: <span className="font-mono bg-counter px-1.5 py-0.5 rounded text-danger font-bold">{requiredPhrase}</span>
             </label>
             <div className="relative">
@@ -120,8 +120,8 @@ export function DeleteBusinessModal({
                 placeholder={requiredPhrase}
                 className={`w-full px-3 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 ${
                   isPhraseValid
-                    ? 'border-accent/30 focus:ring-accent/30 text-brand-navy'
-                    : 'border-brand-border focus:ring-danger/20 text-brand-navy'
+                    ? 'border-accent/30 focus:ring-accent/30 text-ink'
+                    : 'border-line focus:ring-danger/20 text-ink'
                 }`}
               />
               {isPhraseValid && (
@@ -131,18 +131,18 @@ export function DeleteBusinessModal({
           </div>
 
           {/* Action Footer */}
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-brand-border/60">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-line/60">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-brand-muted hover:text-brand-navy bg-brand-bg rounded-xl border border-brand-border"
+              className="px-4 py-2 text-xs font-semibold text-ink-muted hover:text-ink bg-counter rounded-lg border border-line"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!canSubmit}
-              className={`px-4 py-2 text-xs font-semibold text-white rounded-xl transition-colors ${
+              className={`px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors ${
                 canSubmit
                   ? mode === 'purge'
                     ? 'bg-danger hover:bg-danger cursor-pointer'

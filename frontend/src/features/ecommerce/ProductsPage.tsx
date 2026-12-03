@@ -26,8 +26,10 @@ import { ProductFormModal } from './ProductFormModal';
 import { ProductCsvImportModal } from './ProductCsvImportModal';
 import { toast } from 'sonner';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { useInAppShell } from '../../components/layout/appShellContext';
 
 export function ProductsPage() {
+  const inAppShell = useInAppShell();
   const { products, categories, updateProduct, deleteProduct } = useEcommerce();
   const categoryList = categories.length > 0
     ? categories
@@ -106,58 +108,60 @@ export function ProductsPage() {
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Products Catalog
-            </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
-              {products.length} Products
-            </span>
+    <div className={inAppShell ? 'space-y-4' : 'space-y-6 sm:space-y-8'}>
+      {/* Standalone header */}
+      {!inAppShell && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                Products Catalog
+              </h1>
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent/30">
+                {products.length} Products
+              </span>
+            </div>
+            <p className="text-sm text-ink-muted mt-1">
+              Manage your store catalog, pricing, variants, and AI knowledge for WhatsApp inquiries.
+            </p>
           </div>
-          <p className="text-sm text-ink-muted mt-1">
-            Manage your store catalog, pricing, variants, and AI knowledge for WhatsApp inquiries.
-          </p>
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Button
+              variant="outline"
+              onClick={() => setProductCSVImportModalOpen(true)}
+              className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-lg border-line text-ink hover:bg-counter"
+            >
+              <Upload className="w-3.5 h-3.5 text-ink-subtle" />
+              <span>Import CSV</span>
+            </Button>
+
+            <Button
+              onClick={() => {
+                setEditingProduct(null);
+                setAddProductModalOpen(true);
+              }}
+              className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-lg bg-accent hover:bg-accent-strong text-white shadow-subtle"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Product</span>
+            </Button>
+          </div>
         </div>
+      )}
 
-        {/* Action Buttons */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <Button
-            variant="outline"
-            onClick={() => setProductCSVImportModalOpen(true)}
-            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl border-line text-ink hover:bg-counter"
-          >
-            <Upload className="w-3.5 h-3.5 text-ink-subtle" />
-            <span>Import CSV</span>
-          </Button>
-
-          <Button
-            onClick={() => {
-              setEditingProduct(null);
-              setAddProductModalOpen(true);
-            }}
-            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl bg-accent hover:bg-accent-strong text-white shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Product</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Filter Controls Ribbon */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* Unified Filter & Action Ribbon */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         {/* Category Pills */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full">
           {categoryList.map((cat) => (
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border ${
                 selectedCategory === cat
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-subtle'
                   : 'bg-paper text-ink-muted border-line hover:bg-counter hover:text-ink'
               }`}
             >
@@ -166,8 +170,8 @@ export function ProductsPage() {
           ))}
         </div>
 
-        {/* Status Filter & Search */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Status Filter, Search & Inline Actions */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as any)}
@@ -178,18 +182,107 @@ export function ProductsPage() {
             <option value="inactive">Inactive Only</option>
           </select>
 
-          <div className="w-full sm:w-60">
+          <div className="w-full sm:w-52">
             <SearchInput
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search products or SKU..."
             />
           </div>
+
+          {inAppShell && (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => setProductCSVImportModalOpen(true)}
+                className="text-xs h-11 px-3.5 gap-1.5 font-semibold rounded-lg border-line text-ink hover:bg-counter"
+              >
+                <Upload className="w-3.5 h-3.5 text-ink-subtle" />
+                <span>Import CSV</span>
+              </Button>
+
+              <Button
+                onClick={() => {
+                  setEditingProduct(null);
+                  setAddProductModalOpen(true);
+                }}
+                className="text-xs h-11 px-3.5 gap-1.5 font-semibold rounded-lg bg-accent hover:bg-accent-strong text-white shadow-subtle"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Product</span>
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
+      {/* Products Mobile Cards */}
+      <div className="md:hidden space-y-3">
+        {filteredProducts.length === 0 ? (
+          <div className="rounded-xl border border-line bg-paper p-8 text-center text-sm text-ink-subtle">
+            No products found matching the criteria.
+          </div>
+        ) : (
+          filteredProducts.map((prod) => (
+            <div key={prod.id} className="rounded-xl border border-line bg-paper p-3.5 space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="w-12 h-12 rounded-lg bg-counter border border-line overflow-hidden flex items-center justify-center shrink-0">
+                  {prod.imageUrl ? (
+                    <img
+                      src={prod.imageUrl}
+                      alt={prod.name}
+                      className="w-full h-full object-cover"
+                      onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
+                    />
+                  ) : (
+                    <ShoppingBag className="w-5 h-5 text-ink-subtle stroke-[1.75]" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-bold text-sm text-ink truncate">{prod.name}</p>
+                    <span className="font-bold text-sm text-ink tabular-nums shrink-0">{formatPKR(prod.price)}</span>
+                  </div>
+                  <p className="text-xs text-ink-muted mt-0.5">
+                    {prod.category}{prod.sku ? ` · SKU: ${prod.sku}` : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-line">
+                <div className="flex items-center gap-2">
+                  <Switch checked={prod.isActive} onCheckedChange={() => handleToggleActive(prod.id, prod.isActive)} />
+                  <span className="text-xs font-medium text-ink-muted">{prod.isActive ? 'Active' : 'Inactive'}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleEditProduct(prod)}
+                    className="h-11 w-11 p-0 rounded-lg border-line text-ink hover:bg-counter"
+                    title="Edit Product"
+                    aria-label={`Edit ${prod.name}`}
+                  >
+                    <Edit2 className="w-4 h-4 stroke-[1.75]" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleDeleteProduct(prod)}
+                    className="h-11 w-11 p-0 rounded-lg border-danger/30 text-danger hover:bg-danger-soft"
+                    title="Delete Product"
+                    aria-label={`Delete ${prod.name}`}
+                  >
+                    <Trash2 className="w-4 h-4 stroke-[1.75]" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
       {/* Products Table */}
-      <div className="border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+      <div className="hidden md:block border border-line rounded-2xl bg-paper shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow className="border-b border-line bg-counter">
