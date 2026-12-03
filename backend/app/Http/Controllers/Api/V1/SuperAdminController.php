@@ -1125,7 +1125,7 @@ class SuperAdminController extends Controller
                 // (BusinessApprovalService): same trial rules, same pricing, same compatibility subscription, same refusals.
                 $business = Business::create([
                     'name' => $businessName,
-                    'slug' => strtolower(Str::slug($businessName).'-'.Str::random(5)),
+                    'slug' => \App\Support\BusinessSlugGenerator::generate($businessName, $validated['city'] ?? null),
                     'type' => $validated['business_type'],
                     'phone' => $validated['phone'] ?? null,
                     'currency' => $validated['currency'] ?? 'PKR',

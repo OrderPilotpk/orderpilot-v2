@@ -49,7 +49,7 @@ class AuthService
 
             $business = Business::create([
                 'name' => $businessName,
-                'slug' => Str::slug($businessName).'-'.Str::random(5),
+                'slug' => \App\Support\BusinessSlugGenerator::generate($businessName, $data['city'] ?? null),
                 'type' => $businessType,
                 'phone' => $data['phone'] ?? null,
                 'currency' => $data['currency'] ?? 'PKR',
