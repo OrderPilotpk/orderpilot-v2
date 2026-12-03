@@ -11,6 +11,7 @@ import {
 } from '../../hooks/useInbox';
 import { useCustomers, useCustomerDetail } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
+import { IDLE_REMINDER_MINUTES, IDLE_RETURN_MINUTES, minutesQuiet } from '../alerts/alertState';
 import { Button } from '../../components/ui/button';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { ConfirmModal } from '../../components/ui/confirm-modal';
@@ -294,6 +295,7 @@ export function WhatsAppInbox() {
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const contextRequestIdRef = useRef<number>(0);
   const activeConvIdRef = useRef<string>('');
+  const setOpenInboxChatId = useUIStore((s) => s.setOpenInboxChatId);
   const inputTextRef = useRef<string>('');
   const selectedImageRef = useRef<File | null>(null);
   const imagePreviewUrlRef = useRef<string | null>(null);
@@ -499,6 +501,14 @@ export function WhatsAppInbox() {
     conversations.find((c) => c.id === activeConvId) ||
     (selectedConv?.id === activeConvId ? selectedConv : null) ||
     (hasTargetParam ? null : conversations[0] || null);
+
+  // The alert strip does not alert about the chat the owner is already looking at.
+  const openChatId = activeConv?.id ?? '';
+  useEffect(() => {
+    setOpenInboxChatId(openChatId);
+
+    return () => setOpenInboxChatId('');
+  }, [openChatId, setOpenInboxChatId]);
 
   activeConvIdRef.current = activeConv?.id || '';
 
@@ -1334,7 +1344,13 @@ export function WhatsAppInbox() {
             activeConv.isTest ? 'Test chat: the assistant and the order engine run here without WhatsApp.' : '',
             activeConv.aiStatus === 'needs_attention' ? 'Something went wrong in this chat and it needs a person.' : '',
             isHumanMode
-              ? 'You are replying. The assistant will not answer until you hand the chat back.'
+              ? (() => {
+                  const quiet = minutesQuiet(activeConv, Date.now());
+
+                  return quiet !== null && quiet >= IDLE_REMINDER_MINUTES
+                    ? `You took this chat over ${quiet} minutes ago and have not replied. The assistant takes it back after ${IDLE_RETURN_MINUTES} minutes without a reply from you, or you can hand it back now.`
+                    : `You are replying. The assistant will not answer until you hand the chat back, or until ${IDLE_RETURN_MINUTES} minutes pass without a reply from you.`;
+                })()
               : isAiPausedMode
               ? 'The assistant is paused. No automatic replies are sent.'
               : 'The assistant is answering this customer.',

@@ -65,6 +65,13 @@ Schedule::command('whatsapp:sync-meta-usage --months=2')
     ->onOneServer()
     ->name('whatsapp-meta-usage-sync-previous-month');
 
+// A chat the team took over and then left quiet goes back to the assistant after 30 minutes, so the customer is not left unanswered.
+Schedule::command('conversations:return-idle-takeovers')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('conversations-return-idle-takeovers');
+
 Schedule::command('messages:scrub-old')
     ->dailyAt('03:00')
     ->timezone(config('app.timezone'))

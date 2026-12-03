@@ -305,6 +305,57 @@ describe('OrderAlertCenter: a strip in the page and a repeating sound until the 
     expect(screen.getByTestId('where').textContent).toBe('/inbox?conversation=c9');
   });
 
+  it('does not alert about the chat the owner already has open in the inbox, only about the others', async () => {
+    state.conversations = [{ id: 'c9', customerName: 'Sara', aiStatus: 'needs_attention' }, { id: 'c8', customerName: 'Omar', aiStatus: 'needs_attention' }];
+    useUIStore.setState({ openInboxChatId: 'c9' } as any);
+    mount();
+    await advance(0);
+    openList();
+
+    expect(screen.queryByTestId('alert-chat:c9')).toBeNull();
+    expect(screen.getByTestId('alert-chat:c8')).toBeTruthy();
+
+    act(() => useUIStore.setState({ openInboxChatId: '' } as any));
+    expect(screen.getByTestId('alert-chat:c9')).toBeTruthy();
+  });
+
+  it('a chat the team took over is no longer an alert, and the strip goes away', async () => {
+    state.conversations = [{ id: 'c9', customerName: 'Sara', aiStatus: 'needs_attention', handlingMode: 'human' }];
+    const view = mount();
+    await advance(0);
+    expect(screen.getByTestId('order-alert-center')).toBeTruthy();
+
+    state.conversations = [{ id: 'c9', customerName: 'Sara', aiStatus: 'normal', handlingMode: 'human', isTakeoverActive: true, humanLastActivityAt: new Date().toISOString() }];
+    view.rerender(
+      <MemoryRouter>
+        <OrderAlertCenter />
+        <Where />
+      </MemoryRouter>
+    );
+    await advance(0);
+
+    expect(screen.queryByTestId('order-alert-center')).toBeNull();
+  });
+
+  it('reminds the team after 15 quiet minutes with its own wording and chime, and Open chat leaves the reminder until they reply', async () => {
+    state.conversations = [{ id: 'c9', customerName: 'Sara', aiStatus: 'normal', handlingMode: 'human', isTakeoverActive: true, humanLastActivityAt: new Date(Date.now() - 14 * 60_000).toISOString() }];
+    mount();
+    await advance(0);
+    expect(screen.queryByTestId('order-alert-center')).toBeNull();
+
+    await advance(2 * 60_000);
+    openList();
+    const card = screen.getByTestId('alert-chat-idle:c9');
+    expect(card.textContent).toContain('This chat is still with you');
+    expect(card.textContent).toContain('Sara');
+    expect(card.textContent).toContain('30 minutes');
+    expect(play).toHaveBeenCalledWith('chat', { speak: true });
+
+    fireEvent.click(within(card).getByRole('button', { name: /open chat/i }));
+    expect(screen.getByTestId('where').textContent).toBe('/inbox?conversation=c9');
+    expect(screen.getByTestId('alert-chat-idle:c9')).toBeTruthy();
+  });
+
   it('shows three alerts and the rest behind "Show more"', async () => {
     state.orders = [1, 2, 3, 4, 5].map((n) => makeOrder({ id: `o${n}`, orderNumber: `#OP-000${n}` }));
     mount();
