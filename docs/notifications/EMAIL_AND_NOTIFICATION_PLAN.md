@@ -93,9 +93,10 @@ After the trial ends a prepaid restaurant's bot is paused unless verified availa
 Scope:
 1. Deploy workflows pass the missing switches (`..._EMAIL_ENABLED`, wallet, access, meta) from repository variables, default off. Production behavior does not change until a variable is set.
 2. Billing notices use one shared HTML layout (same look as the verify email) instead of plain text, with a plain-text part, the restaurant name in the subject, and a button to Wallet & Billing.
-3. Trial D-4 / D-2 / ended emails ready to switch on, proven on staging first. The timing (D-4, D-2, ended) is recorded as approved (decision D5), but the code disagrees about the wording: `PaygNotificationController` calls it "the approved wording (D2)" while `config/commercial_notifications.php` says every wording is a placeholder awaiting approval. The owner must confirm the wording before production is switched on.
+3. Trial D-4 / D-2 / ended emails ready to switch on, proven on staging first. Wording status, from the code: `NoticeCopy` and `lang/en/payg_notices.php` call the trial wording approved (decision D2) and the wallet, access and Meta wording provisional; `config/commercial_notifications.php` and the old `PaygNoticeMail` comment say every wording is a placeholder. Treat the trial wording as approved and the rest as not approved, and have the owner confirm. `NoticeCopy` also says the email channel stays disabled until decision D13 (sender and transport) is approved, so the owner must approve D13 before the email switch is turned on in production.
 4. `bot_paused` and `whatsapp_disconnected` owner notices (new kinds on the same backbone).
 5. `balance_low` notice, after decision 7.2.
+Progress: items 1 and 2 are built in the first Phase 1 pull request (workflow switches, HTML notice with a button and the restaurant name in the subject, tests). Items 3 to 5 follow.
 Exit: on staging a test restaurant gets each email once, a duplicate run sends nothing, a stale notice is cancelled, the log shows each delivery; production variables are then set deliberately.
 
 ### Phase 2: a solid foundation
