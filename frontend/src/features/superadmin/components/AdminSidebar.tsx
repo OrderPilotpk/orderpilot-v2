@@ -17,6 +17,7 @@ import { cn } from '../../../lib/utils';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { authApi } from '../../../api/auth.api';
 import { useAdminNotifications } from '../../../hooks/useAdminNotifications';
+import { BrandLogo } from '../../../components/shared/BrandLogo';
 
 interface AdminSidebarProps {
   onNavClick?: () => void;
@@ -111,7 +112,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
       aria-label="SuperAdmin navigation"
     >
       <div className="h-16 px-4 flex items-center gap-2.5 border-b border-line shrink-0">
-        <img src="/brand/logo.png" alt="OrderPilot" className="h-8 w-auto object-contain" />
+        <BrandLogo className="h-8 w-auto" />
         <span className="text-xs font-medium text-ink-muted">Super admin</span>
       </div>
 
