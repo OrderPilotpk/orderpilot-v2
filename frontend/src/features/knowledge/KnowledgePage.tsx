@@ -17,7 +17,6 @@ import { useWorkspaceStore } from '../../store/workspace.store';
 import { workspaceApi } from '../../api/workspace.api';
 import { FAQItem } from '../../types';
 import { format12HourTime } from '../../lib/utils';
-import { DeliveryZonesManager } from '../settings/components/DeliveryZonesManager';
 import { useInAppShell } from '../../components/layout/appShellContext';
 
 const sectionClass = 'space-y-4 rounded-xl border border-line bg-paper p-5';
@@ -316,7 +315,12 @@ export function KnowledgePage() {
         <header>
           <h1 className="text-2xl font-semibold text-ink">Knowledge</h1>
           <p className="mt-1 text-base text-ink-muted">
-            What the WhatsApp assistant knows when it answers customers: your business details, delivery areas, one web page and your FAQs.
+            What the WhatsApp assistant knows when it answers customers: your business details, one web page and your FAQs. Delivery areas and
+            rates are set in{' '}
+            <button type="button" onClick={() => navigate('/settings?tab=profile')} className={linkButtonClass}>
+              Settings
+            </button>
+            .
           </p>
         </header>
       )}
@@ -346,8 +350,6 @@ export function KnowledgePage() {
           </dl>
         </section>
       )}
-
-      <DeliveryZonesManager />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className={sectionClass} aria-labelledby="knowledge-web-title">

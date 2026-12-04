@@ -2,6 +2,7 @@ import { useId, useEffect, useMemo, useRef, useState, type FormEvent } from "rea
 import { ArrowLeftIcon, ChevronDownIcon, LoaderCircleIcon, LocateFixedIcon, ShoppingBagIcon, ShoppingCartIcon, StoreIcon, TruckIcon, UserIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { ChoiceGroup, type ChoiceOption } from "@/components/ui/choice-group"
 import { Field, Input } from "@/components/ui/input"
 import { Notice } from "@/components/ui/notice"
@@ -89,6 +90,9 @@ type CustomerCheckoutPageProps = {
   restaurantLogoUrl?: string | null
   /** Optional: when given, a Delivery / Pick-up switch is shown and this is called with the chosen mode. */
   onFulfillmentModeChange?: (mode: "delivery" | "pickup") => void
+  /** Whether the restaurant takes delivery / pick-up orders on the web. A switched-off choice stays visible, says so, and explains itself when tapped. */
+  deliveryEnabled?: boolean
+  pickupEnabled?: boolean
   /** The areas the restaurant delivers to. With them the customer picks an area (its fee is quoted) and types the street. */
   deliveryZones?: StorefrontDeliveryZone[]
   deliveryArea?: string
@@ -136,6 +140,8 @@ export function CustomerCheckoutPage({
   orderingPausedMessage = null,
   isDineIn = false,
   fulfillmentMode = "delivery",
+  deliveryEnabled = true,
+  pickupEnabled = true,
   isSupplementalOrder = false,
   tableNumber,
   termsOfServiceHref = "https://www.orderpilot.pk/terms",
@@ -178,6 +184,8 @@ export function CustomerCheckoutPage({
 
   const subtotal = useMemo(() => items.reduce((total, item) => total + item.unitPrice * item.quantity, 0), [items])
   const isPickup = fulfillmentMode === "pickup"
+  // The switched-off choice the customer just tapped (its explanation is open).
+  const [unavailableOption, setUnavailableOption] = useState<"delivery" | "pickup" | null>(null)
   // Dine-in and table add-on orders pay at the table. Delivery and pickup offer every method the menu lists (cash alone when it lists none).
   const offered = useMemo(() => {
     const known = (paymentMethods ?? []).filter((method) => isKnownMethod(method.code))
@@ -469,24 +477,47 @@ export function CustomerCheckoutPage({
                     <div aria-label="How you want your order" className="grid grid-cols-2 gap-1 rounded-full bg-counter p-1 sm:min-w-64" role="group">
                       {(["delivery", "pickup"] as const).map((option) => {
                         const selected = (isPickup ? "pickup" : "delivery") === option
+                        const unavailable = option === "delivery" ? !deliveryEnabled : !pickupEnabled
+                        const name = option === "delivery" ? "Delivery" : "Pick-up"
                         return (
                           <button
-                            aria-pressed={selected}
+                            aria-disabled={unavailable || undefined}
+                            aria-pressed={unavailable ? false : selected}
                             className={cn(
                               "min-h-11 rounded-full px-4 text-base font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-                              selected ? "bg-paper text-ink shadow-raised" : "text-ink-muted hover:text-ink",
+                              unavailable ? "cursor-not-allowed text-sm text-ink-muted/60" : selected ? "bg-paper text-ink shadow-raised" : "text-ink-muted hover:text-ink",
                             )}
                             key={option}
-                            onClick={() => onFulfillmentModeChange?.(option)}
+                            onClick={() => (unavailable ? setUnavailableOption(option) : onFulfillmentModeChange?.(option))}
                             type="button"
                           >
-                            {option === "delivery" ? "Delivery" : "Pick-up"}
+                            {unavailable ? `${name} Disabled` : name}
                           </button>
                         )
                       })}
                     </div>
                   ) : null}
                 </div>
+
+                <Dialog onOpenChange={(open) => { if (!open) setUnavailableOption(null) }} open={unavailableOption !== null}>
+                  <DialogContent showCloseButton={false}>
+                    <div className="p-5 sm:p-8">
+                      <DialogTitle className="text-xl font-bold text-ink">
+                        {unavailableOption === "pickup" ? "Pick-up is not available" : "Delivery is not available"}
+                      </DialogTitle>
+                      <DialogDescription className="mt-2 text-base text-ink-muted">
+                        {restaurantName || "This restaurant"} is not taking {unavailableOption === "pickup" ? "pick-up" : "delivery"} orders right now.
+                        {unavailableOption === "pickup" && deliveryEnabled ? " Please choose delivery instead." : ""}
+                        {unavailableOption === "delivery" && pickupEnabled ? " Please choose pick-up instead." : ""}
+                      </DialogDescription>
+                    </div>
+                    <DialogFooter className="px-5 pb-5 sm:px-8 sm:pb-8">
+                      <Button onClick={() => setUnavailableOption(null)} type="button">
+                        Okay
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
 
                 <div className="space-y-5">
                   {storeRow}
