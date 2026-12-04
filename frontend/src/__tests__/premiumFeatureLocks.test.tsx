@@ -11,6 +11,8 @@ import { PremiumFeatureGuard } from '../components/shared/PremiumFeatureGuard';
 import { Sidebar } from '../components/layout/Sidebar';
 import type { AccessStatus } from '../types';
 
+// The sidebar counts customers who replied in a chat the team took over; these tests are not about the inbox.
+vi.mock('../hooks/useInbox', () => ({ useInbox: () => ({ conversations: [] }) }));
 vi.mock('../api/workspace.api', () => ({ workspaceApi: { getWorkspace: vi.fn() } }));
 vi.mock('../api/auth.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/auth.api')>();

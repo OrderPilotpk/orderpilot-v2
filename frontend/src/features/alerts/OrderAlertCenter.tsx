@@ -7,14 +7,14 @@ import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { soundAlertService } from '../../services/soundAlert.service';
-import { AlertItem, ChatAlert, IDLE_RETURN_MINUTES, OrderAlert, alertPhrase, customerReplied, deriveAlerts, idleDismissKey, loudestKind, needsStaff, replyAlertKey, staffHasChat } from './alertState';
+import { AlertItem, ChatAlert, IDLE_RETURN_MINUTES, OrderAlert, alertPhrase, customerReplied, deriveAlerts, dismissKeyOf, idleDismissKey, loudestKind, needsStaff, replyAlertKey, staffHasChat } from './alertState';
+import { dismissChatKeys, keepDismissed, useDismissedChats } from './dismissedChats';
 
 /** The chime repeats this often while something is waiting for the owner. */
 export const ALERT_REPEAT_MS = 5_000;
 /** "Silence" mutes the sound for this long; the strip stays. */
 export const ALERT_SILENCE_MS = 2 * 60_000;
 const COLLAPSED_COUNT = 3;
-const DISMISSED_KEY = 'orderpilot_dismissed_chat_alerts';
 /** Orders and payments the owner has opened with "View": they stop alerting until their state changes. */
 const VIEWED_KEY = 'orderpilot_viewed_order_alerts';
 
@@ -77,7 +77,7 @@ export function OrderAlertCenter() {
   const { orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync } = useOrders({ limit: 100, pollingInterval: 5000, pollInBackground: true });
   const { conversations } = useInbox({ polling: true, perPage: 50, pollInBackground: true });
 
-  const [dismissedChats, setDismissedChats] = useState<Set<string>>(() => loadKeys(DISMISSED_KEY));
+  const dismissedChats = useDismissedChats();
   const [viewedKeys, setViewedKeys] = useState<Set<string>>(() => loadKeys(VIEWED_KEY));
   const [mutedUntil, setMutedUntil] = useState(0);
   const [clock, setClock] = useState(() => Date.now());
@@ -100,20 +100,8 @@ export function OrderAlertCenter() {
     const waiting = new Set((conversations as any[]).filter(needsStaff).map((c) => String(c.id)));
     const withStaff = new Set((conversations as any[]).filter((c) => staffHasChat(c) && !needsStaff(c)).map((c) => idleDismissKey(String(c.id))));
     const replies = new Set((conversations as any[]).filter(customerReplied).map(replyAlertKey));
-    setDismissedChats((current) => {
-      const next = new Set([...current].filter((key) => waiting.has(key) || withStaff.has(key) || replies.has(key)));
-
-      return next.size === current.size ? current : next;
-    });
+    keepDismissed((key) => waiting.has(key) || withStaff.has(key) || replies.has(key));
   }, [conversations]);
-
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissedChats]));
-    } catch {
-      // ignore
-    }
-  }, [dismissedChats]);
 
   // Everything that needs the owner, then without what the owner has already opened with "View".
   const pending = useMemo(
@@ -240,8 +228,7 @@ export function OrderAlertCenter() {
   const shown = showAll ? alerts : alerts.slice(0, COLLAPSED_COUNT);
   const hidden = alerts.length - shown.length;
 
-  const dismissChat = (alert: ChatAlert) =>
-    setDismissedChats((current) => new Set(current).add(alert.reason === 'idle' ? idleDismissKey(alert.conversationId) : alert.reason === 'reply' ? alert.key : alert.conversationId));
+  const dismissChat = (alert: ChatAlert) => dismissChatKeys([dismissKeyOf(alert)]);
   const markViewed = (key: string) => setViewedKeys((current) => new Set(current).add(key));
 
   return (

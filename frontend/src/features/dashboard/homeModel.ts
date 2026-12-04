@@ -1,5 +1,5 @@
 import type { Order } from '../../types';
-import { IDLE_REMINDER_MINUTES, IDLE_RETURN_MINUTES, deriveAlerts } from '../alerts/alertState';
+import { IDLE_REMINDER_MINUTES, IDLE_RETURN_MINUTES, deriveAlerts, dismissKeyOf } from '../alerts/alertState';
 
 /** One thing on the Home action list. `to` is a route; the row's button says what pressing it does. */
 export interface HomeAction {
@@ -9,6 +9,8 @@ export interface HomeAction {
   to: string;
   cta: string;
   tone: 'warning' | 'danger';
+  /** Set on chat rows: Dismiss adds these to the dismissed chat alerts (the same ones the yellow strip uses). */
+  dismissKeys?: string[];
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -17,8 +19,16 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * What the owner has to do right now, from the same server state the alert strip uses (deriveAlerts), plus the WhatsApp
  * connection. Only real items appear: nothing is listed with a count of zero, and an empty list means there is nothing to do.
  */
-export function buildHomeActions(orders: Order[], conversations: unknown[], whatsappConnected: boolean, nowMs: number = Date.now()): HomeAction[] {
-  const alerts = deriveAlerts(orders, conversations as any[], new Set(), nowMs);
+export function buildHomeActions(
+  orders: Order[],
+  conversations: unknown[],
+  whatsappConnected: boolean,
+  nowMs: number = Date.now(),
+  dismissed: ReadonlySet<string> = new Set()
+): HomeAction[] {
+  const alerts = deriveAlerts(orders, conversations as any[], dismissed, nowMs);
+  const keysOf = (reason: 'waiting' | 'reply' | 'idle') =>
+    alerts.flatMap((a) => (a.kind === 'chat' && a.reason === reason ? [dismissKeyOf(a)] : []));
   const payments = alerts.filter((a) => a.kind === 'payment').length;
   const fresh = alerts.filter((a) => a.kind === 'order').length;
   const chats = alerts.filter((a) => a.kind === 'chat' && a.reason === 'waiting').length;
@@ -47,13 +57,13 @@ export function buildHomeActions(orders: Order[], conversations: unknown[], what
   if (chats > 0) {
     actions.push({
       id: 'chats', tone: 'warning', label: `${plural(chats, 'customer is', 'customers are')} waiting for a person`,
-      detail: 'The assistant handed these chats to you.', to: '/inbox', cta: 'Open inbox',
+      detail: 'The assistant handed these chats to you.', to: '/inbox', cta: 'Open inbox', dismissKeys: keysOf('waiting'),
     });
   }
   if (replies > 0) {
     actions.push({
       id: 'chat-replies', tone: 'warning', label: `${plural(replies, 'customer has', 'customers have')} replied in a chat you took over`,
-      detail: 'The assistant stays silent while you have the chat, so only you can answer.', to: '/inbox', cta: 'Open inbox',
+      detail: 'The assistant stays silent while you have the chat, so only you can answer.', to: '/inbox', cta: 'Open inbox', dismissKeys: keysOf('reply'),
     });
   }
   if (quiet.length > 0) {
@@ -62,7 +72,7 @@ export function buildHomeActions(orders: Order[], conversations: unknown[], what
       id: 'quiet-chats', tone: 'warning',
       label: quiet.length === 1 ? `${names[0] || 'A customer'}'s chat is still with you` : `${quiet.length} chats are still with you`,
       detail: `You took over and have not replied for ${IDLE_REMINDER_MINUTES} minutes or more. Reply, or hand the chat back to the assistant; after ${IDLE_RETURN_MINUTES} minutes the assistant takes it back by itself.`,
-      to: '/inbox', cta: 'Open inbox',
+      to: '/inbox', cta: 'Open inbox', dismissKeys: keysOf('idle'),
     });
   }
 
