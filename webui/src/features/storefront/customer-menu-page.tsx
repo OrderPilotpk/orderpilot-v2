@@ -613,7 +613,7 @@ export function CustomerMenuPage({
   )
   const [activeCategoryId, setActiveCategoryId] = useState(menuCategories[0]?.id ?? "")
   // After a click on a category the page scrolls there by itself; until it arrives the scroll-spy must not flip through the categories on the way.
-  const clickScrollRef = useRef<{ id: string; until: number } | null>(null)
+  const clickScrollRef = useRef<{ id: string } | null>(null)
   const categoriesRef = useRef<HTMLDivElement>(null)
   const dealsRef = useRef<HTMLDivElement>(null)
   // The deal arrows only make sense when the deals do not all fit in the row.
@@ -678,14 +678,15 @@ export function CustomerMenuPage({
   // The category bar follows the page: the category being read is the active one, on every screen size (side list on a wide screen, bar
   // across the top on a phone).
   useEffect(() => {
-    if (barCategories.length === 0) return
+    const categoryIds = barCategoryKey === "" ? [] : barCategoryKey.split(",")
+    if (categoryIds.length === 0) return
 
     let frame = 0
 
     const update = () => {
       frame = 0
-      const sections = barCategories
-        .map((category) => ({ id: category.id, element: document.getElementById(`menu-category-${category.id}`) }))
+      const sections = categoryIds
+        .map((id) => ({ id, element: document.getElementById(`menu-category-${id}`) }))
         .filter((entry): entry is { id: string; element: HTMLElement } => entry.element !== null)
       if (sections.length === 0) return
 
@@ -697,7 +698,7 @@ export function CustomerMenuPage({
       if (lock) {
         const target = tops.find((section) => section.id === lock.id)
         const arrived = !target || Math.abs(target.top - offset) <= SCROLL_SPY_TOLERANCE || atBottom
-        if (arrived || Date.now() > lock.until) clickScrollRef.current = null
+        if (arrived) clickScrollRef.current = null
         else return
       }
 
@@ -833,7 +834,11 @@ export function CustomerMenuPage({
 
   function selectCategory(categoryId: string) {
     setActiveCategoryId(categoryId)
-    clickScrollRef.current = { id: categoryId, until: Date.now() + SCROLL_SPY_CLICK_LOCK_MS }
+    clickScrollRef.current = { id: categoryId }
+    // If the page never arrives (the customer scrolls away, the page is too short), stop waiting after a while.
+    window.setTimeout(() => {
+      if (clickScrollRef.current?.id === categoryId) clickScrollRef.current = null
+    }, SCROLL_SPY_CLICK_LOCK_MS)
     document.getElementById(`menu-category-${categoryId}`)?.scrollIntoView({ behavior: "smooth", block: "start" })
   }
 
