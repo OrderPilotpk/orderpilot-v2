@@ -7,7 +7,7 @@ import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { soundAlertService } from '../../services/soundAlert.service';
-import { AlertItem, ChatAlert, IDLE_RETURN_MINUTES, OrderAlert, alertPhrase, deriveAlerts, idleDismissKey, loudestKind, needsStaff, staffHasChat } from './alertState';
+import { AlertItem, ChatAlert, IDLE_RETURN_MINUTES, OrderAlert, alertPhrase, customerReplied, deriveAlerts, idleDismissKey, loudestKind, needsStaff, replyAlertKey, staffHasChat } from './alertState';
 
 /** The chime repeats this often while something is waiting for the owner. */
 export const ALERT_REPEAT_MS = 5_000;
@@ -17,6 +17,25 @@ const COLLAPSED_COUNT = 3;
 const DISMISSED_KEY = 'orderpilot_dismissed_chat_alerts';
 /** Orders and payments the owner has opened with "View": they stop alerting until their state changes. */
 const VIEWED_KEY = 'orderpilot_viewed_order_alerts';
+
+/**
+ * A message in the corner of the desktop (like WhatsApp Web) when a customer needs the team while OrderPilot is not the tab on screen.
+ * Only a chat alert triggers it. Needs the browser's permission, asked once on the first click or key press.
+ */
+export function showDesktopChatNotification(alert: ChatAlert): boolean {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !document.hidden) return false;
+  try {
+    const body = alert.reason === 'reply' ? `${alert.customerName} replied in the chat you took over` : `${alert.customerName} is waiting for a reply`;
+    const note = new Notification('OrderPilot', { body, tag: `orderpilot-${alert.key}` });
+    note.onclick = () => {
+      window.focus();
+      window.location.assign(`/inbox?conversation=${alert.conversationId}`);
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const ORDER_REJECT_REASONS = ['Item not available', 'Too busy right now', 'Restaurant is closed', 'Other'];
 const PAYMENT_REJECT_REASONS = ['Receipt is unclear', 'Amount does not match', 'Payment not received'];
@@ -36,7 +55,7 @@ function money(amount: number): string {
 /** One short line about the newest alert, for the collapsed strip. */
 function headline(alert: AlertItem | undefined): string {
   if (!alert) return '';
-  if (alert.kind === 'chat') return `${alert.customerName} is waiting for a reply`;
+  if (alert.kind === 'chat') return alert.reason === 'reply' ? `${alert.customerName} replied` : `${alert.customerName} is waiting for a reply`;
 
   return `${alert.kind === 'payment' ? 'Verify payment' : 'New order'} ${alert.order.orderNumber} · ${money(alert.order.total)}`;
 }
@@ -80,8 +99,9 @@ export function OrderAlertCenter() {
   useEffect(() => {
     const waiting = new Set((conversations as any[]).filter(needsStaff).map((c) => String(c.id)));
     const withStaff = new Set((conversations as any[]).filter((c) => staffHasChat(c) && !needsStaff(c)).map((c) => idleDismissKey(String(c.id))));
+    const replies = new Set((conversations as any[]).filter(customerReplied).map(replyAlertKey));
     setDismissedChats((current) => {
-      const next = new Set([...current].filter((key) => waiting.has(key) || withStaff.has(key)));
+      const next = new Set([...current].filter((key) => waiting.has(key) || withStaff.has(key) || replies.has(key)));
 
       return next.size === current.size ? current : next;
     });
@@ -153,6 +173,7 @@ export function OrderAlertCenter() {
     const fresh = current.filter((k) => !knownKeys.current.has(k));
     knownKeys.current = new Set(current);
     if (fresh.length > 0 && !muted) void ring(true, alertPhrase(alerts.filter((a) => fresh.includes(a.key))));
+    for (const a of alerts) if (a.kind === 'chat' && fresh.includes(a.key)) showDesktopChatNotification(a);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys]);
 
@@ -180,6 +201,19 @@ export function OrderAlertCenter() {
     };
   }, [alerts.length]);
 
+  // Ask once for permission to show desktop notifications (browsers only allow the question after a click or key press).
+  useEffect(() => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'default') return;
+    const ask = () => void Notification.requestPermission().catch(() => undefined);
+    document.addEventListener('pointerdown', ask, { once: true });
+    document.addEventListener('keydown', ask, { once: true });
+
+    return () => {
+      document.removeEventListener('pointerdown', ask);
+      document.removeEventListener('keydown', ask);
+    };
+  }, []);
+
   // Browsers start sound only after a tap: the first touch anywhere turns it on.
   useEffect(() => {
     if (!soundBlocked) return;
@@ -206,7 +240,8 @@ export function OrderAlertCenter() {
   const shown = showAll ? alerts : alerts.slice(0, COLLAPSED_COUNT);
   const hidden = alerts.length - shown.length;
 
-  const dismissChat = (alert: ChatAlert) => setDismissedChats((current) => new Set(current).add(alert.reason === 'idle' ? idleDismissKey(alert.conversationId) : alert.conversationId));
+  const dismissChat = (alert: ChatAlert) =>
+    setDismissedChats((current) => new Set(current).add(alert.reason === 'idle' ? idleDismissKey(alert.conversationId) : alert.reason === 'reply' ? alert.key : alert.conversationId));
   const markViewed = (key: string) => setViewedKeys((current) => new Set(current).add(key));
 
   return (
@@ -275,6 +310,7 @@ export function OrderAlertCenter() {
                     alert={alert}
                     onOpen={() => {
                       // A waiting chat is "seen" once opened. A quiet one is not: it stays until the team replies or hands it back.
+                      // A customer's reply clears itself once the chat is read (opening it marks it read).
                       if (alert.reason === 'waiting') dismissChat(alert);
                       navigate(`/inbox?conversation=${alert.conversationId}`);
                     }}
@@ -416,7 +452,12 @@ function ChatCard({ alert, onOpen, onDismiss }: { alert: ChatAlert; onOpen: () =
           <MessageCircle className="h-4 w-4" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          {alert.reason === 'idle' ? (
+          {alert.reason === 'reply' ? (
+            <>
+              <p className="text-sm font-semibold text-ink">{alert.customerName} replied</p>
+              <p className="text-sm text-ink-muted">You have this chat, so the assistant will not answer. Open it to read and reply.</p>
+            </>
+          ) : alert.reason === 'idle' ? (
             <>
               <p className="text-sm font-semibold text-ink">This chat is still with you</p>
               <p className="text-sm text-ink-muted">
