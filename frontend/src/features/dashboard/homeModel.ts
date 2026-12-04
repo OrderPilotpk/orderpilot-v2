@@ -3,7 +3,7 @@ import { IDLE_REMINDER_MINUTES, IDLE_RETURN_MINUTES, deriveAlerts } from '../ale
 
 /** One thing on the Home action list. `to` is a route; the row's button says what pressing it does. */
 export interface HomeAction {
-  id: 'payments' | 'orders' | 'chats' | 'quiet-chats' | 'whatsapp';
+  id: 'payments' | 'orders' | 'chats' | 'chat-replies' | 'quiet-chats' | 'whatsapp';
   label: string;
   detail: string;
   to: string;
@@ -22,6 +22,7 @@ export function buildHomeActions(orders: Order[], conversations: unknown[], what
   const payments = alerts.filter((a) => a.kind === 'payment').length;
   const fresh = alerts.filter((a) => a.kind === 'order').length;
   const chats = alerts.filter((a) => a.kind === 'chat' && a.reason === 'waiting').length;
+  const replies = alerts.filter((a) => a.kind === 'chat' && a.reason === 'reply').length;
   const quiet = alerts.filter((a) => a.kind === 'chat' && a.reason === 'idle');
   const actions: HomeAction[] = [];
 
@@ -47,6 +48,12 @@ export function buildHomeActions(orders: Order[], conversations: unknown[], what
     actions.push({
       id: 'chats', tone: 'warning', label: `${plural(chats, 'customer is', 'customers are')} waiting for a person`,
       detail: 'The assistant handed these chats to you.', to: '/inbox', cta: 'Open inbox',
+    });
+  }
+  if (replies > 0) {
+    actions.push({
+      id: 'chat-replies', tone: 'warning', label: `${plural(replies, 'customer has', 'customers have')} replied in a chat you took over`,
+      detail: 'The assistant stays silent while you have the chat, so only you can answer.', to: '/inbox', cta: 'Open inbox',
     });
   }
   if (quiet.length > 0) {
