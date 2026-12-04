@@ -13,6 +13,8 @@ import { walletBillingApi } from '../features/settings/api/walletBillingApi';
 import { workspaceApi } from '../api/workspace.api';
 import { useWorkspaceStore } from '../store/workspace.store';
 
+// The sidebar counts customers who replied in a chat the team took over; these tests are not about the inbox.
+vi.mock('../hooks/useInbox', () => ({ useInbox: () => ({ conversations: [] }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../api/auth.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/auth.api')>();

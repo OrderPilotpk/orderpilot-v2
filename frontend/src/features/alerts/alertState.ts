@@ -35,6 +35,10 @@ export const IDLE_RETURN_MINUTES = 30;
 /** What the owner dismissed: a waiting chat by its id, an idle reminder as "idle:" + id, so dismissing one never hides the other. */
 export const idleDismissKey = (conversationId: string) => `idle:${conversationId}`;
 
+/** The key that dismisses this chat alert: a waiting chat by its id, a quiet reminder as "idle:" + id, a reply by its own key. */
+export const dismissKeyOf = (alert: ChatAlert): string =>
+  alert.reason === 'idle' ? idleDismissKey(alert.conversationId) : alert.reason === 'reply' ? alert.key : alert.conversationId;
+
 /** A customer's reply in a chat the team has: one key per message, so the next message alerts again even after a dismissal. */
 export const replyAlertKey = (conversation: any) => `chat-reply:${conversation.id}:${conversation.lastMessageAt ?? conversation.unreadCount}`;
 

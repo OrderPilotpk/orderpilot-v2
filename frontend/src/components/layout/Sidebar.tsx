@@ -24,6 +24,8 @@ import { authApi } from '../../api/auth.api';
 import { PREMIUM_FEATURE_BY_PATH, premiumLockFor } from '../../lib/premiumAccess';
 import { roleLabel } from '../../lib/roleAccess';
 import { navIconMap as iconMap } from './navConfig';
+import { useInbox } from '../../hooks/useInbox';
+import { customerReplied } from '../../features/alerts/alertState';
 
 export function Sidebar() {
   const navigate = useNavigate();
@@ -38,6 +40,9 @@ export function Sidebar() {
         (n) => !n.read && (n.type === 'order_received' || n.type === 'payment_verification'),
       ).length,
   );
+  // Customers who wrote back in a chat the team took over and nobody has read yet: shown as a number on WhatsApp, like WhatsApp itself.
+  const { conversations } = useInbox({ polling: true, perPage: 50, pollInBackground: true });
+  const repliedChats = (conversations as any[]).filter(customerReplied).length;
   const config = getVerticalConfig(currentWorkspace.vertical);
   const waConnected = Boolean(currentWorkspace.whatsappConnected);
   const waDotClass = waConnected ? 'bg-success' : 'bg-danger';
@@ -225,7 +230,18 @@ export function Sidebar() {
                                 </span>
                                 <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{item.label}</span>
                               </div>
-                              {item.href === '/inbox' && (
+                              {item.href === '/inbox' && repliedChats > 0 && (
+                                <span
+                                  className={cn(
+                                    'flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1.5 text-[10px] font-bold leading-none tabular-nums text-white',
+                                    sidebarCollapsed && 'lg:hidden'
+                                  )}
+                                  aria-label={`${repliedChats} ${repliedChats === 1 ? 'customer has' : 'customers have'} replied in a chat you took over`}
+                                >
+                                  {repliedChats > 99 ? '99+' : repliedChats}
+                                </span>
+                              )}
+                              {item.href === '/inbox' && repliedChats === 0 && (
                                 <span
                                   className={cn(
                                     'h-2 w-2 shrink-0 rounded-full',
