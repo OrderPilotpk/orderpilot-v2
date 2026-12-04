@@ -22,6 +22,7 @@ class Conversation extends Model
         'status',
         'handling_mode',
         'ai_status',
+        'human_last_activity_at',
         'unread_count',
         'last_message_preview',
         'last_message_at',
@@ -40,6 +41,7 @@ class Conversation extends Model
         return [
             'unread_count' => 'integer',
             'last_message_at' => 'datetime',
+            'human_last_activity_at' => 'datetime',
             'pinned_at' => 'datetime',
             'archived_at' => 'datetime',
             'blocked_at' => 'datetime',

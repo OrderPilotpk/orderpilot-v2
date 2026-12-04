@@ -27,6 +27,8 @@ import { cn } from "@/lib/utils"
 import { useFocusReturn } from "@/lib/focus"
 import { onlineOrderingPausedMessage, type OnlineOrdering } from "@/lib/onlineOrdering"
 import type { StorefrontDeliveryZone } from "@/lib/api"
+import { suggestForCart } from "./mealSuggestions"
+import { SCROLL_SPY_CLICK_LOCK_MS, SCROLL_SPY_TOLERANCE, barScrollLeftFor, pickActiveCategory } from "./categoryScrollSpy"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
 type MobileMenuTab = "menu" | "deals" | "cart"
@@ -611,6 +613,8 @@ export function CustomerMenuPage({
     [categories, products],
   )
   const [activeCategoryId, setActiveCategoryId] = useState(menuCategories[0]?.id ?? "")
+  // After a click on a category the page scrolls there by itself; until it arrives the scroll-spy must not flip through the categories on the way.
+  const clickScrollRef = useRef<{ id: string } | null>(null)
   const categoriesRef = useRef<HTMLDivElement>(null)
   const dealsRef = useRef<HTMLDivElement>(null)
   // The deal arrows only make sense when the deals do not all fit in the row.
@@ -671,6 +675,72 @@ export function CustomerMenuPage({
       resizeObserver?.disconnect()
     }
   }, [barCategoryKey])
+
+  // The category bar follows the page: the category being read is the active one, on every screen size (side list on a wide screen, bar
+  // across the top on a phone).
+  useEffect(() => {
+    const categoryIds = barCategoryKey === "" ? [] : barCategoryKey.split(",")
+    if (categoryIds.length === 0) return
+
+    let frame = 0
+
+    const update = () => {
+      frame = 0
+      const sections = categoryIds
+        .map((id) => ({ id, element: document.getElementById(`menu-category-${id}`) }))
+        .filter((entry): entry is { id: string; element: HTMLElement } => entry.element !== null)
+      if (sections.length === 0) return
+
+      const offset = Number.parseFloat(window.getComputedStyle(sections[0].element).scrollMarginTop) || 160
+      const tops = sections.map(({ id, element }) => ({ id, top: element.getBoundingClientRect().top }))
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+
+      const lock = clickScrollRef.current
+      if (lock) {
+        const target = tops.find((section) => section.id === lock.id)
+        const arrived = !target || Math.abs(target.top - offset) <= SCROLL_SPY_TOLERANCE || atBottom
+        if (arrived) clickScrollRef.current = null
+        else return
+      }
+
+      const next = pickActiveCategory(tops, offset, atBottom)
+      if (next) setActiveCategoryId((current) => (current === next ? current : next))
+    }
+
+    const schedule = () => {
+      if (frame === 0) frame = window.requestAnimationFrame(update)
+    }
+    // The customer took the scroll back (wheel, finger, keys): stop waiting for the click's scroll.
+    const takeOver = () => {
+      clickScrollRef.current = null
+    }
+
+    schedule()
+    window.addEventListener("scroll", schedule, { passive: true })
+    window.addEventListener("resize", schedule)
+    window.addEventListener("wheel", takeOver, { passive: true })
+    window.addEventListener("touchstart", takeOver, { passive: true })
+    window.addEventListener("keydown", takeOver)
+
+    return () => {
+      if (frame !== 0) window.cancelAnimationFrame(frame)
+      window.removeEventListener("scroll", schedule)
+      window.removeEventListener("resize", schedule)
+      window.removeEventListener("wheel", takeOver)
+      window.removeEventListener("touchstart", takeOver)
+      window.removeEventListener("keydown", takeOver)
+    }
+  }, [barCategoryKey])
+
+  // On a phone the bar scrolls sideways: keep the active category's button in view.
+  useEffect(() => {
+    const bar = categoriesRef.current
+    const button = bar?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!bar || !button) return
+
+    const left = barScrollLeftFor(button, bar)
+    if (left !== null) bar.scrollTo?.({ left, behavior: "smooth" })
+  }, [activeCategoryId, barCategoryKey])
 
   const dealCount = deals.length
   useEffect(() => {
@@ -745,10 +815,11 @@ export function CustomerMenuPage({
     }
   }, [detailsOpen])
 
-  // "Complete your meal": a few dishes that are not in the cart yet (shown only while the cart is open).
+  // "Complete your meal": what the cart is missing (bread with a karahi, fries or a drink with a burger ...), from the restaurant's own menu
+  // (shown only while the cart is open).
   const suggestions = useMemo(
-    () => (cartOpen ? products.filter((product) => !quantityByProduct.has(product.id) && !product.variants?.length).slice(0, 3) : []),
-    [cartOpen, products, quantityByProduct],
+    () => (cartOpen ? suggestForCart(products, categories, new Set(quantityByProduct.keys()), 3) : []),
+    [cartOpen, products, categories, quantityByProduct],
   )
 
   // The minus / trash on a dish's pill. A dish that is in the cart as several lines (two sizes, say) is edited in the cart.
@@ -765,6 +836,11 @@ export function CustomerMenuPage({
 
   function selectCategory(categoryId: string) {
     setActiveCategoryId(categoryId)
+    clickScrollRef.current = { id: categoryId }
+    // If the page never arrives (the customer scrolls away, the page is too short), stop waiting after a while.
+    window.setTimeout(() => {
+      if (clickScrollRef.current?.id === categoryId) clickScrollRef.current = null
+    }, SCROLL_SPY_CLICK_LOCK_MS)
     document.getElementById(`menu-category-${categoryId}`)?.scrollIntoView({ behavior: "smooth", block: "start" })
   }
 

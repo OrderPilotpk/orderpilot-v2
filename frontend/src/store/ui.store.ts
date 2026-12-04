@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 
 interface UIState {
+  /** The chat that is open on screen in the inbox ('' when none), so an alert about it is not shown on top of it. */
+  openInboxChatId: string;
+  setOpenInboxChatId: (id: string) => void;
   sidebarOpen: boolean;
   sidebarCollapsed: boolean;
   selectedOrderId: string | null;
@@ -49,6 +52,8 @@ function loadSidebarCollapsed(): boolean {
 }
 
 export const useUIStore = create<UIState>((set) => ({
+  openInboxChatId: '',
+  setOpenInboxChatId: (id) => set({ openInboxChatId: id }),
   sidebarOpen: false,
   sidebarCollapsed: loadSidebarCollapsed(),
   selectedOrderId: null,

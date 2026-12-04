@@ -67,6 +67,12 @@ describe('Broadcast', () => {
 });
 
 describe('Knowledge', () => {
+  it('does not repeat the delivery zones (they live in Settings) and points there instead', () => {
+    renderWith(<KnowledgePage />);
+
+    expect(screen.queryByText('delivery zones')).toBeNull();
+  });
+
   it('lists business details in sentence case with honest "Not set" values', () => {
     renderWith(<KnowledgePage />);
     expect(screen.getByRole('heading', { level: 1, name: 'Knowledge' })).toBeTruthy();

@@ -47,6 +47,27 @@ const PAYMENT_TONE: Record<PaymentBadge['tone'], { text: string; dot: string }> 
   slate: { text: 'text-ink-muted', dot: 'bg-ink-subtle' },
 };
 
+const stamp = (value?: string | null) => (value ? Date.parse(value) : NaN);
+
+/** True when `a` is a later time than `b` (a missing or unreadable time is never later). */
+export function isNewer(a?: string | null, b?: string | null): boolean {
+  const left = stamp(a);
+  const right = stamp(b);
+
+  return !Number.isNaN(left) && (Number.isNaN(right) || left > right);
+}
+
+/**
+ * The order to show: the full copy fetched for the drawer, unless the board's own list has a later one (then the later one, until the
+ * fetch catches up). Two copies with the same time: the full one.
+ */
+export function newestOrder<T extends { updatedAt?: string | null }>(fetched: T | undefined, listed: T | undefined): T | undefined {
+  if (!fetched) return listed;
+  if (!listed) return fetched;
+
+  return isNewer(listed.updatedAt, fetched.updatedAt) ? listed : fetched;
+}
+
 export function OrderDetailDrawer() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -90,10 +111,24 @@ export function OrderDetailDrawer() {
     queryKey: ['order', selectedOrderId],
     queryFn: () => (selectedOrderId ? ordersApi.getOrderById(selectedOrderId) : undefined),
     enabled: orderDetailOpen && Boolean(selectedOrderId),
+    // Never trust an earlier copy: ask again whenever the drawer opens, and every few seconds while it stays open (the board polls too).
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchInterval: orderDetailOpen ? 3000 : false,
   });
 
   const cachedOrder = orders.find((o) => o.id === selectedOrderId);
-  const order = freshOrder || cachedOrder;
+  const order = newestOrder(freshOrder, cachedOrder);
+
+  // The board already knows something newer (a receipt arrived, a status moved): fetch the full order again straight away.
+  const cachedStamp = cachedOrder?.updatedAt;
+  useEffect(() => {
+    if (!orderDetailOpen || !selectedOrderId || !cachedStamp) return;
+    if (!freshOrder || isNewer(cachedStamp, freshOrder.updatedAt)) {
+      void queryClient.invalidateQueries({ queryKey: ['order', selectedOrderId] });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cachedStamp, orderDetailOpen, selectedOrderId]);
 
   // Authenticated receipt blob fetch and object URL management
   useEffect(() => {

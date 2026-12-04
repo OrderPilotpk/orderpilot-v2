@@ -1,9 +1,9 @@
 import type { Order } from '../../types';
-import { deriveAlerts } from '../alerts/alertState';
+import { IDLE_REMINDER_MINUTES, IDLE_RETURN_MINUTES, deriveAlerts } from '../alerts/alertState';
 
 /** One thing on the Home action list. `to` is a route; the row's button says what pressing it does. */
 export interface HomeAction {
-  id: 'payments' | 'orders' | 'chats' | 'whatsapp';
+  id: 'payments' | 'orders' | 'chats' | 'quiet-chats' | 'whatsapp';
   label: string;
   detail: string;
   to: string;
@@ -17,11 +17,12 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * What the owner has to do right now, from the same server state the alert strip uses (deriveAlerts), plus the WhatsApp
  * connection. Only real items appear: nothing is listed with a count of zero, and an empty list means there is nothing to do.
  */
-export function buildHomeActions(orders: Order[], conversations: unknown[], whatsappConnected: boolean): HomeAction[] {
-  const alerts = deriveAlerts(orders, conversations as any[], new Set());
+export function buildHomeActions(orders: Order[], conversations: unknown[], whatsappConnected: boolean, nowMs: number = Date.now()): HomeAction[] {
+  const alerts = deriveAlerts(orders, conversations as any[], new Set(), nowMs);
   const payments = alerts.filter((a) => a.kind === 'payment').length;
   const fresh = alerts.filter((a) => a.kind === 'order').length;
-  const chats = alerts.filter((a) => a.kind === 'chat').length;
+  const chats = alerts.filter((a) => a.kind === 'chat' && a.reason === 'waiting').length;
+  const quiet = alerts.filter((a) => a.kind === 'chat' && a.reason === 'idle');
   const actions: HomeAction[] = [];
 
   if (!whatsappConnected) {
@@ -46,6 +47,15 @@ export function buildHomeActions(orders: Order[], conversations: unknown[], what
     actions.push({
       id: 'chats', tone: 'warning', label: `${plural(chats, 'customer is', 'customers are')} waiting for a person`,
       detail: 'The assistant handed these chats to you.', to: '/inbox', cta: 'Open inbox',
+    });
+  }
+  if (quiet.length > 0) {
+    const names = quiet.map((a) => (a.kind === 'chat' ? a.customerName : '')).filter(Boolean);
+    actions.push({
+      id: 'quiet-chats', tone: 'warning',
+      label: quiet.length === 1 ? `${names[0] || 'A customer'}'s chat is still with you` : `${quiet.length} chats are still with you`,
+      detail: `You took over and have not replied for ${IDLE_REMINDER_MINUTES} minutes or more. Reply, or hand the chat back to the assistant; after ${IDLE_RETURN_MINUTES} minutes the assistant takes it back by itself.`,
+      to: '/inbox', cta: 'Open inbox',
     });
   }
 

@@ -364,7 +364,7 @@ class ConversationService
             'ai_status' => 'normal',
             'last_message_preview' => Str::limit($content, 120),
             'last_message_at' => now(),
-        ]);
+        ] + ($senderType === 'operator' && $conversation->handling_mode === 'human' ? ['human_last_activity_at' => now()] : []));
 
         // Dispatch outbound sending job ONLY for real WhatsApp conversations
         if (! $conversation->isTest()) {
@@ -392,6 +392,7 @@ class ConversationService
         $conversation->update([
             'handling_mode' => 'human',
             'ai_status' => 'normal',
+            'human_last_activity_at' => now(),
         ]);
 
         $this->recordInternalEvent($conversation, 'Restaurant team took over this conversation');
@@ -406,9 +407,30 @@ class ConversationService
         $conversation->update([
             'handling_mode' => 'ai',
             'ai_status' => 'normal',
+            'human_last_activity_at' => null,
         ]);
 
         $this->recordInternalEvent($conversation, 'Restaurant team returned conversation to AI');
+
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    /**
+     * The team took this chat over and then went quiet: give it back to the assistant so the customer is not left without an
+     * answer. Only a chat the team took over (human mode, no open problem) is given back; a chat the assistant handed over that
+     * nobody has opened yet keeps waiting for a person (the command that calls this skips it).
+     */
+    public function returnIdleTakeoverToAi(Conversation $conversation, int $idleMinutes): Conversation
+    {
+        $conversation->update([
+            'handling_mode' => 'ai',
+            'ai_status' => 'normal',
+            'human_last_activity_at' => null,
+        ]);
+
+        $this->recordInternalEvent($conversation, "No reply from the restaurant team for {$idleMinutes} minutes: the assistant is answering this customer again");
 
         event(new ConversationUpdated($conversation));
 
@@ -419,6 +441,7 @@ class ConversationService
     {
         $conversation->update([
             'handling_mode' => 'ai_paused',
+            'human_last_activity_at' => null,
         ]);
 
         $this->recordInternalEvent($conversation, 'AI paused by restaurant team');
@@ -433,6 +456,7 @@ class ConversationService
         $conversation->update([
             'handling_mode' => 'ai',
             'ai_status' => 'normal',
+            'human_last_activity_at' => null,
         ]);
 
         $this->recordInternalEvent($conversation, 'AI resumed handling this conversation');
@@ -755,6 +779,7 @@ class ConversationService
             'isAiHandled' => $conv->handling_mode === 'ai',
             'isAiPaused' => $conv->handling_mode === 'ai_paused',
             'isTakeoverActive' => $conv->handling_mode === 'human',
+            'humanLastActivityAt' => $conv->handling_mode === 'human' ? $conv->human_last_activity_at?->toIso8601String() : null,
             'aiStatus' => $conv->ai_status ?? 'normal',
             'isPinned' => $conv->isPinned(),
             'pinnedAt' => $conv->pinned_at?->toIso8601String(),
