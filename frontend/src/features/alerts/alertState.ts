@@ -18,8 +18,11 @@ export interface ChatAlert {
   kind: 'chat';
   conversationId: string;
   customerName: string;
-  /** "waiting": the assistant handed the chat over and nobody has answered. "idle": the team took it over and has gone quiet. */
-  reason: 'waiting' | 'idle';
+  /**
+   * "waiting": the assistant handed the chat over and nobody has answered. "idle": the team took it over and has gone quiet.
+   * "reply": the team took it over and the customer has written back (an unread message), so the team must look.
+   */
+  reason: 'waiting' | 'idle' | 'reply';
   /** Minutes the team has been quiet (idle reminders only). */
   idleMinutes?: number;
 }
@@ -31,6 +34,14 @@ export const IDLE_RETURN_MINUTES = 30;
 
 /** What the owner dismissed: a waiting chat by its id, an idle reminder as "idle:" + id, so dismissing one never hides the other. */
 export const idleDismissKey = (conversationId: string) => `idle:${conversationId}`;
+
+/** A customer's reply in a chat the team has: one key per message, so the next message alerts again even after a dismissal. */
+export const replyAlertKey = (conversation: any) => `chat-reply:${conversation.id}:${conversation.lastMessageAt ?? conversation.unreadCount}`;
+
+/** The team has this chat and the customer wrote something nobody has read yet. */
+export function customerReplied(conversation: any): boolean {
+  return Boolean(conversation && staffHasChat(conversation) && !needsStaff(conversation) && Number(conversation.unreadCount) > 0);
+}
 
 export type AlertItem = OrderAlert | ChatAlert;
 
@@ -98,6 +109,12 @@ export function deriveAlerts(orders: Order[], conversations: any[], dismissedCha
       if (!dismissedChatIds.has(id)) {
         alerts.push({ key: `chat:${id}`, kind: 'chat', conversationId: id, customerName: chatName(conversation), reason: 'waiting' });
       }
+      continue;
+    }
+
+    if (customerReplied(conversation)) {
+      const key = replyAlertKey(conversation);
+      if (!dismissedChatIds.has(key)) alerts.push({ key, kind: 'chat', conversationId: id, customerName: chatName(conversation), reason: 'reply' });
       continue;
     }
 
