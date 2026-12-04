@@ -413,6 +413,6 @@ describe('App-wide small fixes', () => {
     expect(read('../index.css')).toMatch(/input\[type="checkbox"\][\s\S]*?accent-color: var\(--accent\)/);
   });
   it('the sign-in logo is large enough to read', () => {
-    expect(read('../features/auth/AuthShell.tsx')).toMatch(/logo\.png" alt="OrderPilot" className="h-14/);
+    expect(read('../features/auth/AuthShell.tsx')).toMatch(/<BrandLogo className="h-14/);
   });
 });

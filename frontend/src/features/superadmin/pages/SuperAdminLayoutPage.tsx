@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { AdminSidebar } from '../components/AdminSidebar';
 import { Menu, X } from 'lucide-react';
 import { useAdminNotifications } from '../../../hooks/useAdminNotifications';
+import { BrandLogo } from '../../../components/shared/BrandLogo';
 
 export function SuperAdminLayoutPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -39,7 +40,7 @@ export function SuperAdminLayoutPage() {
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
-          <img src="/brand/logo.png" alt="OrderPilot" className="h-7 w-auto object-contain" />
+          <BrandLogo className="h-7 w-auto" />
           <span className="text-xs font-medium text-ink-muted">Super admin</span>
         </header>
 
