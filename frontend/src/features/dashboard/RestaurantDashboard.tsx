@@ -13,6 +13,7 @@ import { Button } from '../../components/ui/button';
 import { cn, formatPKR, timeAgo } from '../../lib/utils';
 import { StatusLabel } from '../orders/orderStatusUi';
 import { buildHomeActions, changeNote } from './homeModel';
+import { dismissChatKeys, useDismissedChats } from '../alerts/dismissedChats';
 import { GoLiveChecklist } from './GoLiveChecklist';
 import { StoreLinkCard } from './StoreLinkCard';
 import { useGoLive } from './useGoLive';
@@ -99,15 +100,16 @@ export function RestaurantDashboard() {
     return () => clearInterval(timer);
   }, []);
 
+  const dismissedChats = useDismissedChats();
   const actions = useMemo(() => {
-    const raw = buildHomeActions(orders, inboxConversations as unknown[], Boolean(currentWorkspace?.whatsappConnected), Date.now());
+    const raw = buildHomeActions(orders, inboxConversations as unknown[], Boolean(currentWorkspace?.whatsappConnected), Date.now(), dismissedChats);
     // Inside AppShell, if the setup checklist's current step is already "Connect WhatsApp", don't repeat a second WhatsApp CTA right below it.
     if (inAppShell && goLive.visible && goLive.summary.next?.id === 'whatsapp') {
       return raw.filter((action) => action.id !== 'whatsapp');
     }
     return raw;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders, inboxConversations, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
+  }, [orders, inboxConversations, dismissedChats, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
 
   const ordersToday = analytics?.orders_today?.count ?? analytics?.ordersTodayData?.count ?? analytics?.ordersToday ?? 0;
   const ordersChange = analytics?.orders_today?.change_pct ?? analytics?.ordersTodayData?.changePct ?? analytics?.ordersChangePct ?? null;
@@ -169,7 +171,12 @@ export function RestaurantDashboard() {
                     <p className="text-sm text-ink-muted">{action.detail}</p>
                   </div>
                 </div>
-                <Button variant={index === 0 ? 'default' : 'outline'} onClick={() => navigate(action.to)} className="shrink-0">{action.cta}</Button>
+                <div className="flex shrink-0 gap-2">
+                  {action.dismissKeys && action.dismissKeys.length > 0 && (
+                    <Button variant="ghost" onClick={() => dismissChatKeys(action.dismissKeys ?? [])}>Dismiss</Button>
+                  )}
+                  <Button variant={index === 0 ? 'default' : 'outline'} onClick={() => navigate(action.to)}>{action.cta}</Button>
+                </div>
               </li>
             ))}
           </ul>
