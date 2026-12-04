@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils"
 import { useFocusReturn } from "@/lib/focus"
 import { onlineOrderingPausedMessage, type OnlineOrdering } from "@/lib/onlineOrdering"
 import type { StorefrontDeliveryZone } from "@/lib/api"
+import { suggestForCart } from "./mealSuggestions"
 import { SCROLL_SPY_CLICK_LOCK_MS, SCROLL_SPY_TOLERANCE, barScrollLeftFor, pickActiveCategory } from "./categoryScrollSpy"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
@@ -814,10 +815,11 @@ export function CustomerMenuPage({
     }
   }, [detailsOpen])
 
-  // "Complete your meal": a few dishes that are not in the cart yet (shown only while the cart is open).
+  // "Complete your meal": what the cart is missing (bread with a karahi, fries or a drink with a burger ...), from the restaurant's own menu
+  // (shown only while the cart is open).
   const suggestions = useMemo(
-    () => (cartOpen ? products.filter((product) => !quantityByProduct.has(product.id) && !product.variants?.length).slice(0, 3) : []),
-    [cartOpen, products, quantityByProduct],
+    () => (cartOpen ? suggestForCart(products, categories, new Set(quantityByProduct.keys()), 3) : []),
+    [cartOpen, products, categories, quantityByProduct],
   )
 
   // The minus / trash on a dish's pill. A dish that is in the cart as several lines (two sizes, say) is edited in the cart.
