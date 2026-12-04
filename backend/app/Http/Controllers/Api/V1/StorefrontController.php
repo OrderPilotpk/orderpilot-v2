@@ -158,12 +158,14 @@ class StorefrontController extends Controller
         // 2-4. Categories, products and deals come from the shared menu cache; a menu change refreshes it.
         $catalog = MenuCache::remember($business->id, 'storefront', fn () => $this->buildMenuCatalog($business));
 
+        // The menu is public and the same for everybody, so a browser may reuse it for a few seconds (back button, reload). Orders are
+        // always checked on the server, so a menu that is 15 seconds old can never place a wrong order.
         return ApiResponse::success([
             'restaurant' => $restaurant,
             'categories' => $catalog['categories'],
             'products' => $catalog['products'],
             'deals' => $catalog['deals'],
-        ]);
+        ])->header('Cache-Control', 'public, max-age=15');
     }
 
     /**
