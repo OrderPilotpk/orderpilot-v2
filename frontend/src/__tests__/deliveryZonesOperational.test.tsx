@@ -180,7 +180,7 @@ describe('Knowledge stays premium', () => {
     expect(screen.queryByText(/Premium access is paused/)).toBeNull();
   });
 
-  it('keeps working for an entitled restaurant: knowledge hooks run and the shared zone editor is still on the page', async () => {
+  it('keeps working for an entitled restaurant: knowledge hooks run, and the zone editor is not repeated here (it lives in Settings)', async () => {
     knowledgeHook.mockImplementation(() => ({
       faqs: [], createFAQ: vi.fn(), updateFAQ: vi.fn(), deleteFAQ: vi.fn(), sources: [], syncWebsite: vi.fn(), isSyncingWebsite: false,
       resyncSource: vi.fn(), deleteSource: vi.fn(), faqsError: null, sourcesError: null, isLoadingFaqs: false, isLoadingSources: false,
@@ -189,8 +189,9 @@ describe('Knowledge stays premium', () => {
     open('owner', base, ALL, funded);
     wrap(<PremiumFeatureGuard feature="knowledge_faqs"><KnowledgePage /></PremiumFeatureGuard>);
 
-    expect(await screen.findByText(/Delivery zones and area rates \(2\)/)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Knowledge' })).toBeTruthy();
     expect(knowledgeHook).toHaveBeenCalled();
+    expect(screen.queryByText(/Delivery zones and area rates/)).toBeNull();
   });
 });
 

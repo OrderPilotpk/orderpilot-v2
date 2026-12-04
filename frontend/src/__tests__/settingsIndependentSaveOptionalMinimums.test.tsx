@@ -6,7 +6,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { toast } from 'sonner';
 import { workspaceApi } from '../api/workspace.api';
 import { SettingsPage } from '../features/settings/SettingsPage';
-import { KnowledgePage } from '../features/knowledge/KnowledgePage';
+import { DeliveryZonesManager } from '../features/settings/components/DeliveryZonesManager';
 import { useWorkspaceStore } from '../store/workspace.store';
 
 vi.mock('sonner', () => ({
@@ -138,9 +138,9 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
     cleanup();
   });
 
-  describe('Delivery Zone Modal Interactions (KnowledgePage)', () => {
+  describe('Delivery Zone Modal Interactions (the editor shown in Settings)', () => {
     it('1. Clear zone fee blocks submission and displays error', async () => {
-      renderWithProviders(<KnowledgePage />);
+      renderWithProviders(<DeliveryZonesManager />);
 
       await waitFor(() => {
         expect(screen.getByText('Delivery zones and area rates (0)')).toBeDefined();
@@ -174,7 +174,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
         deliveryZones: [{ id: 'z1', name: 'Free Zone', keywords: ['free'], fee: 0, min_order: null }],
       });
 
-      renderWithProviders(<KnowledgePage />);
+      renderWithProviders(<DeliveryZonesManager />);
 
       await waitFor(() => {
         expect(screen.getByText('Delivery zones and area rates (0)')).toBeDefined();
@@ -216,7 +216,7 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
         deliveryZones: [{ id: 'z1', name: 'Gulberg', keywords: [], fee: 100, min_order: null }],
       });
 
-      renderWithProviders(<KnowledgePage />);
+      renderWithProviders(<DeliveryZonesManager />);
 
       await waitFor(() => {
         expect(screen.getByText('Delivery zones and area rates (0)')).toBeDefined();

@@ -1394,6 +1394,8 @@ function StoreApp() {
               deliveryZones={deliveryZones}
               onDeliveryAreaChange={setDeliveryArea}
               onFulfillmentModeChange={chooseFulfillmentMode}
+              deliveryEnabled={storeCatalog?.restaurant.deliveryEnabled ?? true}
+              pickupEnabled={storeCatalog?.restaurant.takeawayEnabled ?? true}
               draftSlug={isDineInMode || isSessionOrdering ? undefined : currentSlug}
               orderError={orderError}
               onDismissOrderError={() => setOrderError(null)}
