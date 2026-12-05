@@ -46,7 +46,7 @@ export const whatsappApi = {
       lastSeenAt: d.last_seen_at,
       lastError: d.last_error,
       features: d.features || {
-        baileys_gateway: true,
+        baileys_gateway: false,
         meta_cloud_api: true,
       },
     };

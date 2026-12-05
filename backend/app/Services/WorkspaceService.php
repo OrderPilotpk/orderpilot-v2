@@ -147,7 +147,7 @@ class WorkspaceService
                 'table_ordering' => $entitlements['table_ordering']->allowed(),
             ],
             // The same decisions with their state (core / trial / paid_addon / not_purchased / administratively_denied / unavailable).
-            'entitlements' => array_map(fn ($e) => $e->toArray(), $entitlements),
+            'entitlements' => array_map(fn ($e) => $e->toArray(), $resolver->visibleTo($business)),
             // Phase 7: the commercial access dimension (healthy / grace / paused); display only, enforced in Laravel.
             'commercial_access' => app(\App\Domain\CommercialBilling\Access\CommercialAccessLifecycle::class)->decide($business)->toOwnerArray(),
             'role' => $membership?->role->value ?? 'operator',

@@ -520,7 +520,7 @@ class SuperAdminController extends Controller
             [
                 'featureKey' => 'baileys_gateway',
                 'featureName' => 'Direct WhatsApp QR Connection',
-                'description' => 'Direct QR scan connection for personal or business numbers without developer setup.',
+                'description' => 'OFF by default (Meta is the default connection). Switch on only for a restaurant you approved: it then sees the QR option. Unofficial, so the number can be banned by WhatsApp.',
             ],
             [
                 'featureKey' => 'meta_cloud_api',
