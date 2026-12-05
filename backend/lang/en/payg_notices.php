@@ -53,6 +53,17 @@ return [
     'access_scope' => 'This notice describes your public ordering access policy. New paid WhatsApp AI orders are checked separately against your wallet funds.',
 
     /*
+    | WHATSAPP connection notice (email only). PROVISIONAL wording, reachable only while COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED is on
+    | (off by default) and the notification mode is on. The data cannot tell a deliberate disconnect from a lost connection, so the
+    | last sentence says so. It describes WhatsApp only; web and QR ordering are never mentioned.
+    */
+    'subject_whatsapp_disconnected' => 'Your WhatsApp is disconnected from OrderPilot',
+    'whatsapp_disconnected' => 'The WhatsApp connection of :business was disconnected on :at and has not been reconnected since.',
+    'whatsapp_disconnected_no_time' => 'The WhatsApp connection of :business is disconnected.',
+    'whatsapp_disconnected_effect' => 'While it is disconnected, OrderPilot cannot receive or answer customer messages on WhatsApp.',
+    'whatsapp_disconnected_action' => 'To reconnect, open Settings and connect WhatsApp again. If you disconnected it on purpose, you can ignore this email.',
+
+    /*
     | META service-message allowance notices (decision D9). PROVISIONAL wording, reachable only while COMMERCIAL_PAYG_META_NOTICES_ENABLED is
     | on (off by default) and the notification mode is on. It never states an exact Meta billing figure, a charge, an invoice, a service stop
     | or a rate; current-period usage is always incomplete and Meta's own billing records are authoritative.

@@ -33,7 +33,8 @@ name: Deploy Backend to AWS ECS (Staging)
 #   - STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE          : off | observe | on (unset means off). With on, the scheduler records trial
 #     notices and the worker sends them.
 #   - STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED : exactly true or false (unset means false). Needed for the e-mail itself.
-#   - STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED / STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED : exactly true or false (unset false).
+#   - STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED / STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED / STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED :
+#     exactly true or false (unset false). The last one e-mails the owners when their WhatsApp connection stays disconnected for 30 minutes.
 #
 # OPTIONAL REPOSITORY-LEVEL VARIABLE (WhatsApp message usage, staging API only):
 #   - STAGING_META_BILLING_CAPTURE_ENABLED : exactly 'true' or 'false'. Written to the staging API task definition as
@@ -131,6 +132,7 @@ jobs:
           STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED || 'false' }}
           STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED || 'false' }}
           STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED || 'false' }}
+          STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED || 'false' }}
         run: |
           echo "== VALIDATING STAGING SECRETS & VARIABLES PRESENCE =="
           test -n "$AWS_STAGING_ROLE_ARN" || { echo "::error::AWS_STAGING_ROLE_ARN repository secret is missing"; exit 1; }
@@ -203,7 +205,7 @@ jobs:
           case "$STAGING_META_BILLING_CAPTURE_ENABLED" in true|false) ;; *) echo "::error::STAGING_META_BILLING_CAPTURE_ENABLED must be exactly true or false (unset means false)."; exit 1 ;; esac
           # PAYG notice switches: plain variables, literal values only, unset means off.
           case "$STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE" in off|observe|on) ;; *) echo "::error::STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE must be off, observe or on (unset means off)."; exit 1 ;; esac
-          for v in STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED; do
+          for v in STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED; do
             case "${!v}" in true|false) ;; *) echo "::error::$v must be exactly true or false (unset means false)."; exit 1 ;; esac
           done
           {
@@ -218,6 +220,7 @@ jobs:
             echo "COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED=$STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED"
             echo "COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED=$STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED"
             echo "COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED=$STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED"
+            echo "COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED=$STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED"
           } >> "$GITHUB_ENV"
           echo "Agent rollout: $STAGING_AGENT_ROLLOUT_MODE, prompt caching: $STAGING_AI_BEDROCK_PROMPT_CACHING, pricing: $STAGING_AI_BEDROCK_PRICING_ENABLED"
           echo "Agent Kernel staging pilot: $AGENT_PILOT_MODE"
@@ -253,7 +256,7 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
-            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a}]')" \
+            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" --arg c "$COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a},{name:"COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED",value:$c}]')" \
             --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
             --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
@@ -350,7 +353,7 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
-            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a}]')" \
+            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" --arg c "$COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a},{name:"COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED",value:$c}]')" \
             --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
             --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
@@ -438,7 +441,7 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
-            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a}]')" \
+            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" --arg c "$COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a},{name:"COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED",value:$c}]')" \
             '
             def set_env($k; $v): if (any(.[]?; .name == $k)) then map(if .name == $k then .value = $v else . end) else . + [{"name": $k, "value": $v}] end;
             .family = $family |

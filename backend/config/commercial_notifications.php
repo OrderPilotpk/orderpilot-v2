@@ -46,6 +46,13 @@ return [
         'enabled' => filter_var(env('COMMERCIAL_PAYG_META_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'waba_timezones' => (array) (json_decode((string) env('COMMERCIAL_PAYG_META_WABA_TIMEZONES', '{}'), true) ?: []),
     ],
+    // WhatsApp connection notice (EMAIL ONLY): a connection that used to work and has stayed disconnected for `min_minutes`. OFF by default,
+    // independent of the mode and of the other switches. Wording is PROVISIONAL. `lookback_hours`: enabling never replays old disconnects.
+    'connection' => [
+        'enabled' => filter_var(env('COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'min_minutes' => 30,
+        'lookback_hours' => 24,
+    ],
     'completeness_days' => 7,
     'completeness_chunk' => 200,
 

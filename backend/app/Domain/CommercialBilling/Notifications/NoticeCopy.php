@@ -29,6 +29,9 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function subject(string $kind, array $facts = []): string
     {
+        if (in_array($kind, ConnectionNoticeDetector::KINDS, true)) {
+            return self::t('subject_whatsapp_disconnected');
+        }
         if (in_array($kind, MetaAllowanceNoticeDetector::KINDS, true)) {
             return self::t($kind === MetaAllowanceNoticeDetector::A100 ? 'subject_meta_100' : 'subject_meta_80');
         }
@@ -58,6 +61,17 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function body(string $kind, array $facts, string $businessName): string
     {
+        if (in_array($kind, ConnectionNoticeDetector::KINDS, true)) {
+            $at = isset($facts['disconnected_at'])
+                ? CarbonImmutable::parse($facts['disconnected_at'])->setTimezone((string) ($facts['timezone'] ?? 'UTC'))->format('j M Y, g:i a T')
+                : '';
+
+            return implode("\n\n", [
+                $at === '' ? self::t('whatsapp_disconnected_no_time', ['business' => $businessName]) : self::t('whatsapp_disconnected', ['business' => $businessName, 'at' => $at]),
+                self::t('whatsapp_disconnected_effect'),
+                self::t('whatsapp_disconnected_action'),
+            ]);
+        }
         if (in_array($kind, MetaAllowanceNoticeDetector::KINDS, true)) {
             $params = ['count' => (string) ($facts['observed_service_messages'] ?? ''), 'allowance' => (string) ($facts['allowance'] ?? '')];
 

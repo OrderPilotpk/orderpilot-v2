@@ -11,7 +11,7 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                     <td style="color: #ffffff; font-size: 20px; font-weight: 800; letter-spacing: -0.3px;">OrderPilot</td>
-                    <td align="right" style="color: #94a3b8; font-size: 13px;">{{ $businessName }}<br>Billing</td>
+                    <td align="right" style="color: #94a3b8; font-size: 13px;">{{ $businessName }}<br>{{ $section }}</td>
                 </tr>
             </table>
         </div>
@@ -28,7 +28,7 @@
             @endif
         </div>
         <div style="background: #f1f5f9; padding: 16px 28px; font-size: 12px; line-height: 1.5; color: #64748b;">
-            You are receiving this because you are an owner of {{ $businessName }} on OrderPilot. Billing notices are part of your account, so they cannot be switched off.
+            You are receiving this because you are an owner of {{ $businessName }} on OrderPilot. {{ $footer }}
         </div>
     </div>
 </body>

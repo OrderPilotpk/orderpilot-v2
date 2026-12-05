@@ -25,7 +25,7 @@ use Throwable;
  */
 final class PaygNotificationDeliveryService
 {
-    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet, private readonly AccessNoticeDetector $accessNotices, private readonly MetaAllowanceNoticeDetector $metaNotices) {}
+    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet, private readonly AccessNoticeDetector $accessNotices, private readonly MetaAllowanceNoticeDetector $metaNotices, private readonly ConnectionNoticeDetector $connectionNotices) {}
 
     /**
      * The sweeper's dispatch step: queues at most `batch` jobs for due pending email deliveries of `on` events. Each dispatch is
@@ -157,6 +157,10 @@ final class PaygNotificationDeliveryService
     public function staleReason(CommercialNotificationEvent $event, CarbonImmutable $now): ?string
     {
         $business = Business::withoutGlobalScopes()->find($event->business_id);
+        // The WhatsApp connection notice is not a billing notice: it applies to every approved, active restaurant, prepaid or not.
+        if ($business !== null && in_array($event->kind, ConnectionNoticeDetector::KINDS, true)) {
+            return $this->connectionNotices->stillRelevant($event, $business) ? null : 'condition_cleared';
+        }
         if ($business === null || ! $this->access->isPrepaid($business) || ($business->approval_status ?? 'approved') !== 'approved' || ! $business->is_active) {
             return 'condition_cleared';
         }

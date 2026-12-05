@@ -40,6 +40,8 @@ name: Deploy Backend to AWS ECS Fargate
 #   - PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED : true | false  (default false). Grace / paused / recovered notices (provisional wording).
 #   - PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED   : true | false  (default false). Meta free-message allowance notices; also needs
 #                                                   COMMERCIAL_PAYG_META_WABA_TIMEZONES, which this workflow does not set.
+#   - PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED : true | false  (default false). E-mail to the verified owners when their WhatsApp
+#                                                   connection has stayed disconnected for 30 minutes (email only; provisional wording).
 #   - PROD_SUPERADMIN_2FA_REQUIRED                : true | false  (default true; do not set false in production)
 #   - PROD_REGISTRATION_AUTO_APPROVE              : true | false  (default false). true approves a new restaurant by itself when its
 #                                                   owner verifies the e-mail address (same approval and trial as a SuperAdmin gives).
@@ -323,6 +325,7 @@ jobs:
           PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED || 'false' }}
           PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED || 'false' }}
           PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED || 'false' }}
+          PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED || 'false' }}
           PROD_SUPERADMIN_2FA_REQUIRED: ${{ vars.PROD_SUPERADMIN_2FA_REQUIRED || 'true' }}
           PROD_REGISTRATION_AUTO_APPROVE: ${{ vars.PROD_REGISTRATION_AUTO_APPROVE || 'false' }}
           PROD_STOREFRONT_BASE_DOMAIN: ${{ vars.PROD_STOREFRONT_BASE_DOMAIN || 'orderpilot.pk' }}
@@ -359,6 +362,7 @@ jobs:
           require_enum PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" true false
           require_enum PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" true false
           require_enum PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED" true false
+          require_enum PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" true false
           require_enum PROD_SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED" true false
           require_enum PROD_REGISTRATION_AUTO_APPROVE "$PROD_REGISTRATION_AUTO_APPROVE" true false
           require_enum PROD_META_BILLING_CAPTURE_ENABLED "$PROD_META_BILLING_CAPTURE_ENABLED" true false
@@ -402,6 +406,7 @@ jobs:
           add COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED"
           add COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED"
           add COMMERCIAL_PAYG_META_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED"
+          add COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED"
           add SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED"
           add REGISTRATION_AUTO_APPROVE "$PROD_REGISTRATION_AUTO_APPROVE"
           add STOREFRONT_BASE_DOMAIN "$PROD_STOREFRONT_BASE_DOMAIN"

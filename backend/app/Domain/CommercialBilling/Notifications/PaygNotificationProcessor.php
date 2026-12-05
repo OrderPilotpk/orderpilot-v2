@@ -25,6 +25,7 @@ final class PaygNotificationProcessor
         private readonly WalletNoticeDetector $wallet,
         private readonly AccessNoticeDetector $access,
         private readonly MetaAllowanceNoticeDetector $meta,
+        private readonly ConnectionNoticeDetector $connection,
     ) {}
 
     /** @return array<string, mixed> */
@@ -32,7 +33,7 @@ final class PaygNotificationProcessor
     {
         $now ??= CarbonImmutable::now();
         $mode = NotificationMode::current();
-        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0, 'access_events' => 0, 'meta_events' => 0];
+        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0, 'access_events' => 0, 'meta_events' => 0, 'connection_events' => 0];
         if ($mode === 'off') {
             return $stats;
         }
@@ -107,6 +108,20 @@ final class PaygNotificationProcessor
             } catch (Throwable $e) {
                 $stats['failed_businesses']++;
                 Log::error('PAYG Meta allowance notification detection failed.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+            }
+        }
+
+        // WhatsApp connection notices (email only): one event per disconnect episode, read-only.
+        if (ConnectionNoticeDetector::enabled()) {
+            try {
+                foreach ($this->connection->detect($now) as $draft) {
+                    if ($this->recorder->record($draft) !== null) {
+                        $stats['connection_events']++;
+                    }
+                }
+            } catch (Throwable $e) {
+                $stats['failed_businesses']++;
+                Log::error('WhatsApp connection notification detection failed.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
             }
         }
 
