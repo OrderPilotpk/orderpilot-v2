@@ -1,0 +1,64 @@
+{
+  "family": "orderpilot-whatsapp-gateway-staging",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole",
+  "taskRoleArn": "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole",
+  "volumes": [
+    {
+      "name": "gateway-sessions",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-0bf43ba877c2189d5",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "fsap-0c48e0366e5da2d73",
+          "iam": "DISABLED"
+        }
+      }
+    }
+  ],
+  "containerDefinitions": [
+    {
+      "name": "orderpilot-whatsapp-gateway",
+      "image": "074494041605.dkr.ecr.ap-south-1.amazonaws.com/orderpilot-whatsapp-gateway:IMAGE_TAG",
+      "essential": true,
+      "stopTimeout": 30,
+      "portMappings": [{ "containerPort": 3001, "protocol": "tcp" }],
+      "environment": [
+        { "name": "PORT", "value": "3001" },
+        { "name": "SESSIONS_DIR", "value": "./sessions" },
+        { "name": "LOG_LEVEL", "value": "info" },
+        {
+          "name": "LARAVEL_WEBHOOK_URL",
+          "value": "http://api-staging.orderpilot.internal:8080/api/internal/v1/whatsapp/events"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "GATEWAY_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:ap-south-1:074494041605:secret:staging/orderpilot/backend-nvQGb7:GATEWAY_SECRET::"
+        }
+      ],
+      "mountPoints": [
+        { "sourceVolume": "gateway-sessions", "containerPath": "/app/sessions", "readOnly": false }
+      ],
+      "healthCheck": {
+        "command": ["CMD-SHELL", "curl -f http://localhost:3001/internal/health || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 20
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/orderpilot-whatsapp-gateway-staging",
+          "awslogs-region": "ap-south-1",
+          "awslogs-stream-prefix": "gateway"
+        }
+      }
+    }
+  ]
+}
