@@ -38,6 +38,7 @@ class ResetPasswordMail extends Mailable implements ShouldQueue
     {
         return new Envelope(
             subject: 'Reset your OrderPilot password',
+            replyTo: [new \Illuminate\Mail\Mailables\Address((string) config('commercial_notifications.support_email'), 'OrderPilot Support')],
         );
     }
 

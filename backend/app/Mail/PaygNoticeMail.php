@@ -23,7 +23,7 @@ class PaygNoticeMail extends Mailable
     public function envelope(): Envelope
     {
         // The restaurant name first, so an owner with several restaurants knows at once which one this is about.
-        return new Envelope(subject: $this->businessName.': '.NoticeCopy::subject($this->kind, $this->facts));
+        return new Envelope(subject: $this->businessName.': '.NoticeCopy::subject($this->kind, $this->facts), replyTo: [new \Illuminate\Mail\Mailables\Address((string) config('commercial_notifications.support_email'), 'OrderPilot Support')]);
     }
 
     public function content(): Content
