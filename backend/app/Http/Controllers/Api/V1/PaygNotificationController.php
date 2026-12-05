@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Notifications\ConnectionNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
 use App\Domain\CommercialBilling\Notifications\NoticeKinds;
 use App\Domain\CommercialBilling\Notifications\NotificationMode;
@@ -38,6 +39,8 @@ class PaygNotificationController extends Controller
             // notice (D12) is never listed on its own.
             ->when(NoticeKinds::disabled() !== [], fn ($q) => $q->whereNotIn('kind', NoticeKinds::disabled()))
             ->whereNull('facts->combined_into')
+            // The WhatsApp connection notice is email only: it is not a billing notice and is never listed in the billing panel.
+            ->whereNotIn('kind', ConnectionNoticeDetector::KINDS)
             ->orderByDesc('occurred_at')->limit(50)->get();
 
         return ApiResponse::success($events->map(fn (CommercialNotificationEvent $e) => [

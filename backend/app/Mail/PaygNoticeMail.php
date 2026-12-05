@@ -2,6 +2,7 @@
 
 namespace App\Mail;
 
+use App\Domain\CommercialBilling\Notifications\ConnectionNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
 use App\Services\AuthService;
 use Illuminate\Mail\Mailable;
@@ -28,18 +29,25 @@ class PaygNoticeMail extends Mailable
     public function content(): Content
     {
         $body = NoticeCopy::body($this->kind, $this->facts, $this->businessName);
-        $billingUrl = rtrim(app(AuthService::class)->resolveFrontendUrl(), '/').'/billing';
+        // A connection notice sends the owner to Settings (where WhatsApp is connected); every other notice goes to Wallet & Billing.
+        $connection = in_array($this->kind, ConnectionNoticeDetector::KINDS, true);
+        $label = $connection ? 'Open Settings' : 'Open Wallet & Billing';
+        $billingUrl = rtrim(app(AuthService::class)->resolveFrontendUrl(), '/').($connection ? '/settings' : '/billing');
 
         return new Content(
             view: 'mail.notice',
             text: 'mail.plain',
             with: [
                 // The plain-text part: the same words, and the link written out.
-                'body' => $body."\n\nOpen Wallet & Billing: ".$billingUrl,
+                'body' => $body."\n\n".$label.': '.$billingUrl,
                 'heading' => NoticeCopy::subject($this->kind, $this->facts),
                 'paragraphs' => array_values(array_filter(array_map('trim', explode("\n\n", $body)), fn (string $p) => $p !== '')),
                 'businessName' => $this->businessName,
-                'buttonLabel' => 'Open Wallet & Billing',
+                'buttonLabel' => $label,
+                'section' => $connection ? 'WhatsApp' : 'Billing',
+                'footer' => $connection
+                    ? 'Connection notices are part of your account, so they cannot be switched off.'
+                    : 'Billing notices are part of your account, so they cannot be switched off.',
                 'buttonUrl' => $billingUrl,
             ],
         );
