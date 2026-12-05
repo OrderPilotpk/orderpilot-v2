@@ -4,20 +4,29 @@ namespace App\Mail;
 
 use App\Services\AuthService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
-class ResetPasswordMail extends Mailable
+class ResetPasswordMail extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
+
+    /** Sent by the queue worker, never inside the web request; three tries, a pause between them, and only after the database commit. */
+    public int $tries = 3;
+
+    /** @var list<int> */
+    public array $backoff = [30, 120];
 
     public function __construct(
         public string $resetCode,
         public string $userName,
         public string $userEmail = ''
-    ) {}
+    ) {
+        $this->afterCommit = true;
+    }
 
     public function envelope(): Envelope
     {

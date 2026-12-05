@@ -5,20 +5,29 @@ namespace App\Mail;
 use App\Models\User;
 use App\Services\AuthService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
 /** The sign-up verification e-mail, in the centered auth layout (mail.auth, with the mascot) plus a plain-text part. */
-class VerifyEmailMail extends Mailable
+class VerifyEmailMail extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
+
+    /** Sent by the queue worker, never inside the web request; three tries, a pause between them, and only after the database commit. */
+    public int $tries = 3;
+
+    /** @var list<int> */
+    public array $backoff = [30, 120];
 
     public function __construct(
         public User $user,
         public string $verificationUrl
-    ) {}
+    ) {
+        $this->afterCommit = true;
+    }
 
     public function envelope(): Envelope
     {
