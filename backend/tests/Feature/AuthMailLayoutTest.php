@@ -16,7 +16,7 @@ class AuthMailLayoutTest extends TestCase
         $user = new User(['name' => 'Ebad Khan', 'email' => 'ebad@example.com']);
         $mail = new VerifyEmailMail($user, 'https://app.example.com/verify-email?id=1&signature=abc');
 
-        $mail->assertHasSubject('Verify your OrderPilot email address');
+        $mail->assertHasSubject('Verify your email to finish setting up OrderPilot');
         $html = $mail->render();
         $this->assertMatchesRegularExpression('#<img src="https?://[^"]+/brand/mascot\.png" alt="OrderPilot"#', $html);
         $this->assertStringNotContainsString('/brand/logo.png', $html, 'the auth mails carry the mascot, not the wide logo');
@@ -25,7 +25,17 @@ class AuthMailLayoutTest extends TestCase
         $this->assertStringContainsString('someone signed up for OrderPilot with this email address', $html);
         $this->assertStringNotContainsString('linear-gradient', $html, 'the old dark header is gone');
         $mail->assertSeeInText('Hi Ebad Khan,');
-        $mail->assertSeeInText('Verify your email address: https://app.example.com/verify-email?id=1&signature=abc');
+        $mail->assertSeeInText('Verify email address: https://app.example.com/verify-email?id=1&signature=abc');
+    }
+
+    public function test_the_verification_mail_names_the_restaurant_in_the_text_not_the_subject(): void
+    {
+        $user = new User(['name' => 'Ebad Khan', 'email' => 'ebad@example.com']);
+        $mail = new VerifyEmailMail($user, 'https://app.example.com/verify-email?id=1', 'Burger Hub');
+
+        $mail->assertHasSubject('Verify your email to finish setting up OrderPilot');
+        $mail->assertSeeInHtml('Thanks for signing up Burger Hub on OrderPilot');
+        $mail->assertSeeInHtml('Hi Ebad Khan,');
     }
 
     public function test_the_reset_mail_has_the_code_the_button_and_the_validity(): void

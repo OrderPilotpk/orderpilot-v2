@@ -148,7 +148,10 @@ class AuthService
 
         $verificationUrl = "{$frontendBaseUrl}/verify-email?id={$user->id}&hash={$hash}&expires={$expires}&signature={$signature}";
 
-        Mail::to($user->email)->queue(new VerifyEmailMail($user, $verificationUrl));
+        $businessId = BusinessMember::withoutGlobalScopes()->where('user_id', $user->id)->orderBy('created_at')->value('business_id');
+        $businessName = $businessId ? Business::withoutGlobalScopes()->whereKey($businessId)->value('name') : null;
+
+        Mail::to($user->email)->queue(new VerifyEmailMail($user, $verificationUrl, $businessName !== null ? (string) $businessName : null));
     }
 
     public function resolveFrontendUrl(): string
