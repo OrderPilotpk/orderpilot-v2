@@ -68,11 +68,11 @@ return [
     | on (off by default) and the notification mode is on. It never states an exact Meta billing figure, a charge, an invoice, a service stop
     | or a rate; current-period usage is always incomplete and Meta's own billing records are authoritative.
     */
-    'subject_meta_80' => 'Your WhatsApp service messages are approaching the monthly reference allowance',
-    'subject_meta_100' => 'Your WhatsApp service messages reached the monthly reference allowance',
-    'meta_80' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number during the current billing period. This is approximately 80% of the configured monthly reference allowance (:allowance). Figures for the current period are incomplete and can change as Meta sends later status updates. Meta\'s own billing records are authoritative.',
-    'meta_100' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number during the current billing period. The observed count reached the configured monthly reference limit (:allowance). Figures for the current period are incomplete and can change as Meta sends later status updates. Meta\'s own billing records are authoritative.',
-    'meta_scope' => 'This notice is informational. It does not state a charge or an invoice, and it does not mean that WhatsApp service has stopped.',
+    'subject_meta_80' => 'Your free WhatsApp messages are running out: add a payment method on Meta',
+    'subject_meta_100' => 'Your free WhatsApp messages are used up: add a payment method on Meta',
+    'meta_80' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number this month. That is about 80% of the :allowance free service messages Meta gives each number every month. After the free messages, Meta charges for each message and can stop delivering your replies and order updates if no payment method is on file.',
+    'meta_100' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number this month, which reaches the :allowance free service messages Meta gives each number every month. From here Meta charges for each message and can stop delivering your replies and order updates if no payment method is on file.',
+    'meta_scope' => 'You add the payment method yourself, on the Meta website, in the billing settings of your WhatsApp account. OrderPilot cannot see whether you already did, and these charges are paid to Meta, never from your OrderPilot wallet. Counts for the current month can still change slightly as Meta sends later status updates.',
 
     'scope' => 'This notice is about paid WhatsApp AI orders only. It does not describe QR or web ordering.',
 ];

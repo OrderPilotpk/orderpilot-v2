@@ -8,6 +8,7 @@ import { MobileBottomNav } from './MobileBottomNav';
 import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
 import { OrderAlertCenter } from '../../features/alerts/OrderAlertCenter';
 import { WhatsAppReconnectBanner } from './WhatsAppReconnectBanner';
+import { MetaPaymentBanner } from './MetaPaymentBanner';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useUIStore } from '../../store/ui.store';
 import { getVerticalConfig } from '../../verticals/registry';
@@ -239,6 +240,7 @@ export function AppShell() {
         )}
         <Topbar />
         <WhatsAppReconnectBanner />
+        <MetaPaymentBanner />
         <main
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}

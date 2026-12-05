@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Notifications;
 
+use App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\TrialNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\WalletNoticeDetector;
 use App\Mail\PaygNoticeMail;
@@ -49,6 +50,16 @@ class PaygNoticeMailLayoutTest extends TestCase
         $this->assertStringContainsString('mailto:contact@orderpilot.pk', $html);
         $withoutDate = new PaygNoticeMail(WalletNoticeDetector::INSUFFICIENT, ['timezone' => 'Asia/Karachi'], 'Turkish Hub', 'delivery-2');
         $this->assertStringNotContainsString('<table', $withoutDate->render(), 'a notice with no exact date has no facts table');
+    }
+
+    public function test_the_meta_free_message_notice_sends_the_owner_to_the_meta_payment_page(): void
+    {
+        $mail = new PaygNoticeMail(MetaAllowanceNoticeDetector::A80, ['observed_service_messages' => 800, 'allowance' => 1000, 'timezone' => 'Asia/Karachi'], 'Turkish Hub', 'delivery-meta');
+        $html = $mail->render();
+
+        $this->assertStringContainsString('Add payment method', $html);
+        $this->assertStringContainsString('https://business.facebook.com/latest/billing_hub/payment_methods/', $html);
+        $this->assertStringContainsString('payment method', $mail->envelope()->subject);
     }
 
     public function test_there_is_a_plain_text_part_with_the_link_written_out(): void
