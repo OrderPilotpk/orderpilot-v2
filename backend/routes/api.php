@@ -125,6 +125,7 @@ Route::prefix('v1')->group(function () {
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
             Route::get('overview', [SuperAdminController::class, 'overview']);
             Route::get('notifications', [SuperAdminNotificationController::class, 'index']);
+            Route::get('email-log', [\App\Http\Controllers\Api\V1\EmailLogAdminController::class, 'index']);
             Route::get('businesses', [SuperAdminController::class, 'businesses']);
             Route::post('businesses', [SuperAdminController::class, 'storeBusiness']);
             Route::get('businesses/{id}', [SuperAdminController::class, 'showBusiness']);

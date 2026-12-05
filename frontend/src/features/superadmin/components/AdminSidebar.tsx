@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Cpu,
   History,
+  Mail,
   Settings,
   LogOut,
   ChevronDown,
@@ -82,6 +83,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
       title: 'Audit',
       items: [
         { to: '/admin/activity', label: 'Activity logs', icon: History },
+        { to: '/admin/email-log', label: 'Email log', icon: Mail },
       ],
     },
     {

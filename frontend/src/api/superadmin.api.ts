@@ -52,6 +52,23 @@ export interface PendingWalletTopUpNotification {
   submitted_at?: string | null;
 }
 
+export interface EmailLogRow {
+  id: string;
+  mailable: string;
+  to_email: string;
+  subject: string | null;
+  status: 'sent' | 'failed' | string;
+  error: string | null;
+  created_at: string | null;
+}
+export interface EmailLogPage {
+  items: EmailLogRow[];
+  page: number;
+  last_page: number;
+  total: number;
+  retention_days: number;
+}
+
 export interface SuperAdminNotifications {
   /** Restaurants' problems that are still open (see Business Issues). */
   open_issues?: number;
@@ -281,6 +298,17 @@ export const superAdminApi = {
 
   resolveBusinessIssue: async (id: string) => {
     await apiClient<ApiResponse<{ resolved: boolean }>>(`/superadmin/business-issues/${id}/resolve`, { method: 'POST' });
+  },
+
+  /** The e-mail log (SuperAdmin only): address, subject and result of each mail, never its body, link or code. */
+  getEmailLog: async (params: { status?: string; email?: string; page?: number }): Promise<EmailLogPage> => {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.email) query.set('email', params.email);
+    if (params.page && params.page > 1) query.set('page', String(params.page));
+    const qs = query.toString();
+    const res = await apiClient<ApiResponse<EmailLogPage>>(`/superadmin/email-log${qs ? `?${qs}` : ''}`);
+    return res.data;
   },
 
   /** What needs the admin's attention right now (payments waiting for verification). Light enough to poll. */

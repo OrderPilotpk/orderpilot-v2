@@ -28,6 +28,12 @@ class ResetPasswordMail extends Mailable implements ShouldQueue
         $this->afterCommit = true;
     }
 
+    /** Called by the queue when every try failed: the e-mail log keeps a line so SuperAdmin can see it. */
+    public function failed(\Throwable $e): void
+    {
+        \App\Models\EmailLog::recordFailed(static::class, $this->userEmail, $e);
+    }
+
     public function envelope(): Envelope
     {
         return new Envelope(
