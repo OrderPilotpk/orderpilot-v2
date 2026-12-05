@@ -62,6 +62,13 @@ class AuthMailLayoutTest extends TestCase
         $mail->assertSeeInText('Code: 123456');
     }
 
+    public function test_the_reset_mail_shows_the_person_name_in_bold(): void
+    {
+        $html = (new ResetPasswordMail('123456', 'Sam', 'sam@example.com'))->render();
+
+        $this->assertStringContainsString('<strong style="color: #18181b;">Sam</strong>', $html);
+    }
+
     public function test_a_reset_mail_without_an_address_has_no_button_but_still_the_code(): void
     {
         $html = (new ResetPasswordMail('654321', 'Sam'))->render();

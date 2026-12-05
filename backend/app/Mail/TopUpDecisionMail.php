@@ -70,6 +70,7 @@ class TopUpDecisionMail extends Mailable implements ShouldQueue
             with: [
                 'body' => implode("\n\n", $paragraphs)."\n\n".$label.': '.$url,
                 'heading' => $received ? 'Your top-up was received' : 'Your top-up was not accepted',
+                'bold' => array_values(array_filter([(string) $this->businessName, (string) $this->amountText])),
                 'greeting' => 'Hi '.$this->businessName.',',
                 'businessName' => $this->businessName,
                 'paragraphs' => $paragraphs,

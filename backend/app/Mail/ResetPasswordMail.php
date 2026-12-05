@@ -66,6 +66,7 @@ class ResetPasswordMail extends Mailable implements ShouldQueue
                     $note,
                 ])),
                 'heading' => 'Reset your password',
+                'bold' => array_values(array_filter([(string) $this->userName])),
                 'greeting' => 'Hi '.$this->userName.',',
                 'paragraphs' => [$paragraph],
                 'code' => $this->resetCode,

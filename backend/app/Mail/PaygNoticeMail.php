@@ -45,6 +45,7 @@ class PaygNoticeMail extends Mailable
                 'body' => $body."\n\n".$label.': '.$billingUrl,
                 'heading' => NoticeCopy::subject($this->kind, $this->facts),
                 'paragraphs' => array_values(array_filter(array_map('trim', explode("\n\n", $body)), fn (string $p) => $p !== '')),
+                'bold' => array_values(array_filter([(string) $this->businessName])),
                 'greeting' => 'Hi '.$this->businessName.',',
                 'businessName' => $this->businessName,
                 'buttonLabel' => $label,
