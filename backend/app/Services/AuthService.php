@@ -148,7 +148,7 @@ class AuthService
 
         $verificationUrl = "{$frontendBaseUrl}/verify-email?id={$user->id}&hash={$hash}&expires={$expires}&signature={$signature}";
 
-        Mail::to($user->email)->send(new VerifyEmailMail($user, $verificationUrl));
+        Mail::to($user->email)->queue(new VerifyEmailMail($user, $verificationUrl));
     }
 
     public function resolveFrontendUrl(): string
@@ -349,7 +349,7 @@ class AuthService
 
         // Send reset code via production email strictly to user's registered account email
         try {
-            Mail::to($user->email)->send(new ResetPasswordMail($resetCode, $user->name, $user->email));
+            Mail::to($user->email)->queue(new ResetPasswordMail($resetCode, $user->name, $user->email));
         } catch (\Throwable $e) {
             Log::error('Failed to send password reset email', ['user_id' => $user->id, 'error' => get_class($e)]);
         }

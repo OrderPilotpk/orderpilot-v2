@@ -219,7 +219,7 @@ class AuthTest extends TestCase
         $forgotRes->assertStatus(200);
 
         $resetCode = null;
-        Mail::assertSent(ResetPasswordMail::class, function ($mail) use (&$resetCode) {
+        Mail::assertQueued(ResetPasswordMail::class, function ($mail) use (&$resetCode) {
             $resetCode = $mail->resetCode;
 
             return $mail->hasTo('tariq@example.com');
