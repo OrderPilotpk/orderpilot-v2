@@ -55,6 +55,7 @@ class WhatsAppInboxHardeningTest extends TestCase
                 'meta_cloud_api' => true,
             ],
         ]);
+        $this->business->setFeatureOverride('baileys_gateway', true, 'test: WhatsApp Web is opt-in');
 
         BusinessMember::create([
             'business_id' => $this->business->id,

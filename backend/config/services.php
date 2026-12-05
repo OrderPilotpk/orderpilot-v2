@@ -48,6 +48,12 @@ return [
         'whatsapp' => env('SUPPORT_WHATSAPP'),
     ],
 
+    // WhatsApp Web (QR / Baileys) is opt-in: only a restaurant a SuperAdmin switched it on for may use it (Meta is the default).
+    // Leave this true. It exists only so the test suite's older messaging tests, which assume the QR transport, can run without it.
+    'baileys' => [
+        'requires_opt_in' => (bool) env('BAILEYS_REQUIRES_OPT_IN', true),
+    ],
+
     'meta' => [
         // No built-in default: the app must be the one this environment's secrets belong to (a wrong default made the
         // sign-in code and the server disagree about the app, so connecting never worked on its own).

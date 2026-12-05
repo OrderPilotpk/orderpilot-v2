@@ -63,7 +63,7 @@ export function useWhatsAppConnection() {
         last_seen_at: null,
         session_id: null,
         features: {
-          baileys_gateway: true,
+          baileys_gateway: false,
           meta_cloud_api: true,
         },
       });
