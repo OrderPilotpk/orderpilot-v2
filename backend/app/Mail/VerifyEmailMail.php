@@ -29,6 +29,12 @@ class VerifyEmailMail extends Mailable implements ShouldQueue
         $this->afterCommit = true;
     }
 
+    /** Called by the queue when every try failed: the e-mail log keeps a line so SuperAdmin can see it. */
+    public function failed(\Throwable $e): void
+    {
+        \App\Models\EmailLog::recordFailed(static::class, (string) $this->user->email, $e);
+    }
+
     public function envelope(): Envelope
     {
         return new Envelope(

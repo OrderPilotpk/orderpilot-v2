@@ -95,6 +95,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // The e-mail log: one line for every mail the transport accepted (never the body, link or code).
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Mail\Events\MessageSent::class, \App\Models\EmailLog::recordSent(...));
+
         // Schema/destructive commands (migrate*, db:wipe, db:seed) run, in a test context or against the dedicated test database,
         // only against the connection they will REALLY use (--database or the default), and only if that is a verified
         // throw-away container or SQLite :memory: (see DisposableDatabaseGuard).

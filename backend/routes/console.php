@@ -34,6 +34,13 @@ Schedule::command('commercial:generate-statements')
     ->onOneServer()
     ->name('commercial-closed-week-statement-recovery');
 
+// The e-mail log keeps 90 days (EmailLog::RETENTION_DAYS); older lines are removed.
+Schedule::command('model:prune', ['--model' => [\App\Models\EmailLog::class]])
+    ->dailyAt('02:30')
+    ->timezone(config('app.timezone'))
+    ->onOneServer()
+    ->name('email-log-pruning');
+
 Schedule::command('whatsapp:prune-gateway-events')
     ->dailyAt('02:00')
     ->timezone(config('app.timezone'))

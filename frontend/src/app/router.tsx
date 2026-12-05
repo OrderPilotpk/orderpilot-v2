@@ -42,6 +42,9 @@ const WhatsAppMonitoringPage = lazy(() =>
 const AiUsageLegacyRedirect = lazy(() =>
   import('../features/superadmin/pages/AiUsageLegacyRedirect').then((m) => ({ default: m.AiUsageLegacyRedirect }))
 );
+const EmailLogPage = lazy(() =>
+  import('../features/superadmin/pages/EmailLogPage').then((m) => ({ default: m.EmailLogPage }))
+);
 const AiUsageMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
 );
@@ -777,6 +780,14 @@ export const router = createBrowserRouter([{
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
             <AiUsageLegacyRedirect />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'email-log',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <EmailLogPage />
           </Suspense>
         ),
       },
