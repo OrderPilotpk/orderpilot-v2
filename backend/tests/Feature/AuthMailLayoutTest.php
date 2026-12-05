@@ -34,8 +34,19 @@ class AuthMailLayoutTest extends TestCase
         $mail = new VerifyEmailMail($user, 'https://app.example.com/verify-email?id=1', 'Burger Hub');
 
         $mail->assertHasSubject('Verify your email to finish setting up OrderPilot');
-        $mail->assertSeeInHtml('Thanks for signing up Burger Hub on OrderPilot');
-        $mail->assertSeeInHtml('Hi Ebad Khan,');
+        $mail->assertSeeInText('Thanks for signing up Burger Hub on OrderPilot');
+        $html = $mail->render();
+        $this->assertStringContainsString('<strong style="color: #18181b;">Burger Hub</strong>', $html);
+        $this->assertStringContainsString('<strong style="color: #18181b;">Ebad Khan</strong>', $html);
+    }
+
+    public function test_a_restaurant_name_with_markup_is_escaped_not_rendered(): void
+    {
+        $mail = new VerifyEmailMail(new User(['name' => 'A', 'email' => 'a@example.com']), 'https://app.example.com/v', '<script>x</script>');
+
+        $html = $mail->render();
+        $this->assertStringNotContainsString('<script>x</script>', $html);
+        $this->assertStringContainsString('&lt;script&gt;x&lt;/script&gt;', $html);
     }
 
     public function test_the_reset_mail_has_the_code_the_button_and_the_validity(): void

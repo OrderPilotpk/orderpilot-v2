@@ -58,6 +58,7 @@ class VerifyEmailMail extends Mailable implements ShouldQueue
             with: [
                 'body' => 'Hi '.$this->user->name.",\n\n".$paragraph."\n\nVerify email address: ".$this->verificationUrl."\n\n".$note,
                 'heading' => 'Welcome to OrderPilot',
+                'bold' => array_values(array_filter([(string) $this->user->name, (string) $this->businessName])),
                 'greeting' => 'Hi '.$this->user->name.',',
                 'paragraphs' => [$paragraph],
                 'buttonLabel' => 'Verify email address',
