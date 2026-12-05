@@ -24,7 +24,8 @@ class VerifyEmailMail extends Mailable implements ShouldQueue
 
     public function __construct(
         public User $user,
-        public string $verificationUrl
+        public string $verificationUrl,
+        public ?string $businessName = null
     ) {
         $this->afterCommit = true;
     }
@@ -38,25 +39,30 @@ class VerifyEmailMail extends Mailable implements ShouldQueue
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Verify your OrderPilot email address',
+            subject: $this->businessName !== null && $this->businessName !== ''
+                ? 'Finish setting up '.$this->businessName.' on OrderPilot'
+                : 'Confirm your email to finish setting up OrderPilot',
             replyTo: [new \Illuminate\Mail\Mailables\Address((string) config('commercial_notifications.support_email'), 'OrderPilot Support')],
         );
     }
 
     public function content(): Content
     {
-        $paragraph = 'Thanks for signing up for OrderPilot. Please verify your email address to confirm that it is yours.';
-        $note = 'This verification link will expire in 60 minutes.';
+        $hasName = $this->businessName !== null && $this->businessName !== '';
+        $paragraph = $hasName
+            ? 'Thanks for signing up '.$this->businessName.' on OrderPilot. Confirm that this email address is yours and your account is ready to be reviewed.'
+            : 'Thanks for signing up for OrderPilot. Confirm that this email address is yours and your account is ready to be reviewed.';
+        $note = 'This link will expire in 60 minutes.';
 
         return new Content(
             view: 'mail.auth',
             text: 'mail.plain',
             with: [
-                'body' => 'Hi '.$this->user->name.",\n\n".$paragraph."\n\nVerify your email address: ".$this->verificationUrl."\n\n".$note,
-                'heading' => 'Verify your email address',
+                'body' => 'Hi '.$this->user->name.",\n\n".$paragraph."\n\nConfirm your email address: ".$this->verificationUrl."\n\n".$note,
+                'heading' => 'Welcome to OrderPilot',
                 'greeting' => 'Hi '.$this->user->name.',',
                 'paragraphs' => [$paragraph],
-                'buttonLabel' => 'Verify email address',
+                'buttonLabel' => 'Confirm email address',
                 'buttonUrl' => $this->verificationUrl,
                 'note' => $note,
                 'reason' => 'You are receiving this because someone signed up for OrderPilot with this email address. If it was not you, you can ignore this email.',

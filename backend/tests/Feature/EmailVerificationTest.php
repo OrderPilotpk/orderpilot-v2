@@ -460,6 +460,7 @@ class EmailVerificationTest extends TestCase
             $this->assertEquals($registeredUser->id, $mail->user->id);
             $this->assertEquals('Owner@Restaurant.com', $mail->user->email);
             $this->assertStringContainsString('/verify-email?id='.$registeredUser->id, $mail->verificationUrl);
+            $this->assertSame('Case Sensitive Bistro', $mail->businessName);
             $this->assertStringContainsString('hash='.sha1('Owner@Restaurant.com'), $mail->verificationUrl);
 
             return true;

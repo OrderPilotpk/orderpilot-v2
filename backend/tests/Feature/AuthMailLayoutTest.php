@@ -16,16 +16,26 @@ class AuthMailLayoutTest extends TestCase
         $user = new User(['name' => 'Ebad Khan', 'email' => 'ebad@example.com']);
         $mail = new VerifyEmailMail($user, 'https://app.example.com/verify-email?id=1&signature=abc');
 
-        $mail->assertHasSubject('Verify your OrderPilot email address');
+        $mail->assertHasSubject('Confirm your email to finish setting up OrderPilot');
         $html = $mail->render();
         $this->assertMatchesRegularExpression('#<img src="https?://[^"]+/brand/mascot\.png" alt="OrderPilot"#', $html);
         $this->assertStringNotContainsString('/brand/logo.png', $html, 'the auth mails carry the mascot, not the wide logo');
-        $this->assertMatchesRegularExpression('#<a href="https://app\.example\.com/verify-email\?id=1&amp;signature=abc"[^>]*>Verify email address</a>#', $html);
+        $this->assertMatchesRegularExpression('#<a href="https://app\.example\.com/verify-email\?id=1&amp;signature=abc"[^>]*>Confirm email address</a>#', $html);
         $this->assertStringContainsString('expire in 60 minutes', $html);
         $this->assertStringContainsString('someone signed up for OrderPilot with this email address', $html);
         $this->assertStringNotContainsString('linear-gradient', $html, 'the old dark header is gone');
         $mail->assertSeeInText('Hi Ebad Khan,');
-        $mail->assertSeeInText('Verify your email address: https://app.example.com/verify-email?id=1&signature=abc');
+        $mail->assertSeeInText('Confirm your email address: https://app.example.com/verify-email?id=1&signature=abc');
+    }
+
+    public function test_the_verification_mail_names_the_restaurant_in_the_subject_and_the_text(): void
+    {
+        $user = new User(['name' => 'Ebad Khan', 'email' => 'ebad@example.com']);
+        $mail = new VerifyEmailMail($user, 'https://app.example.com/verify-email?id=1', 'Burger Hub');
+
+        $mail->assertHasSubject('Finish setting up Burger Hub on OrderPilot');
+        $mail->assertSeeInHtml('Thanks for signing up Burger Hub on OrderPilot');
+        $mail->assertSeeInHtml('Hi Ebad Khan,');
     }
 
     public function test_the_reset_mail_has_the_code_the_button_and_the_validity(): void

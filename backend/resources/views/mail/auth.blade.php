@@ -13,6 +13,10 @@
 
             <h1 style="font-size: 24px; line-height: 1.3; font-weight: 600; color: #18181b; margin: 0 0 16px;">{{ $heading }}</h1>
 
+            @if (! empty($greeting))
+                <p style="font-size: 15px; line-height: 1.6; color: #3f3f46; margin: 0 0 12px;">{{ $greeting }}</p>
+            @endif
+
             @foreach ($paragraphs as $paragraph)
                 <p style="font-size: 15px; line-height: 1.6; color: #3f3f46; margin: 0 0 16px;">{{ $paragraph }}</p>
             @endforeach
