@@ -100,6 +100,26 @@ final class NoticeCopy
         return implode("\n\n", $parts);
     }
 
+    /**
+     * The few facts worth a small table in the e-mail (label => value). Only the notices with an exact date have one; the rest read
+     * better as sentences, so they return an empty list.
+     *
+     * @param  array<string, mixed>  $facts
+     * @return array<string, string>
+     */
+    public static function detailRows(string $kind, array $facts, string $businessName): array
+    {
+        $zone = (string) ($facts['timezone'] ?? 'UTC');
+        if (in_array($kind, TrialNoticeDetector::KINDS, true) && self::ends($facts) !== '') {
+            return ['Restaurant' => $businessName, $kind === TrialNoticeDetector::ENDED ? 'Trial ended' : 'Trial ends' => self::ends($facts)];
+        }
+        if (in_array($kind, ConnectionNoticeDetector::KINDS, true) && isset($facts['disconnected_at'])) {
+            return ['Restaurant' => $businessName, 'Disconnected' => CarbonImmutable::parse($facts['disconnected_at'])->setTimezone($zone)->format('j M Y, g:i a T')];
+        }
+
+        return [];
+    }
+
     /** @param  array<string, mixed>  $facts */
     private static function accessBody(string $kind, array $facts): string
     {
