@@ -41,6 +41,8 @@ class PaygNotificationController extends Controller
             ->whereNull('facts->combined_into')
             // The WhatsApp connection notice is email only: it is not a billing notice and is never listed in the billing panel.
             ->whereNotIn('kind', ConnectionNoticeDetector::KINDS)
+            // Onboarding mails are optional e-mails, not billing notices.
+            ->whereNotIn('kind', \App\Domain\CommercialBilling\Notifications\OnboardingNoticeDetector::KINDS)
             ->orderByDesc('occurred_at')->limit(50)->get();
 
         return ApiResponse::success($events->map(fn (CommercialNotificationEvent $e) => [

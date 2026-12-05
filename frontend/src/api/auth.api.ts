@@ -285,6 +285,17 @@ export const authApi = {
     return res.data;
   },
 
+  /** Optional e-mails (today: the getting-started emails). true = the person receives them. */
+  getEmailPreferences: async (): Promise<{ onboarding: boolean }> => {
+    const res = await apiClient<any>('/auth/me/email-preferences');
+    return { onboarding: Boolean(res.data?.onboarding) };
+  },
+
+  setEmailPreferences: async (prefs: { onboarding: boolean }): Promise<{ onboarding: boolean }> => {
+    const res = await apiClient<any>('/auth/me/email-preferences', { method: 'PUT', body: JSON.stringify(prefs) });
+    return { onboarding: Boolean(res.data?.onboarding) };
+  },
+
   verifyEmail: async (id: string, hash: string, expires: string, signature: string) => {
     const res = await apiClient<{ data: { verified: boolean; message: string } }>(
       `/auth/email/verify/${id}/${hash}?expires=${encodeURIComponent(expires)}&signature=${encodeURIComponent(signature)}`,

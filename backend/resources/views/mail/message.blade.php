@@ -6,6 +6,18 @@
     <meta name="color-scheme" content="light">
     <title>{{ $heading }}</title>
 </head>
+@php
+    $boldTerms = array_values(array_filter((array) ($bold ?? []), fn ($t) => is_string($t) && $t !== ''));
+    // Escape first, then wrap the chosen words in <strong>: the text can never inject markup.
+    $bolden = function (string $text) use ($boldTerms): string {
+        $out = e($text);
+        foreach ($boldTerms as $term) {
+            $out = str_replace(e($term), '<strong style="color: #18181b;">'.e($term).'</strong>', $out);
+        }
+
+        return $out;
+    };
+@endphp
 <body style="margin: 0; padding: 0; background-color: #F3F5F4; font-family: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #3f3f46;">
     <div style="padding: 32px 16px;">
         <div style="max-width: 520px; margin: 0 auto; background-color: #FFFFFF; border: 1px solid #DDE3E1; border-radius: 12px;">
@@ -18,10 +30,10 @@
                 <h1 style="font-size: 22px; line-height: 1.3; font-weight: 600; color: #18181b; margin: 0 0 20px;">{{ $heading }}</h1>
 
                 @if (! empty($greeting))
-                    <p style="font-size: 15px; line-height: 1.6; color: #3f3f46; margin: 0 0 14px;">{{ $greeting }}</p>
+                    <p style="font-size: 15px; line-height: 1.6; color: #3f3f46; margin: 0 0 14px;">{!! $bolden($greeting) !!}</p>
                 @endif
                 @foreach ($paragraphs as $paragraph)
-                    <p style="font-size: 15px; line-height: 1.6; color: #3f3f46; margin: 0 0 14px;">{!! nl2br(e($paragraph)) !!}</p>
+                    <p style="font-size: 15px; line-height: 1.6; color: #3f3f46; margin: 0 0 14px;">{!! nl2br($bolden($paragraph)) !!}</p>
                 @endforeach
 
                 @if (! empty($code))
@@ -56,6 +68,9 @@
             <div style="padding: 20px 32px 24px; font-size: 12px; line-height: 1.6; color: #3f3f46;">
                 <div style="margin: 0 0 8px;">Questions? Write to <a href="mailto:{{ $supportEmail }}" style="color: #15803D;">{{ $supportEmail }}</a> and our team will help.</div>
                 <div>{{ $reason }}</div>
+                @if (! empty($unsubscribeUrl))
+                    <div style="margin-top: 6px;">{{ $unsubscribeNote }} <a href="{{ $unsubscribeUrl }}" style="color: #15803D;">Unsubscribe</a></div>
+                @endif
                 <div style="margin-top: 8px;">&copy; {{ date('Y') }} OrderPilot</div>
             </div>
         </div>

@@ -34,7 +34,7 @@ class PaygNoticeMailLayoutTest extends TestCase
 
         $this->assertStringContainsString('<!DOCTYPE html>', $html);
         $this->assertStringContainsString('Your OrderPilot free trial ends on 9 Dec 2026, 2:00 pm PKT', $html);
-        $this->assertStringContainsString('The free trial of Turkish Hub ends on 9 Dec 2026, 2:00 pm PKT.', $html);
+        $this->assertStringContainsString('The free trial of <strong style="color: #18181b;">Turkish Hub</strong> ends on 9 Dec 2026, 2:00 pm PKT.', $html);
         $this->assertMatchesRegularExpression('#<a href="https?://[^"]+/billing"[^>]*>Open Wallet &amp; Billing</a>#', $html);
         $this->assertStringContainsString('cannot be switched off', $html);
     }
@@ -44,7 +44,7 @@ class PaygNoticeMailLayoutTest extends TestCase
         $html = $this->mail()->render();
 
         $this->assertMatchesRegularExpression('#<img src="https?://[^"]+/brand/logo\.png" alt="OrderPilot"#', $html);
-        $this->assertStringContainsString('Hi Turkish Hub,', $html);
+        $this->assertStringContainsString('Hi <strong style="color: #18181b;">Turkish Hub</strong>,', $html);
         $this->assertMatchesRegularExpression('#Restaurant</td>\s*<td[^>]*>Turkish Hub</td>#', $html);
         $this->assertMatchesRegularExpression('#Trial ends</td>\s*<td[^>]*>9 Dec 2026, 2:00 pm PKT</td>#', $html);
         $this->assertStringContainsString('mailto:contact@orderpilot.pk', $html);
