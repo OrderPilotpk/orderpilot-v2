@@ -39,9 +39,7 @@ class VerifyEmailMail extends Mailable implements ShouldQueue
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: $this->businessName !== null && $this->businessName !== ''
-                ? 'Finish setting up '.$this->businessName.' on OrderPilot'
-                : 'Confirm your email to finish setting up OrderPilot',
+            subject: 'Verify your email to finish setting up OrderPilot',
             replyTo: [new \Illuminate\Mail\Mailables\Address((string) config('commercial_notifications.support_email'), 'OrderPilot Support')],
         );
     }
@@ -58,11 +56,11 @@ class VerifyEmailMail extends Mailable implements ShouldQueue
             view: 'mail.auth',
             text: 'mail.plain',
             with: [
-                'body' => 'Hi '.$this->user->name.",\n\n".$paragraph."\n\nConfirm your email address: ".$this->verificationUrl."\n\n".$note,
+                'body' => 'Hi '.$this->user->name.",\n\n".$paragraph."\n\nVerify email address: ".$this->verificationUrl."\n\n".$note,
                 'heading' => 'Welcome to OrderPilot',
                 'greeting' => 'Hi '.$this->user->name.',',
                 'paragraphs' => [$paragraph],
-                'buttonLabel' => 'Confirm email address',
+                'buttonLabel' => 'Verify email address',
                 'buttonUrl' => $this->verificationUrl,
                 'note' => $note,
                 'reason' => 'You are receiving this because someone signed up for OrderPilot with this email address. If it was not you, you can ignore this email.',
