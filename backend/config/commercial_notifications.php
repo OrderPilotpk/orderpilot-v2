@@ -28,6 +28,7 @@ return [
     // customer wording is PROVISIONAL (not approved), so nothing wallet-related is recorded or shown until this is switched on.
     'wallet' => [
         'enabled' => filter_var(env('COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'high_threshold_percent' => (int) env('COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT', 75),   // the second spend warning (the first is 50 %); owner decision 5 Dec 2026
         'spend_relevant_hours' => 24,          // a spend-threshold notice is cancelled, not sent, after this long (provisional)
         'insufficient_cooldown_hours' => 24,   // no second insufficient-wallet notice within this long (provisional, anti-flapping)
     ],
