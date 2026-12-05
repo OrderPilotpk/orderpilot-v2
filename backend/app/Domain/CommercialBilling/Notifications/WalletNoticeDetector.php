@@ -37,7 +37,22 @@ final class WalletNoticeDetector
 
     public const KINDS = [self::SPEND_50, self::SPEND_90, self::INSUFFICIENT];
 
-    private const THRESHOLD_KIND = [50 => self::SPEND_50, 90 => self::SPEND_90];
+    /**
+     * The two spend thresholds: 50 % and the configured high one (default 75 %, owner decision of 5 Dec 2026). The high threshold's
+     * stored kind keeps its original id `payg_wallet_spent_90`; the percentage shown to the owner always comes from the saved facts.
+     *
+     * @return array<int, string>
+     */
+    private static function thresholdKinds(): array
+    {
+        return [50 => self::SPEND_50, self::highPercent() => self::SPEND_90];
+    }
+
+    /** The high spend threshold in percent, kept strictly between the 50 % mark and 100 %. */
+    private static function highPercent(): int
+    {
+        return max(51, min(99, (int) config('commercial_notifications.wallet.high_threshold_percent', 75)));
+    }
 
     private const MAX_COMBINATIONS = 64;
 
@@ -152,7 +167,7 @@ final class WalletNoticeDetector
         foreach (array_slice($rows, $creditIndex + 1, null, true) as $i => $row) {
             if ($row->type === 'debit' || ($row->type === 'reversal' && $row->orig_type === 'debit')) {
                 $net += -(int) $row->balance_delta_minor;
-                foreach (array_keys(self::THRESHOLD_KIND) as $percent) {
+                foreach (array_keys(self::thresholdKinds()) as $percent) {
                     if ($denominator > 0 && ! isset($crossings[$percent]) && $net * 100 >= $denominator * $percent) {
                         $crossings[$percent] = (string) $row->created_at;
                         $positions[$percent] = $i;
@@ -163,7 +178,7 @@ final class WalletNoticeDetector
 
         return [
             'credit_id' => (string) $credit->id, 'credit_at' => (string) $credit->created_at, 'denominator' => $denominator, 'crossings' => $crossings,
-            'combined' => isset($positions[50], $positions[90]) && $positions[50] === $positions[90],
+            'combined' => isset($positions[50], $positions[self::highPercent()]) && $positions[50] === $positions[self::highPercent()],
         ];
     }
 
@@ -183,11 +198,11 @@ final class WalletNoticeDetector
             if ($cycle['combined'] && $percent === 50) {
                 $facts['combined_into'] = self::SPEND_90;      // recorded, never delivered on its own (D12)
             }
-            if ($cycle['combined'] && $percent === 90) {
-                $facts['includes_thresholds'] = [50, 90];
+            if ($cycle['combined'] && $percent === self::highPercent()) {
+                $facts['includes_thresholds'] = [50, self::highPercent()];
             }
             $drafts[] = [
-                'business_id' => (string) $business->id, 'kind' => self::THRESHOLD_KIND[$percent], 'dedupe_key' => $cycle['credit_id'],
+                'business_id' => (string) $business->id, 'kind' => self::thresholdKinds()[$percent], 'dedupe_key' => $cycle['credit_id'],
                 'facts' => $facts, 'occurred_at' => CarbonImmutable::parse($at, 'UTC'),
             ];
         }

@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils';
 import { AllDayPrepPanel, PrepCheckCircle } from '../kitchen/KitchenOrderCard';
 import { computeAllDayItems, playNewTicketChime, useKitchenPrepChecklist } from '../kitchen/kitchenPrepState';
 import { AGE_TONE_EDGE, AGE_TONE_TEXT, AGE_TONE_WORD, fulfillmentLabel, ticketAgeLabel, ticketAgeMinutes, ticketAgeTone, ticketNextAction } from '../kitchen/kitchenTicketUi';
+import { BrandLogo } from '../../components/shared/BrandLogo';
 
 type Screen = 'loading' | 'pairing' | 'error' | 'board';
 
@@ -102,7 +103,7 @@ export function KdsPage() {
     return (
       <main className="grid min-h-screen place-items-center bg-counter p-6 text-ink">
         <form onSubmit={submitPairing} className="w-full max-w-md rounded-xl border border-line bg-paper p-6 sm:p-8" aria-labelledby="kds-pair-title">
-          <img src="/brand/logo.png" alt="OrderPilot" className="h-9 w-auto object-contain" />
+          <BrandLogo className="h-9 w-auto" />
           <h1 id="kds-pair-title" className="mt-6 text-2xl font-semibold">Connect this kitchen display</h1>
           <p className="mt-1.5 text-base text-ink-muted">Enter the pairing code shown in Kitchen, Kitchen displays, on the owner&apos;s dashboard.</p>
           {ownerSignedIn && (

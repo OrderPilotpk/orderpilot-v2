@@ -34,6 +34,16 @@ name: Deploy Backend to AWS ECS Fargate
 #   - PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK  : filesystem disk name  (no default: unset)
 #   - PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK  : filesystem disk name  (no default: unset)
 #   - PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE     : off | observe | on  (default off)
+#   - PROD_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED : true | false  (default false). With the mode on, true also sends the notice by e-mail
+#                                                   to the verified restaurant owners; false records the e-mail as suppressed.
+#   - PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED : true | false  (default false). Wallet spend and insufficient-wallet notices (provisional wording).
+#   - PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED : true | false  (default false). Grace / paused / recovered notices (provisional wording).
+#   - PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED   : true | false  (default false). Meta free-message allowance notices; also needs
+#                                                   COMMERCIAL_PAYG_META_WABA_TIMEZONES, which this workflow does not set.
+#   - PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED : true | false  (default false). E-mail to the verified owners when their WhatsApp
+#                                                   connection has stayed disconnected for 30 minutes (email only; provisional wording).
+#   - PROD_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT : whole number 51-99 (default 75). The second wallet spend warning, as a percent of the
+#                                                   balance after the latest top-up (the first warning is fixed at 50 %). Only used while the wallet notices are on.
 #   - PROD_SUPERADMIN_2FA_REQUIRED                : true | false  (default true; do not set false in production)
 #   - PROD_REGISTRATION_AUTO_APPROVE              : true | false  (default false). true approves a new restaurant by itself when its
 #                                                   owner verifies the e-mail address (same approval and trial as a SuperAdmin gives).
@@ -313,6 +323,12 @@ jobs:
           PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK: ${{ vars.PROD_COMMERCIAL_BILLING_PAYMENT_PROOF_DISK || '' }}
           PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK: ${{ vars.PROD_COMMERCIAL_BILLING_STATEMENT_PDF_DISK || '' }}
           PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE: ${{ vars.PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE || 'off' }}
+          PROD_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED || 'false' }}
+          PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED || 'false' }}
+          PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED || 'false' }}
+          PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED || 'false' }}
+          PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED: ${{ vars.PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED || 'false' }}
+          PROD_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT: ${{ vars.PROD_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT || '75' }}
           PROD_SUPERADMIN_2FA_REQUIRED: ${{ vars.PROD_SUPERADMIN_2FA_REQUIRED || 'true' }}
           PROD_REGISTRATION_AUTO_APPROVE: ${{ vars.PROD_REGISTRATION_AUTO_APPROVE || 'false' }}
           PROD_STOREFRONT_BASE_DOMAIN: ${{ vars.PROD_STOREFRONT_BASE_DOMAIN || 'orderpilot.pk' }}
@@ -345,6 +361,12 @@ jobs:
           require_enum PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE "$PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE" off observe enforce
           require_enum PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN "$PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN" true false
           require_enum PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE" off observe on
+          require_enum PROD_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" true false
+          require_enum PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" true false
+          require_enum PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" true false
+          require_enum PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED" true false
+          require_enum PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" true false
+          require_digits PROD_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT "$PROD_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT" 51 99
           require_enum PROD_SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED" true false
           require_enum PROD_REGISTRATION_AUTO_APPROVE "$PROD_REGISTRATION_AUTO_APPROVE" true false
           require_enum PROD_META_BILLING_CAPTURE_ENABLED "$PROD_META_BILLING_CAPTURE_ENABLED" true false
@@ -384,6 +406,12 @@ jobs:
           add COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN "$PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN"
           add WALLET_MINIMUM_TOPUP_MINOR "$PROD_WALLET_MINIMUM_TOPUP_MINOR"
           add COMMERCIAL_PAYG_NOTIFICATIONS_MODE "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_MODE"
+          add COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED "$PROD_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED"
+          add COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED"
+          add COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED"
+          add COMMERCIAL_PAYG_META_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_META_NOTICES_ENABLED"
+          add COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED "$PROD_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED"
+          add COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT "$PROD_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT"
           add SUPERADMIN_2FA_REQUIRED "$PROD_SUPERADMIN_2FA_REQUIRED"
           add REGISTRATION_AUTO_APPROVE "$PROD_REGISTRATION_AUTO_APPROVE"
           add STOREFRONT_BASE_DOMAIN "$PROD_STOREFRONT_BASE_DOMAIN"

@@ -2,13 +2,19 @@
 
 namespace App\Mail;
 
+use App\Domain\CommercialBilling\Notifications\ConnectionNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
+use App\Services\AuthService;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Symfony\Component\Mime\Email;
 
-/** A plain-text PAYG billing notice. The wording is a PLACEHOLDER (see NoticeCopy): it is not approved for sending (D2). */
+/**
+ * A PAYG billing notice: an HTML email (the same look as the verification email) with a plain-text part and a button to Wallet & Billing.
+ * The wording comes from NoticeCopy (trial wording approved as D2; wallet, access and Meta wording provisional). Sending is still gated by
+ * the notification mode and the email switch, so building this class changes nothing until an owner turns those on.
+ */
 class PaygNoticeMail extends Mailable
 {
     /** @param  array<string, mixed>  $facts */
@@ -16,12 +22,35 @@ class PaygNoticeMail extends Mailable
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: NoticeCopy::subject($this->kind, $this->facts));
+        // The restaurant name first, so an owner with several restaurants knows at once which one this is about.
+        return new Envelope(subject: $this->businessName.': '.NoticeCopy::subject($this->kind, $this->facts));
     }
 
     public function content(): Content
     {
-        return new Content(text: 'mail.plain', with: ['body' => NoticeCopy::body($this->kind, $this->facts, $this->businessName)]);
+        $body = NoticeCopy::body($this->kind, $this->facts, $this->businessName);
+        // A connection notice sends the owner to Settings (where WhatsApp is connected); every other notice goes to Wallet & Billing.
+        $connection = in_array($this->kind, ConnectionNoticeDetector::KINDS, true);
+        $label = $connection ? 'Open Settings' : 'Open Wallet & Billing';
+        $billingUrl = rtrim(app(AuthService::class)->resolveFrontendUrl(), '/').($connection ? '/settings' : '/billing');
+
+        return new Content(
+            view: 'mail.notice',
+            text: 'mail.plain',
+            with: [
+                // The plain-text part: the same words, and the link written out.
+                'body' => $body."\n\n".$label.': '.$billingUrl,
+                'heading' => NoticeCopy::subject($this->kind, $this->facts),
+                'paragraphs' => array_values(array_filter(array_map('trim', explode("\n\n", $body)), fn (string $p) => $p !== '')),
+                'businessName' => $this->businessName,
+                'buttonLabel' => $label,
+                'section' => $connection ? 'WhatsApp' : 'Billing',
+                'footer' => $connection
+                    ? 'Connection notices are part of your account, so they cannot be switched off.'
+                    : 'Billing notices are part of your account, so they cannot be switched off.',
+                'buttonUrl' => $billingUrl,
+            ],
+        );
     }
 
     /** A stable Message-ID derived from the delivery lets mail systems collapse a rare re-send of the same delivery (plan 3.8.4). */

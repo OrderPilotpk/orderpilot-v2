@@ -66,7 +66,7 @@ class PaygWalletNoticesTest extends TestCase
 
     private function on(array $extra = []): void
     {
-        config(['commercial_notifications.mode' => 'on', 'commercial_notifications.wallet.enabled' => true] + $extra);
+        config(['commercial_notifications.mode' => 'on', 'commercial_notifications.wallet.enabled' => true, 'commercial_notifications.wallet.high_threshold_percent' => 90] + $extra);
     }
 
     // ---- defaults -----------------------------------------------------------------------------------------------------------------------------
@@ -113,6 +113,31 @@ class PaygWalletNoticesTest extends TestCase
         $run();
         $this->assertEqualsCanonicalizing([WalletNoticeDetector::SPEND_50, WalletNoticeDetector::SPEND_90], $this->spendKinds(), 'exactly 90 % fires, once');
         $this->assertSame(2, Event::query()->whereIn('kind', WalletNoticeDetector::KINDS)->count());
+    }
+
+    public function test_the_shipped_high_threshold_is_75_percent_and_the_notice_says_75(): void
+    {
+        $this->assertSame(75, (int) config('commercial_notifications.wallet.high_threshold_percent'));
+        $this->on();
+        config(['commercial_notifications.wallet.high_threshold_percent' => 75]);   // the shipped default (on() pins the older tests to 90)
+        $b = $this->restaurant();
+        $this->member($b, 'owner');
+        $this->fund($b, 10_000);
+        $run = fn () => app(PaygNotificationProcessor::class)->run();
+
+        $this->spend($b, 7_499, 1);                                 // 74.99 %: only the 50 % notice
+        $run();
+        $this->assertSame([WalletNoticeDetector::SPEND_50], $this->spendKinds());
+
+        $this->spend($b, 1, 2);                                     // exactly 7,500 of 10,000
+        $run();
+        $run();
+
+        $this->assertEqualsCanonicalizing([WalletNoticeDetector::SPEND_50, WalletNoticeDetector::SPEND_90], $this->spendKinds(), 'exactly 75 % fires, once');
+        $event = Event::query()->where('kind', WalletNoticeDetector::SPEND_90)->sole();
+        $this->assertSame(75, $event->publicFacts()['threshold_percent']);
+        $this->assertStringContainsString('75%', NoticeCopy::subject($event->kind, $event->publicFacts()));
+        $this->assertStringNotContainsString('90%', NoticeCopy::body($event->kind, $event->publicFacts(), $b->name));
     }
 
     public function test_the_cycle_event_is_keyed_by_the_original_credit_transaction_and_records_the_denominator(): void

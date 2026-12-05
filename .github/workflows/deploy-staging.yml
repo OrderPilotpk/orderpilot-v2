@@ -29,6 +29,14 @@ name: Deploy Backend to AWS ECS (Staging)
 #     COMMERCIAL_PREPAID_BILLING_ENABLED on every deploy, because the task definition is rebuilt from the shared template on
 #     each run and the template does not carry it. Unset means 'false'. Anything else fails the deploy before it starts.
 #
+# OPTIONAL REPOSITORY-LEVEL VARIABLES (PAYG billing notices, staging API, worker and scheduler):
+#   - STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE          : off | observe | on (unset means off). With on, the scheduler records trial
+#     notices and the worker sends them.
+#   - STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED : exactly true or false (unset means false). Needed for the e-mail itself.
+#   - STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED / STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED / STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED :
+#     exactly true or false (unset false). STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT is a whole number 51-99 (unset 75): the second
+#     wallet spend warning. The CONNECTION one e-mails the owners when their WhatsApp connection stays disconnected for 30 minutes.
+#
 # OPTIONAL REPOSITORY-LEVEL VARIABLE (WhatsApp message usage, staging API only):
 #   - STAGING_META_BILLING_CAPTURE_ENABLED : exactly 'true' or 'false'. Written to the staging API task definition as
 #     META_BILLING_CAPTURE_ENABLED. When true, the signed Meta status webhooks are recorded per message (category, billable or
@@ -121,6 +129,12 @@ jobs:
           STAGING_AI_BEDROCK_PRICING_ENABLED: ${{ vars.STAGING_AI_BEDROCK_PRICING_ENABLED || 'false' }}
           STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED: ${{ vars.STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED || 'false' }}
           STAGING_META_BILLING_CAPTURE_ENABLED: ${{ vars.STAGING_META_BILLING_CAPTURE_ENABLED || 'false' }}
+          STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE: ${{ vars.STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE || 'off' }}
+          STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED || 'false' }}
+          STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED || 'false' }}
+          STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED || 'false' }}
+          STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED: ${{ vars.STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED || 'false' }}
+          STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT: ${{ vars.STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT || '75' }}
         run: |
           echo "== VALIDATING STAGING SECRETS & VARIABLES PRESENCE =="
           test -n "$AWS_STAGING_ROLE_ARN" || { echo "::error::AWS_STAGING_ROLE_ARN repository secret is missing"; exit 1; }
@@ -191,6 +205,12 @@ jobs:
           case "$STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED" in true|false) ;; *) echo "::error::STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED must be exactly true or false (unset means false)."; exit 1 ;; esac
           # WhatsApp message usage capture switch: a plain variable, literal true/false only, unset means false.
           case "$STAGING_META_BILLING_CAPTURE_ENABLED" in true|false) ;; *) echo "::error::STAGING_META_BILLING_CAPTURE_ENABLED must be exactly true or false (unset means false)."; exit 1 ;; esac
+          # PAYG notice switches: plain variables, literal values only, unset means off.
+          case "$STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE" in off|observe|on) ;; *) echo "::error::STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE must be off, observe or on (unset means off)."; exit 1 ;; esac
+          [[ "$STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT" =~ ^[0-9]{2}$ ]] && [ "$STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT" -ge 51 ] && [ "$STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT" -le 99 ] || { echo "::error::STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT must be a whole number from 51 to 99 (unset means 75)."; exit 1; }
+          for v in STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED; do
+            case "${!v}" in true|false) ;; *) echo "::error::$v must be exactly true or false (unset means false)."; exit 1 ;; esac
+          done
           {
             echo "AGENT_PILOT_MODE=$AGENT_PILOT_MODE"
             echo "AGENT_PILOT_BUSINESS=$AGENT_PILOT_BUSINESS"
@@ -199,6 +219,12 @@ jobs:
             echo "AI_BEDROCK_PRICING_ENABLED=$STAGING_AI_BEDROCK_PRICING_ENABLED"
             echo "COMMERCIAL_PREPAID_BILLING_ENABLED=$STAGING_COMMERCIAL_PREPAID_BILLING_ENABLED"
             echo "META_BILLING_CAPTURE_ENABLED=$STAGING_META_BILLING_CAPTURE_ENABLED"
+            echo "COMMERCIAL_PAYG_NOTIFICATIONS_MODE=$STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_MODE"
+            echo "COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED=$STAGING_COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED"
+            echo "COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED=$STAGING_COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED"
+            echo "COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED=$STAGING_COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED"
+            echo "COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED=$STAGING_COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED"
+            echo "COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT=$STAGING_COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT"
           } >> "$GITHUB_ENV"
           echo "Agent rollout: $STAGING_AGENT_ROLLOUT_MODE, prompt caching: $STAGING_AI_BEDROCK_PROMPT_CACHING, pricing: $STAGING_AI_BEDROCK_PRICING_ENABLED"
           echo "Agent Kernel staging pilot: $AGENT_PILOT_MODE"
@@ -234,6 +260,7 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
+            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" --arg c "$COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" --arg h "$COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a},{name:"COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED",value:$c},{name:"COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT",value:$h}]')" \
             --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
             --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
@@ -268,6 +295,7 @@ jobs:
               set_env("APP_URL"; "https://staging-api.orderpilot.pk") |
               set_env("FRONTEND_URL"; "https://staging.orderpilot.pk") |
               set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk") |
+              (reduce $notice[] as $n (.; set_env($n.name; $n.value))) |
               (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
@@ -329,6 +357,7 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
+            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" --arg c "$COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" --arg h "$COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a},{name:"COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED",value:$c},{name:"COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT",value:$h}]')" \
             --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
             --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
             --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
@@ -360,6 +389,7 @@ jobs:
               set_env("APP_URL"; "https://staging-api.orderpilot.pk") |
               set_env("FRONTEND_URL"; "https://staging.orderpilot.pk") |
               set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk") |
+              (reduce $notice[] as $n (.; set_env($n.name; $n.value))) |
               (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
               (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
               (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
@@ -415,6 +445,7 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
+            --argjson notice "$(jq -n --arg m "$COMMERCIAL_PAYG_NOTIFICATIONS_MODE" --arg e "$COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED" --arg w "$COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED" --arg a "$COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED" --arg c "$COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED" --arg h "$COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT" '[{name:"COMMERCIAL_PAYG_NOTIFICATIONS_MODE",value:$m},{name:"COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED",value:$e},{name:"COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED",value:$w},{name:"COMMERCIAL_PAYG_ACCESS_NOTICES_ENABLED",value:$a},{name:"COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED",value:$c},{name:"COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT",value:$h}]')" \
             '
             def set_env($k; $v): if (any(.[]?; .name == $k)) then map(if .name == $k then .value = $v else . end) else . + [{"name": $k, "value": $v}] end;
             .family = $family |
@@ -423,7 +454,7 @@ jobs:
             .containerDefinitions[0].logConfiguration.options["awslogs-group"] = $logGroup |
             .containerDefinitions[0].logConfiguration.options["awslogs-region"] = $region |
             .containerDefinitions[0].image = ($accountId + ".dkr.ecr." + $region + ".amazonaws.com/" + $ecrRepo + ":IMAGE_TAG") |
-            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("APP_ENV"; "staging") | set_env("APP_DEBUG"; "false") | set_env("RUN_MIGRATIONS"; "false") | set_env("APP_URL"; "https://staging-api.orderpilot.pk") | set_env("FRONTEND_URL"; "https://staging.orderpilot.pk") | set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk")) |
+            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("APP_ENV"; "staging") | set_env("APP_DEBUG"; "false") | set_env("RUN_MIGRATIONS"; "false") | set_env("APP_URL"; "https://staging-api.orderpilot.pk") | set_env("FRONTEND_URL"; "https://staging.orderpilot.pk") | set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk") | (reduce $notice[] as $n (.; set_env($n.name; $n.value)))) |
             .containerDefinitions[0].secrets = (.containerDefinitions[0].secrets | map(.name as $n | .valueFrom as $v | ($v | split(":")[-3]) as $key | {name: $n, valueFrom: ($secretArn + ":" + $key + "::")})) |
             (if (.containerDefinitions[0].secrets | any(.name == "REDIS_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_DB", "valueFrom": ($secretArn + ":REDIS_DB::")}] end) |
             (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}] end)

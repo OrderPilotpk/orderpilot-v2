@@ -28,6 +28,7 @@ return [
     // customer wording is PROVISIONAL (not approved), so nothing wallet-related is recorded or shown until this is switched on.
     'wallet' => [
         'enabled' => filter_var(env('COMMERCIAL_PAYG_WALLET_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'high_threshold_percent' => (int) env('COMMERCIAL_PAYG_WALLET_HIGH_THRESHOLD_PERCENT', 75),   // the second spend warning (the first is 50 %); owner decision 5 Dec 2026
         'spend_relevant_hours' => 24,          // a spend-threshold notice is cancelled, not sent, after this long (provisional)
         'insufficient_cooldown_hours' => 24,   // no second insufficient-wallet notice within this long (provisional, anti-flapping)
     ],
@@ -45,6 +46,13 @@ return [
     'meta' => [
         'enabled' => filter_var(env('COMMERCIAL_PAYG_META_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'waba_timezones' => (array) (json_decode((string) env('COMMERCIAL_PAYG_META_WABA_TIMEZONES', '{}'), true) ?: []),
+    ],
+    // WhatsApp connection notice (EMAIL ONLY): a connection that used to work and has stayed disconnected for `min_minutes`. OFF by default,
+    // independent of the mode and of the other switches. Wording is PROVISIONAL. `lookback_hours`: enabling never replays old disconnects.
+    'connection' => [
+        'enabled' => filter_var(env('COMMERCIAL_PAYG_CONNECTION_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'min_minutes' => 30,
+        'lookback_hours' => 24,
     ],
     'completeness_days' => 7,
     'completeness_chunk' => 200,
