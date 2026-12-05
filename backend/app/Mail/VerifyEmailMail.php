@@ -39,6 +39,7 @@ class VerifyEmailMail extends Mailable implements ShouldQueue
     {
         return new Envelope(
             subject: 'Verify your OrderPilot email address',
+            replyTo: [new \Illuminate\Mail\Mailables\Address((string) config('commercial_notifications.support_email'), 'OrderPilot Support')],
         );
     }
 

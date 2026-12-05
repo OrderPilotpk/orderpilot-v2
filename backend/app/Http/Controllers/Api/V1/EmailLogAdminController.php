@@ -14,13 +14,15 @@ class EmailLogAdminController extends Controller
     public function index(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'status' => ['nullable', 'in:sent,failed'],
+            'status' => ['nullable', 'in:sent,failed,problem'],
             'email' => ['nullable', 'string', 'max:255'],
             'mailable' => ['nullable', 'string', 'max:120'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
         $query = EmailLog::query()->orderByDesc('created_at')->orderByDesc('id');
-        if (! empty($data['status'])) {
+        if (($data['status'] ?? null) === 'problem') {
+            $query->where('status', '!=', 'sent');   // failed, bounced, blocked, spam, unsubscribed, invalid
+        } elseif (! empty($data['status'])) {
             $query->where('status', $data['status']);
         }
         if (! empty($data['email'])) {

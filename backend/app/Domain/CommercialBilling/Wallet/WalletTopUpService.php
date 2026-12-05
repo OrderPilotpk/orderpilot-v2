@@ -163,7 +163,10 @@ final class WalletTopUpService
                 ['status' => WalletTopUp::STATUS_PENDING], ['status' => WalletTopUp::STATUS_VERIFIED, 'wallet_transaction_id' => $credit['transaction']->id],
             );
 
-            return $topUp->refresh();
+            $decided = $topUp->refresh();
+            DB::afterCommit(fn () => app(TopUpDecisionNotifier::class)->notify($decided, 'verified'));
+
+            return $decided;
         });
     }
 
@@ -191,7 +194,10 @@ final class WalletTopUpService
                 ['status' => WalletTopUp::STATUS_PENDING], ['status' => WalletTopUp::STATUS_REJECTED],
             );
 
-            return $topUp->refresh();
+            $decided = $topUp->refresh();
+            DB::afterCommit(fn () => app(TopUpDecisionNotifier::class)->notify($decided, 'rejected'));
+
+            return $decided;
         });
     }
 

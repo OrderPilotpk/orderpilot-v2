@@ -28,14 +28,14 @@ describe('SuperAdmin email log page', () => {
     expect(screen.getByText(/never the message, link or code/i)).toBeTruthy();
   });
 
-  it('asks the server for only failed emails when the Failed filter is chosen', async () => {
+  it('asks the server for problem emails (failed, bounced, blocked, spam) when the Problems filter is chosen', async () => {
     getEmailLog.mockResolvedValue(result([row()]));
     renderPage();
     await screen.findAllByTestId('email-log-row');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Problems' }));
 
-    await waitFor(() => expect(getEmailLog).toHaveBeenLastCalledWith({ status: 'failed', email: '', page: 1 }));
+    await waitFor(() => expect(getEmailLog).toHaveBeenLastCalledWith({ status: 'problem', email: '', page: 1 }));
   });
 
   it('says so when nothing matches', async () => {

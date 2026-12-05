@@ -59,6 +59,9 @@ Route::prefix('v1')->group(function () {
     Route::get('whatsapp/meta-webhook', [MetaWebhookController::class, 'verify'])->middleware('throttle:60,1');
     Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle'])->middleware('throttle:1200,1');
 
+    // Brevo's transactional e-mail webhook (bounces, blocks, spam complaints, unsubscribes). Answers 404 until BREVO_WEBHOOK_SECRET is set.
+    Route::post('webhooks/brevo', [\App\Http\Controllers\Api\V1\BrevoWebhookController::class, 'handle'])->middleware('throttle:600,1');
+
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);

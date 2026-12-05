@@ -5,11 +5,17 @@ import { superAdminApi, type EmailLogPage as EmailLogData } from '../../../api/s
 const STATUS_STYLE: Record<string, string> = {
   sent: 'bg-accent-soft text-accent border-accent/30',
   failed: 'bg-danger-soft text-danger border-danger/30',
+  hard_bounce: 'bg-danger-soft text-danger border-danger/30',
+  blocked: 'bg-danger-soft text-danger border-danger/30',
+  spam: 'bg-danger-soft text-danger border-danger/30',
+  invalid: 'bg-danger-soft text-danger border-danger/30',
+  soft_bounce: 'bg-warning-soft text-warning border-warning/30',
+  unsubscribed: 'bg-warning-soft text-warning border-warning/30',
 };
 
 /** Read-only e-mail log: which mail went to which address, and whether it left. Never a body, link or code. */
 export function EmailLogPage() {
-  const [status, setStatus] = useState<'' | 'sent' | 'failed'>('');
+  const [status, setStatus] = useState<'' | 'sent' | 'problem'>('');
   const [email, setEmail] = useState('');
   const [page, setPage] = useState(1);
   const q = useQuery({
@@ -25,14 +31,14 @@ export function EmailLogPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-ink">Email log</h1>
         <p className="text-sm text-ink-muted mt-1">
-          Every email OrderPilot sent or failed to send. It shows the address, the subject and the result, never the message, link or code.
+          Every email OrderPilot sent or failed to send, and what Brevo told us afterwards (bounced, blocked, spam complaint, unsubscribed). It shows the address, the subject and the result, never the message, link or code.
           Lines are kept for {data?.retention_days ?? 90} days.
         </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="Result" className="inline-flex rounded-lg border border-line p-0.5">
-          {([['', 'All'], ['sent', 'Sent'], ['failed', 'Failed']] as const).map(([value, label]) => (
+          {([['', 'All'], ['sent', 'Sent'], ['problem', 'Problems']] as const).map(([value, label]) => (
             <button key={value} type="button" aria-pressed={status === value} onClick={() => { setStatus(value); setPage(1); }}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium ${status === value ? 'bg-slate-900 text-white' : 'text-ink-muted hover:bg-counter'}`}>{label}</button>
           ))}

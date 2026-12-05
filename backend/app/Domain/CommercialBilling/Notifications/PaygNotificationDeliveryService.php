@@ -146,6 +146,10 @@ final class PaygNotificationDeliveryService
         if (! config('commercial_notifications.email_enabled')) {
             return [Delivery::SUPPRESSED, 'email_channel_not_enabled'];
         }
+        // Brevo told us this address bounced, blocked us, complained or unsubscribed: no more notices to it.
+        if (\App\Models\EmailSuppression::blocks((string) $user->email)) {
+            return [Delivery::SUPPRESSED, 'address_suppressed'];
+        }
         if (in_array(config('mail.default'), ['log', 'array'], true) && ! app()->environment('testing', 'pgsql.testing')) {
             return [Delivery::SUPPRESSED, 'mailer_not_configured'];
         }
