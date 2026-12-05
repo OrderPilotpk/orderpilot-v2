@@ -32,7 +32,8 @@ class PaygNoticeMail extends Mailable
         // A connection notice sends the owner to Settings (where WhatsApp is connected); every other notice goes to Wallet & Billing.
         $connection = in_array($this->kind, ConnectionNoticeDetector::KINDS, true);
         $label = $connection ? 'Open Settings' : 'Open Wallet & Billing';
-        $billingUrl = rtrim(app(AuthService::class)->resolveFrontendUrl(), '/').($connection ? '/settings' : '/billing');
+        $frontend = rtrim(app(AuthService::class)->resolveFrontendUrl(), '/');
+        $billingUrl = $frontend.($connection ? '/settings' : '/billing');
 
         return new Content(
             view: 'mail.notice',
@@ -44,7 +45,10 @@ class PaygNoticeMail extends Mailable
                 'paragraphs' => array_values(array_filter(array_map('trim', explode("\n\n", $body)), fn (string $p) => $p !== '')),
                 'businessName' => $this->businessName,
                 'buttonLabel' => $label,
-                'section' => $connection ? 'WhatsApp' : 'Billing',
+                // The logo is a file the dashboard already serves (an e-mail cannot load it from anywhere else), and a few facts as a small table.
+                'logoUrl' => $frontend.'/brand/logo.png',
+                'details' => NoticeCopy::detailRows($this->kind, $this->facts, $this->businessName),
+                'supportEmail' => (string) config('commercial_notifications.support_email'),
                 'footer' => $connection
                     ? 'Connection notices are part of your account, so they cannot be switched off.'
                     : 'Billing notices are part of your account, so they cannot be switched off.',

@@ -11,6 +11,9 @@
 return [
     'mode' => env('COMMERCIAL_PAYG_NOTIFICATIONS_MODE', 'off'),
 
+    // Shown in the e-mails as the place to write to. It must be a mailbox that is read.
+    'support_email' => env('SUPPORT_EMAIL', 'contact@orderpilot.pk'),
+
     // No real email until the sender/transport is approved (D13). Off: email deliveries are recorded as suppressed.
     'email_enabled' => filter_var(env('COMMERCIAL_PAYG_NOTIFICATIONS_EMAIL_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
 
