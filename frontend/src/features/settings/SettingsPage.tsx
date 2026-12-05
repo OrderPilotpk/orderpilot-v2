@@ -119,15 +119,10 @@ export function SettingsPage() {
     queryFn: workspaceApi.getWorkspace,
   });
 
-  // Direct QR pairing is for local testing only. Staging and production offer the official Meta connection alone.
-  // (A restaurant that is already connected through QR still sees it, so it can be managed or disconnected.)
-  const isUsingQrPairing =
-    connection.transport === 'baileys' && ['connected', 'connecting', 'reconnecting', 'qr_ready'].includes(connection.status);
-  const isQrPairingAllowed =
-    Boolean(import.meta.env.DEV) || import.meta.env.VITE_ENABLE_QR_PAIRING === 'true' || isUsingQrPairing;
+  // The official Meta connection is the default for every restaurant. Direct QR pairing (WhatsApp Web) is an opt-in option: it is
+  // shown only when a SuperAdmin switched it on for this restaurant, and never otherwise (the server decides; no env flag).
   const isBaileysFeatureEnabled =
-    isQrPairingAllowed &&
-    (connection.features?.baileys_gateway ?? settings?.features?.baileys_gateway ?? currentWorkspace?.features?.baileys_gateway ?? true);
+    connection.features?.baileys_gateway ?? settings?.features?.baileys_gateway ?? currentWorkspace?.features?.baileys_gateway ?? false;
   const isMetaCloudFeatureEnabled = connection.features?.meta_cloud_api ?? settings?.features?.meta_cloud_api ?? currentWorkspace?.features?.meta_cloud_api ?? true;
   const isAnyWhatsAppTransportEnabled = isBaileysFeatureEnabled || isMetaCloudFeatureEnabled;
 

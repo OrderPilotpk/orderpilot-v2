@@ -493,6 +493,10 @@ class MetaConnectController extends Controller
             return response()->json(['error' => 'No active business context'], 400);
         }
 
+        if (! $business->hasFeature('baileys_gateway')) {
+            return response()->json(['error' => 'Baileys Web Gateway is not enabled for this workspace. Please contact administrator.'], 403);
+        }
+
         $connection = WhatsAppConnection::where('business_id', $business->id)->first();
         if ($connection) {
             $connection->update([

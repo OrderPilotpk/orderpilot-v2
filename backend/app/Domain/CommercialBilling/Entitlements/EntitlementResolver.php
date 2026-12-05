@@ -21,6 +21,10 @@ use App\Models\BusinessAddonPurchase;
  *   5. otherwise (core features, and add-on candidates without a sellable SKU) → core
  *   A SuperAdmin "force on" override does not grant a sellable add-on (there is no free-grant state); it is ignored for PAYG.
  *
+ * The WhatsApp Web (QR / Baileys) connection is the one OPT-IN feature (owner decision 5 Dec 2026): Meta Cloud API is the default for every
+ * restaurant, and baileys_gateway is allowed only where a SuperAdmin explicitly switched it ON (feature_overrides enabled=true), for
+ * both cohorts. Nothing else (plan, trial, core catalog) grants it.
+ *
  * The wallet is NOT an entitlement input. It only gates NEW paid WhatsApp AI orders (BusinessAccessPolicy admission floor),
  * and the exact per-order reservation stays authoritative (WalletOrderLifecycle).
  *
@@ -42,6 +46,11 @@ final class EntitlementResolver
 
     public const REASON_NOT_IN_PLAN = 'FEATURE_NOT_IN_PLAN';
 
+    public const REASON_OPT_IN = 'ADMIN_OPT_IN_REQUIRED';
+
+    /** Features that are off until a SuperAdmin explicitly switches them on for a restaurant. */
+    public const OPT_IN_FEATURES = ['baileys_gateway'];
+
     public function __construct(
         private readonly BillingModeService $modes,
         private readonly AddonCatalogService $catalog,
@@ -61,6 +70,18 @@ final class EntitlementResolver
         }
 
         return $out;
+    }
+
+    /**
+     * What the restaurant's own dashboard may list: every feature, except an opt-in one (WhatsApp Web) that was not switched on for it.
+     * Such a feature is never advertised to the restaurant; SuperAdmin screens use forBusiness() and still see it.
+     *
+     * @return array<string, Entitlement>
+     */
+    public function visibleTo(Business $business): array
+    {
+        return array_filter($this->forBusiness($business), fn (Entitlement $e) => $e->allowed() || ! in_array($e->feature, self::OPT_IN_FEATURES, true)
+            || ! (bool) config('services.baileys.requires_opt_in', true));
     }
 
     public function isPaygCohort(Business $business): bool
@@ -86,6 +107,9 @@ final class EntitlementResolver
         }
         if ($this->explicitlyDisabled($business, $feature)) {
             return new Entitlement($feature, Entitlement::ADMINISTRATIVELY_DENIED, Entitlement::SOURCE_ADMIN_OVERRIDE, self::REASON_ADMIN_DISABLED);
+        }
+        if ($this->optInMissing($business, $feature)) {
+            return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_CATALOG, self::REASON_OPT_IN);
         }
 
         if (FeatureCatalog::isAddonCandidate($feature)) {
@@ -117,6 +141,9 @@ final class EntitlementResolver
         if ($override === false) {
             return new Entitlement($feature, Entitlement::ADMINISTRATIVELY_DENIED, Entitlement::SOURCE_ADMIN_OVERRIDE, self::REASON_ADMIN_DISABLED);
         }
+        if ($override !== true && (bool) config('services.baileys.requires_opt_in', true) && in_array($feature, self::OPT_IN_FEATURES, true)) {
+            return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_LEGACY_PLAN, self::REASON_OPT_IN);
+        }
         if ($override === true) {
             return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_ADMIN_OVERRIDE);
         }
@@ -136,6 +163,13 @@ final class EntitlementResolver
             ->join('addon_catalog_versions as v', 'v.id', '=', 'business_addon_purchases.catalog_version_id')
             ->orderByDesc('period_ends_at')->orderBy('business_addon_purchases.sku')->get(['business_addon_purchases.*', 'v.features as covered'])
             ->first(fn ($p) => in_array($feature, (array) json_decode((string) $p->covered, true), true));
+    }
+
+    /** An opt-in feature with no explicit SuperAdmin switch-ON. */
+    private function optInMissing(Business $business, string $feature): bool
+    {
+        return (bool) config('services.baileys.requires_opt_in', true)
+            && in_array($feature, self::OPT_IN_FEATURES, true) && $business->getFeatureOverride($feature) !== true;
     }
 
     /** Only a deliberate SuperAdmin switch-off in feature_overrides; never something a legacy plan lacks. */

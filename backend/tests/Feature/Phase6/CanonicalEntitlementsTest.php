@@ -61,6 +61,7 @@ class CanonicalEntitlementsTest extends TestCase
 
     public function test_a_payg_restaurant_approved_on_the_starter_plan_gets_every_implemented_feature_as_core(): void
     {
+        config(['services.baileys.requires_opt_in' => true]);   // production rule: WhatsApp Web is opt-in
         $this->postJson('/api/v1/auth/signup', ['name' => 'Owner', 'email' => 'p6owner@example.com', 'password' => 'Password123!', 'business_name' => 'P6 Starter',
             'business_type' => 'restaurant', 'address' => 'Plot 1, Saddar, Karachi', 'phone' => '+923001112299'])->assertStatus(201);
         $business = Business::where('name', 'P6 Starter')->firstOrFail();
@@ -71,8 +72,13 @@ class CanonicalEntitlementsTest extends TestCase
 
         $states = array_map(fn (Entitlement $e) => $e->state, $this->resolver->forBusiness($business));
 
-        $expected = array_combine(FeatureCatalog::keys(), array_map(fn ($f) => $f === 'broadcast' ? 'unavailable' : 'core', FeatureCatalog::keys()));
+        $expected = array_combine(FeatureCatalog::keys(), array_map(fn ($f) => match ($f) {
+            'broadcast' => 'unavailable',
+            'baileys_gateway' => 'not_purchased',   // WhatsApp Web is opt-in: only a SuperAdmin switch-on grants it
+            default => 'core',
+        }, FeatureCatalog::keys()));
         $this->assertSame($expected, $states, 'core even though the plan says otherwise');
+        $this->assertFalse($business->hasFeature('baileys_gateway'), 'Meta is the default; WhatsApp Web is off until a SuperAdmin enables it');
         $this->assertTrue($business->hasFeature('ai_bot'));
         $this->assertFalse($business->hasFeature('broadcast'), 'unfinished: never enabled, not even by the trial');
         $this->assertSame(0, WalletTransaction::withoutGlobalScopes()->where('business_id', $business->id)->count(), 'no wallet effect for trial or core');
@@ -161,7 +167,7 @@ class CanonicalEntitlementsTest extends TestCase
 
         $this->assertSame([Entitlement::NOT_PURCHASED, Entitlement::SOURCE_LEGACY_PLAN], [$this->resolver->resolve($starter, 'ai_bot')->state, $this->resolver->resolve($starter, 'ai_bot')->source]);
         $this->assertSame([true, true, false], [$business->hasFeature('ai_bot'), $business->hasFeature('table_ordering'), $business->hasFeature('broadcast')], 'Business plan unchanged, except the unfinished broadcast');
-        foreach (array_diff(FeatureCatalog::keys(), ['broadcast']) as $feature) {
+        foreach (array_diff(FeatureCatalog::keys(), ['broadcast', 'baileys_gateway']) as $feature) {
             $this->assertSame($starter->legacyPlanHasFeature($feature), $starter->hasFeature($feature), "legacy {$feature}");
         }
         Subscription::where('business_id', $business->id)->update(['status' => 'expired']);

@@ -33,7 +33,7 @@ class EntitlementController extends Controller
 
         return ApiResponse::success([
             'billing_model' => $this->entitlements->isPaygCohort($business) ? 'payg' : 'legacy_weekly',
-            'features' => array_values(array_map(fn (Entitlement $e) => $e->toArray() + ['name' => FeatureCatalog::FEATURES[$e->feature]['name']], $this->entitlements->forBusiness($business))),
+            'features' => array_values(array_map(fn (Entitlement $e) => $e->toArray() + ['name' => FeatureCatalog::FEATURES[$e->feature]['name']], $this->entitlements->visibleTo($business))),
             'addon_purchases_enabled' => $this->catalog->purchasesEnabled(),
         ]);
     }
