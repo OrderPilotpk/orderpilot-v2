@@ -31,7 +31,7 @@ class PaygNotificationRecorder
             $event = CommercialNotificationEvent::query()->where($key)->first();
 
             if ($event === null) {
-                $facts = $draft['facts'] + ['recipient_snapshot' => $this->snapshots->build($draft['business_id'])];
+                $facts = $draft['facts'] + ['recipient_snapshot' => $this->snapshots->build($draft['business_id'], $draft['kind'])];
                 RecipientSnapshotBuilder::validated($facts['recipient_snapshot']);   // reject duplicates before anything is stored
                 DB::table('commercial_notification_events')->insertOrIgnore($key + [
                     'id' => (string) Str::uuid(), 'facts' => json_encode($facts, JSON_THROW_ON_ERROR), 'generation_mode' => $mode,

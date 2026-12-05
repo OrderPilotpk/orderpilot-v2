@@ -13,6 +13,6 @@ final class MailPaygNoticeTransport implements PaygNoticeTransport
 {
     public function send(CommercialNotificationDelivery $delivery, CommercialNotificationEvent $event, User $recipient, string $businessName): void
     {
-        Mail::to($recipient->email)->send(new PaygNoticeMail($event->kind, $event->publicFacts(), $businessName, (string) $delivery->id));
+        Mail::to($recipient->email)->send(new PaygNoticeMail($event->kind, $event->publicFacts(), $businessName, (string) $delivery->id, (string) $recipient->id));
     }
 }

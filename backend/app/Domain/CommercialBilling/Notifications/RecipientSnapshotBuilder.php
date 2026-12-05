@@ -14,7 +14,7 @@ final class RecipientSnapshotBuilder
     public const VERSION = 1;
 
     /** @return array{version: int, resolved_at: string, recipients: list<array<string, mixed>>} */
-    public function build(string $businessId): array
+    public function build(string $businessId, ?string $kind = null): array
     {
         $emailAllowed = (bool) config('commercial_notifications.email_enabled');
         $owners = BusinessMember::withoutGlobalScopes()->where('business_id', $businessId)->where('role', 'owner')->where('is_active', true)
@@ -34,7 +34,9 @@ final class RecipientSnapshotBuilder
             $recipients[] = ['channel' => 'email', 'recipient_key' => 'no_recipient', 'user_id' => null, 'initial_status' => 'suppressed', 'reason' => 'no_owner'];
         }
         // The restaurant in-app inbox: one business-level item (who may read it is decided at read time, by role).
-        $recipients[] = ['channel' => 'in_app', 'recipient_key' => 'business', 'user_id' => null, 'initial_status' => 'sent'];
+        if (! in_array($kind, OnboardingNoticeDetector::KINDS, true)) {
+            $recipients[] = ['channel' => 'in_app', 'recipient_key' => 'business', 'user_id' => null, 'initial_status' => 'sent'];
+        }
 
         return ['version' => self::VERSION, 'resolved_at' => now()->utc()->toIso8601String(), 'recipients' => array_values($recipients)];
     }

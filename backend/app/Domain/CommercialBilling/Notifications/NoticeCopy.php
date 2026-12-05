@@ -29,6 +29,14 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function subject(string $kind, array $facts = []): string
     {
+        if (in_array($kind, OnboardingNoticeDetector::KINDS, true)) {
+            return self::t(match ($kind) {
+                OnboardingNoticeDetector::WELCOME => 'subject_onboarding_welcome',
+                OnboardingNoticeDetector::NEXT_STEP => ($facts['step'] ?? 'menu') === 'whatsapp' ? 'subject_onboarding_next_whatsapp' : 'subject_onboarding_next_menu',
+                OnboardingNoticeDetector::SHARE_LINK => 'subject_onboarding_share_link',
+                default => 'subject_onboarding_checkin',
+            });
+        }
         if (in_array($kind, ConnectionNoticeDetector::KINDS, true)) {
             return self::t('subject_whatsapp_disconnected');
         }
@@ -61,6 +69,16 @@ final class NoticeCopy
     /** @param  array<string, mixed>  $facts */
     public static function body(string $kind, array $facts, string $businessName): string
     {
+        if (in_array($kind, OnboardingNoticeDetector::KINDS, true)) {
+            return implode("
+
+", match ($kind) {
+                OnboardingNoticeDetector::WELCOME => [self::t('onboarding_welcome_1', ['business' => $businessName]), self::t('onboarding_welcome_2')],
+                OnboardingNoticeDetector::NEXT_STEP => [self::t(($facts['step'] ?? 'menu') === 'whatsapp' ? 'onboarding_next_whatsapp' : 'onboarding_next_menu', ['business' => $businessName])],
+                OnboardingNoticeDetector::SHARE_LINK => [self::t('onboarding_share_link')],
+                default => [self::t('onboarding_checkin_1', ['business' => $businessName]), self::t('onboarding_checkin_2')],
+            });
+        }
         if (in_array($kind, ConnectionNoticeDetector::KINDS, true)) {
             $at = isset($facts['disconnected_at'])
                 ? CarbonImmutable::parse($facts['disconnected_at'])->setTimezone((string) ($facts['timezone'] ?? 'UTC'))->format('j M Y, g:i a T')
@@ -109,6 +127,13 @@ final class NoticeCopy
      */
     public static function detailRows(string $kind, array $facts, string $businessName): array
     {
+        if ($kind === OnboardingNoticeDetector::WELCOME) {
+            return [
+                'Add your menu' => self::t(($facts['menu_done'] ?? false) ? 'onboarding_step_done' : 'onboarding_step_todo'),
+                'Connect WhatsApp' => self::t(($facts['whatsapp_done'] ?? false) ? 'onboarding_step_done' : 'onboarding_step_todo'),
+                'Share your store link' => self::t('onboarding_step_todo'),
+            ];
+        }
         $zone = (string) ($facts['timezone'] ?? 'UTC');
         if (in_array($kind, TrialNoticeDetector::KINDS, true) && self::ends($facts) !== '') {
             return ['Restaurant' => $businessName, $kind === TrialNoticeDetector::ENDED ? 'Trial ended' : 'Trial ends' => self::ends($facts)];
@@ -164,6 +189,11 @@ final class NoticeCopy
         }
 
         return CarbonImmutable::parse($facts['trial_ends_at'])->setTimezone((string) ($facts['timezone'] ?? 'UTC'))->format('j M Y, g:i a T');
+    }
+
+    public static function onboardingNote(): string
+    {
+        return self::t('onboarding_unsubscribe');
     }
 
     /** @param  array<string, string>  $replace */

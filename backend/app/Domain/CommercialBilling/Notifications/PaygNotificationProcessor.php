@@ -26,6 +26,7 @@ final class PaygNotificationProcessor
         private readonly AccessNoticeDetector $access,
         private readonly MetaAllowanceNoticeDetector $meta,
         private readonly ConnectionNoticeDetector $connection,
+        private readonly OnboardingNoticeDetector $onboarding,
     ) {}
 
     /** @return array<string, mixed> */
@@ -33,7 +34,7 @@ final class PaygNotificationProcessor
     {
         $now ??= CarbonImmutable::now();
         $mode = NotificationMode::current();
-        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0, 'access_events' => 0, 'meta_events' => 0, 'connection_events' => 0];
+        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0, 'access_events' => 0, 'meta_events' => 0, 'connection_events' => 0, 'onboarding_events' => 0];
         if ($mode === 'off') {
             return $stats;
         }
@@ -122,6 +123,20 @@ final class PaygNotificationProcessor
             } catch (Throwable $e) {
                 $stats['failed_businesses']++;
                 Log::error('WhatsApp connection notification detection failed.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+            }
+        }
+
+        // Onboarding e-mails (optional kinds): one event per approval and kind, read-only.
+        if (OnboardingNoticeDetector::enabled()) {
+            try {
+                foreach ($this->onboarding->detect($now) as $draft) {
+                    if ($this->recorder->record($draft) !== null) {
+                        $stats['onboarding_events']++;
+                    }
+                }
+            } catch (Throwable $e) {
+                $stats['failed_businesses']++;
+                Log::error('Onboarding notification detection failed.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
             }
         }
 

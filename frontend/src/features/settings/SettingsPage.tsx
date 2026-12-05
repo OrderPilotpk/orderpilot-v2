@@ -56,6 +56,7 @@ import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
 import { BusinessLogoImage } from '../../components/shared/BusinessLogoImage';
+import { EmailPreferencesCard } from './EmailPreferencesCard';
 import { PasswordInput } from '../../components/ui/password-input';
 import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
 import { buildWeek, weekProblem } from '../../lib/businessHours';
@@ -2234,6 +2235,7 @@ export function SettingsPage() {
               </div>
             </form>
           </Card>
+          <EmailPreferencesCard />
         </TabsContent>
 
         {!billingHasOwnPage && (

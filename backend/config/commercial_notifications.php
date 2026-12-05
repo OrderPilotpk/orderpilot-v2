@@ -51,6 +51,17 @@ return [
         'billing_hub_url' => 'https://business.facebook.com/latest/billing_hub/payment_methods/',   // where an owner adds the payment method on Meta
         'waba_timezones' => (array) (json_decode((string) env('COMMERCIAL_PAYG_META_WABA_TIMEZONES', '{}'), true) ?: []),
     ],
+    // Onboarding e-mails (welcome, day 1, day 3, day 7): optional kinds that move a new restaurant towards its first order. OFF by default,
+    // independent of the other switches. Restaurants approved before `start_at` get nothing (enabling never replays history). A mail is sent
+    // only between `window_start_hour` and `window_end_hour` in the restaurant's time zone and never later than `grace_hours` after it was due.
+    // Wording is PROVISIONAL.
+    'onboarding' => [
+        'enabled' => filter_var(env('COMMERCIAL_ONBOARDING_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'start_at' => env('COMMERCIAL_ONBOARDING_START_AT'),
+        'window_start_hour' => 9,
+        'window_end_hour' => 20,
+        'grace_hours' => 24,
+    ],
     // WhatsApp connection notice (EMAIL ONLY): a connection that used to work and has stayed disconnected for `min_minutes`. OFF by default,
     // independent of the mode and of the other switches. Wording is PROVISIONAL. `lookback_hours`: enabling never replays old disconnects.
     'connection' => [

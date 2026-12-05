@@ -68,6 +68,9 @@
             <div style="padding: 20px 32px 24px; font-size: 12px; line-height: 1.6; color: #3f3f46;">
                 <div style="margin: 0 0 8px;">Questions? Write to <a href="mailto:{{ $supportEmail }}" style="color: #15803D;">{{ $supportEmail }}</a> and our team will help.</div>
                 <div>{{ $reason }}</div>
+                @if (! empty($unsubscribeUrl))
+                    <div style="margin-top: 6px;">{{ $unsubscribeNote }} <a href="{{ $unsubscribeUrl }}" style="color: #15803D;">Unsubscribe</a></div>
+                @endif
                 <div style="margin-top: 8px;">&copy; {{ date('Y') }} OrderPilot</div>
             </div>
         </div>

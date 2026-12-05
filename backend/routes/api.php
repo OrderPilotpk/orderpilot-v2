@@ -60,6 +60,7 @@ Route::prefix('v1')->group(function () {
     Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle'])->middleware('throttle:1200,1');
 
     // Brevo's transactional e-mail webhook (bounces, blocks, spam complaints, unsubscribes). Answers 404 until BREVO_WEBHOOK_SECRET is set.
+    Route::match(['get', 'post'], 'email/unsubscribe', [\App\Http\Controllers\Api\V1\EmailPreferenceController::class, 'unsubscribe'])->middleware(['signed', 'throttle:60,1'])->name('email.unsubscribe');
     Route::post('webhooks/brevo', [\App\Http\Controllers\Api\V1\BrevoWebhookController::class, 'handle'])->middleware('throttle:600,1');
 
     // Public Authentication
@@ -121,6 +122,8 @@ Route::prefix('v1')->group(function () {
         // User profile & logout
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::patch('auth/me', [AuthController::class, 'updateProfile']);
+        Route::get('auth/me/email-preferences', [\App\Http\Controllers\Api\V1\EmailPreferenceController::class, 'show']);
+        Route::put('auth/me/email-preferences', [\App\Http\Controllers\Api\V1\EmailPreferenceController::class, 'update']);
         Route::post('auth/2fa/setup', [AuthController::class, 'twoFactorSetup']);
         Route::post('auth/2fa/enable', [AuthController::class, 'twoFactorEnable']);
 
