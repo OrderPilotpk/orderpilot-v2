@@ -2,11 +2,12 @@
 
 namespace App\Mail;
 
+use App\Services\AuthService;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 
-/** A plain-text warning to the platform owner that the bot or WhatsApp needs attention. */
+/** A warning to the platform owner that the bot or WhatsApp needs attention: the shared minimal layout plus a plain-text part. */
 class BotAlertMail extends Mailable
 {
     /** @param  array<int, string>  $messages */
@@ -21,9 +22,33 @@ class BotAlertMail extends Mailable
 
     public function content(): Content
     {
-        $body = "OrderPilot noticed:\n\n".implode("\n\n", array_map(fn ($m) => '- '.$m, $this->messages))
-            ."\n\nThe same problem is mailed again after ".\App\Domain\Agent\BotAlertService::COOLDOWN_HOURS." hours if it is still there.\nCheck: SuperAdmin > AI Monitoring, or run: php artisan bot:health";
+        $n = count($this->messages);
+        $repeat = 'The same problem is mailed again after '.\App\Domain\Agent\BotAlertService::COOLDOWN_HOURS.' hours if it is still there.';
+        $url = rtrim(app(AuthService::class)->resolveFrontendUrl(), '/').'/admin/ai-monitoring';
+        $lines = array_map(fn ($m) => '- '.$m, $this->messages);
 
-        return new Content(text: 'mail.plain', with: ['body' => $body]);
+        return new Content(
+            view: 'mail.message',
+            text: 'mail.plain',
+            with: [
+                'body' => "OrderPilot noticed:
+
+".implode("
+
+", $lines)."
+
+".$repeat."
+Check: ".$url.' or run: php artisan bot:health',
+                'heading' => $n.' problem'.($n === 1 ? '' : 's').' need'.($n === 1 ? 's' : '').' attention',
+                'greeting' => '',
+                'paragraphs' => [...$lines, $repeat],
+                'details' => ['Environment' => $this->environment],
+                'buttonLabel' => 'Open AI Monitoring',
+                'buttonUrl' => $url,
+                'reason' => 'You are receiving this because you look after OrderPilot ('.$this->environment.'). Platform alerts cannot be switched off.',
+                'logoUrl' => rtrim(app(AuthService::class)->resolveFrontendUrl(), '/').'/brand/logo.png',
+                'supportEmail' => (string) config('commercial_notifications.support_email'),
+            ],
+        );
     }
 }

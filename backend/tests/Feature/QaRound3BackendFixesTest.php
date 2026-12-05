@@ -71,7 +71,7 @@ class QaRound3BackendFixesTest extends TestCase
         $html = (new ResetPasswordMail('123456', 'Sam', 'sam@example.com'))->render();
 
         $this->assertSame(15, AuthService::PASSWORD_RESET_CODE_MINUTES);
-        $this->assertStringContainsString('valid for <strong>'.AuthService::PASSWORD_RESET_CODE_MINUTES.' minutes</strong>', $html);
+        $this->assertStringContainsString('valid for '.AuthService::PASSWORD_RESET_CODE_MINUTES.' minutes', $html);
         $this->assertStringNotContainsString('60 minutes', $html);
     }
 

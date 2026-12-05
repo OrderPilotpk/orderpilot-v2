@@ -36,22 +36,23 @@ class PaygNoticeMail extends Mailable
         $billingUrl = $frontend.($connection ? '/settings' : '/billing');
 
         return new Content(
-            view: 'mail.notice',
+            view: 'mail.message',
             text: 'mail.plain',
             with: [
                 // The plain-text part: the same words, and the link written out.
                 'body' => $body."\n\n".$label.': '.$billingUrl,
                 'heading' => NoticeCopy::subject($this->kind, $this->facts),
                 'paragraphs' => array_values(array_filter(array_map('trim', explode("\n\n", $body)), fn (string $p) => $p !== '')),
+                'greeting' => 'Hi '.$this->businessName.',',
                 'businessName' => $this->businessName,
                 'buttonLabel' => $label,
                 // The logo is a file the dashboard already serves (an e-mail cannot load it from anywhere else), and a few facts as a small table.
                 'logoUrl' => $frontend.'/brand/logo.png',
                 'details' => NoticeCopy::detailRows($this->kind, $this->facts, $this->businessName),
                 'supportEmail' => (string) config('commercial_notifications.support_email'),
-                'footer' => $connection
+                'reason' => 'You are receiving this because you are an owner of '.$this->businessName.' on OrderPilot. '.($connection
                     ? 'Connection notices are part of your account, so they cannot be switched off.'
-                    : 'Billing notices are part of your account, so they cannot be switched off.',
+                    : 'Billing notices are part of your account, so they cannot be switched off.'),
                 'buttonUrl' => $billingUrl,
             ],
         );
