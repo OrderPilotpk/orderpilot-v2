@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Domain\CommercialBilling\Notifications\ConnectionNoticeDetector;
+use App\Domain\CommercialBilling\Notifications\MetaAllowanceNoticeDetector;
 use App\Domain\CommercialBilling\Notifications\NoticeCopy;
 use App\Services\AuthService;
 use Illuminate\Mail\Mailable;
@@ -31,9 +32,10 @@ class PaygNoticeMail extends Mailable
         $body = NoticeCopy::body($this->kind, $this->facts, $this->businessName);
         // A connection notice sends the owner to Settings (where WhatsApp is connected); every other notice goes to Wallet & Billing.
         $connection = in_array($this->kind, ConnectionNoticeDetector::KINDS, true);
-        $label = $connection ? 'Open Settings' : 'Open Wallet & Billing';
+        $metaPayment = in_array($this->kind, MetaAllowanceNoticeDetector::KINDS, true);
+        $label = $metaPayment ? 'Add payment method' : ($connection ? 'Open Settings' : 'Open Wallet & Billing');
         $frontend = rtrim(app(AuthService::class)->resolveFrontendUrl(), '/');
-        $billingUrl = $frontend.($connection ? '/settings' : '/billing');
+        $billingUrl = $metaPayment ? (string) config('commercial_notifications.meta.billing_hub_url') : $frontend.($connection ? '/settings' : '/billing');
 
         return new Content(
             view: 'mail.message',

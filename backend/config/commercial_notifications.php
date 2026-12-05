@@ -48,6 +48,7 @@ return [
     // env var) that is EMPTY by default: with no entry for a WABA every customer notice for its numbers fails closed.
     'meta' => [
         'enabled' => filter_var(env('COMMERCIAL_PAYG_META_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'billing_hub_url' => 'https://business.facebook.com/latest/billing_hub/payment_methods/',   // where an owner adds the payment method on Meta
         'waba_timezones' => (array) (json_decode((string) env('COMMERCIAL_PAYG_META_WABA_TIMEZONES', '{}'), true) ?: []),
     ],
     // WhatsApp connection notice (EMAIL ONLY): a connection that used to work and has stayed disconnected for `min_minutes`. OFF by default,

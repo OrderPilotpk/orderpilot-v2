@@ -368,7 +368,7 @@ class PaygMetaAllowanceNoticesTest extends TestCase
             $rows = $this->api($user, $b);
             $this->assertSame([MetaAllowanceNoticeDetector::A80], array_column($rows, 'kind'));
             $this->assertTrue($rows[0]['applies']);
-            $this->assertStringContainsString('Meta\'s own billing records are authoritative', $rows[0]['message']);
+            $this->assertStringContainsString('payment method', $rows[0]['message']);
         }
         $this->actingAs($operator)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->assertForbidden();
         $this->actingAs($otherOwner)->withHeader('X-Business-Id', $b->id)->getJson('/api/v1/billing/notifications')->assertForbidden();
@@ -437,13 +437,14 @@ class PaygMetaAllowanceNoticesTest extends TestCase
         foreach ([MetaAllowanceNoticeDetector::A80, MetaAllowanceNoticeDetector::A100] as $kind) {
             $facts = ['observed_service_messages' => 800, 'allowance' => 1000, 'threshold_percent' => 80];
             $text = NoticeCopy::subject($kind, $facts).' '.NoticeCopy::body($kind, $facts, 'K');
-            $this->assertStringContainsString('incomplete', $text);
-            $this->assertStringContainsString('authoritative', $text);
-            $this->assertStringContainsString('configured monthly reference', $text);
+            $this->assertStringContainsString('payment method', $text);
+            $this->assertStringContainsString('can still change', $text);
+            $this->assertStringContainsString('never from your OrderPilot wallet', $text);
+            $this->assertStringContainsString('cannot see whether you already did', $text);
             $this->assertDoesNotMatchRegularExpression('/\b(charged|invoice (is )?due|exempt|always free|first 1,000|per message|USD|PKR|rate)\b/i', $text);
         }
-        $this->assertStringContainsString('approximately 80%', NoticeCopy::body(MetaAllowanceNoticeDetector::A80, ['observed_service_messages' => 800, 'allowance' => 1000], 'K'));
-        $this->assertStringContainsString('reached the configured monthly reference limit', NoticeCopy::body(MetaAllowanceNoticeDetector::A100, ['observed_service_messages' => 1000, 'allowance' => 1000], 'K'));
+        $this->assertStringContainsString('about 80%', NoticeCopy::body(MetaAllowanceNoticeDetector::A80, ['observed_service_messages' => 800, 'allowance' => 1000], 'K'));
+        $this->assertStringContainsString('reaches the 1000 free service messages', NoticeCopy::body(MetaAllowanceNoticeDetector::A100, ['observed_service_messages' => 1000, 'allowance' => 1000], 'K'));
     }
 
     // ---- switch, queue, isolation, no writes --------------------------------------------------------------------------------------------------------
