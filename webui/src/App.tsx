@@ -52,6 +52,7 @@ import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/c
 import { loadCheckoutDraft, saveCheckoutDraft } from "@/lib/checkoutDraft"
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
+import { trackingHeading } from "@/features/storefront/trackingCopy"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
 import { ONLINE_ORDERING_PAUSED_FALLBACK, onlineOrderingPausedMessage } from "@/lib/onlineOrdering"
 import {
@@ -277,12 +278,14 @@ function InvalidTableQr({ temporary, onRetry, code }: { temporary: boolean; onRe
 
 function LiveOrderTrackingRoute({
   currencyLabel,
+  restaurantLogoUrl,
   restaurantName,
   restaurantPhone,
   tableNumber,
   searchParams,
 }: {
   currencyLabel: string
+  restaurantLogoUrl?: string | null
   restaurantName?: string
   restaurantPhone?: string
   tableNumber?: string | null
@@ -299,6 +302,11 @@ function LiveOrderTrackingRoute({
   const [error, setError] = useState<string | null>(
     activeOrderId ? null : "No order ID specified.",
   )
+  const [showLastOrder, setShowLastOrder] = useState(false)
+
+  useEffect(() => {
+    setShowLastOrder(false)
+  }, [activeOrderId])
 
   useEffect(() => {
     let active = true
@@ -395,6 +403,31 @@ function LiveOrderTrackingRoute({
 
   const isDineIn = orderData.fulfillmentType === "dine_in"
   const displayTable = orderData.tableNumber || tableNumber
+  const fulfillmentMode = orderData.fulfillmentType as "delivery" | "pickup" | "dine_in" | undefined
+
+  if (!isDineIn && trackingStatus.status === "completed" && !showLastOrder) {
+    return (
+      <TableVisitMessage
+        actions={
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button onClick={() => setShowLastOrder(true)} variant="outline">
+              Last order
+            </Button>
+            <Button onClick={() => navigate(withTenantQuery("/", searchParams))}>
+              Next order
+            </Button>
+          </div>
+        }
+        logoUrl={restaurantLogoUrl}
+        restaurantName={restaurantName}
+        testId="storefront-order-completed"
+        title={trackingHeading("completed", fulfillmentMode, "Order delivered")}
+      >
+        <p>Order #{orderData.orderNumber} is complete.</p>
+        <p>Thanks for ordering with us. Enjoy your meal.</p>
+      </TableVisitMessage>
+    )
+  }
 
   return (
     <CustomerOrderTrackingPage
@@ -406,7 +439,7 @@ function LiveOrderTrackingRoute({
       totalAmount={orderData.total}
       estimatedArrival={isDineIn ? "Coming to your table" : "Status updates are shown here"}
       isDineIn={isDineIn}
-      fulfillmentMode={orderData.fulfillmentType as "delivery" | "pickup" | "dine_in" | undefined}
+      fulfillmentMode={fulfillmentMode}
       isOpeningWhatsApp={false}
       items={trackingItems}
       onMobileTabChange={(tab) => {
@@ -1419,6 +1452,7 @@ function StoreApp() {
             <LiveOrderTrackingRoute
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
               restaurantName={storeCatalog?.restaurant.name}
               restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}
@@ -1432,6 +1466,7 @@ function StoreApp() {
             <LiveOrderTrackingRoute
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
               restaurantName={storeCatalog?.restaurant.name}
               restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}
