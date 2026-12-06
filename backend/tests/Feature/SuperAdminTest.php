@@ -61,6 +61,15 @@ class SuperAdminTest extends TestCase
             ->assertJsonPath('data.services.backend_api.status', 'healthy');
     }
 
+    public function test_system_health_asks_the_configured_gateway_on_its_real_health_route(): void
+    {
+        config(['services.whatsapp_gateway.url' => 'http://whatsapp-gateway-staging.orderpilot.internal:3001']);
+        \Illuminate\Support\Facades\Http::fake(['whatsapp-gateway-staging.orderpilot.internal:3001/internal/health' => \Illuminate\Support\Facades\Http::response(['status' => 'healthy'])]);
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $this->actingAs($admin)->getJson('/api/v1/superadmin/system-health')->assertOk()->assertJsonPath('data.services.wa_gateway.status', 'healthy');
+    }
+
     public function test_superadmin_can_toggle_business_status_and_ai(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);

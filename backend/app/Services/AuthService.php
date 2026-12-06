@@ -414,6 +414,7 @@ class AuthService
         $user->password = Hash::make($newPassword);
         $user->save();
         $user->tokens()->delete();
+        app(\App\Domain\Notifications\SecurityNotifier::class)->passwordChanged($user);
 
         // Delete reset token
         DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();

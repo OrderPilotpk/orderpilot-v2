@@ -1307,10 +1307,10 @@ class SuperAdminController extends Controller
             $dbStatus = 'down: '.$e->getMessage();
         }
 
-        // 2. Gateway service check (port 3001)
+        // 2. Gateway service check: the same address the app uses to reach the gateway (on ECS a separate service), and its real health route.
         $gatewayStatus = 'down';
         try {
-            $res = Http::timeout(2)->get('http://127.0.0.1:3001/health');
+            $res = Http::timeout(2)->get(rtrim((string) config('services.whatsapp_gateway.url'), '/').'/internal/health');
             if ($res->successful()) {
                 $gatewayStatus = 'healthy';
             }
@@ -1337,7 +1337,7 @@ class SuperAdminController extends Controller
                     'driver' => config('database.default'),
                 ],
                 'wa_gateway' => [
-                    'name' => 'Baileys WhatsApp Gateway (port 3001)',
+                    'name' => 'Baileys WhatsApp Gateway',
                     'status' => $gatewayStatus,
                 ],
                 'ai_engine' => [

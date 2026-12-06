@@ -543,6 +543,9 @@ class AuthController extends Controller
         }
 
         $user->save();
+        if (! empty($validated['new_password'])) {
+            app(\App\Domain\Notifications\SecurityNotifier::class)->passwordChanged($user);
+        }
 
         return ApiResponse::success([
             'id' => $user->id,
