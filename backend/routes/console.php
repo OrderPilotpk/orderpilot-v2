@@ -139,6 +139,14 @@ Schedule::command('bot:alert')
     ->onOneServer()
     ->name('bot-alert');
 
+// One summary a day for the platform owner (09:00 Pakistan time). A no-op unless ALERTS_DIGEST_ENABLED.
+Schedule::command('platform:digest')
+    ->dailyAt('09:00')
+    ->timezone('Asia/Karachi')
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('platform-digest');
+
 // FIN-002 / MON-004: re-derive every wallet from its ledger once a day and alert on any difference. Read-only.
 Schedule::command('wallet:verify-integrity')
     ->dailyAt('04:00')
