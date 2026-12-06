@@ -36,6 +36,12 @@ export function NotificationsModal() {
   const handleItemClick = (item: AppNotification) => {
     markAsRead(item.id);
 
+    if (item.link) {
+      navigate(item.link);
+      setModalOpen(false);
+      return;
+    }
+
     if (item.orderId || item.orderNumber) {
       // 1. Navigate to Orders screen
       navigate('/orders');
@@ -64,6 +70,8 @@ export function NotificationsModal() {
 
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
+      case 'billing':
+        return <Receipt className="w-4 h-4 text-accent" />;
       case 'payment_verification':
         return <Receipt className="w-5 h-5 text-warning" />;
       case 'order_received':

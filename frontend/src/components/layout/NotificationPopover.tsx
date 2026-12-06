@@ -1,5 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useWorkspaceStore } from '../../store/workspace.store';
+import { paygNotificationsApi, paygNotificationsKey } from '../../features/settings/api/paygNotificationsApi';
 import { Bell, ShoppingBag, CheckCheck, MessageSquare, ShieldCheck, ArrowRight, Receipt } from 'lucide-react';
 import { useNotificationStore, AppNotification } from '../../store/notification.store';
 import { useUIStore } from '../../store/ui.store';
@@ -16,7 +19,16 @@ export function NotificationPopover() {
     setModalOpen,
     getUnreadCount,
     syncNotificationsFromOrders,
+    syncBillingNotices,
   } = useNotificationStore();
+  const workspaceId = useWorkspaceStore((st) => st.currentWorkspace.id);
+  const role = String(useWorkspaceStore((st) => st.currentUser.role) || '').toLowerCase();
+  const canSeeBilling = role === 'owner' || role === 'manager';
+  // Billing notices (wallet, trial, access) join orders in the bell; the server decides what exists, this only lists it.
+  const billing = useQuery({ queryKey: paygNotificationsKey(workspaceId), queryFn: paygNotificationsApi.list, enabled: Boolean(workspaceId) && canSeeBilling, staleTime: 60_000, refetchInterval: 300_000 });
+  useEffect(() => {
+    if (billing.data) syncBillingNotices(billing.data);
+  }, [billing.data, syncBillingNotices]);
   const { openOrderDetail } = useUIStore();
   const { orders } = useOrders({ limit: 20 });
   const { resetFilter } = useDateFilterStore();
@@ -52,6 +64,12 @@ export function NotificationPopover() {
   const handleNotificationClick = (item: AppNotification) => {
     markAsRead(item.id);
 
+    if (item.link) {
+      navigate(item.link);
+      setIsOpen(false);
+      return;
+    }
+
     if (item.orderId || item.orderNumber) {
       // 1. Navigate to Orders screen
       navigate('/orders');
@@ -86,6 +104,8 @@ export function NotificationPopover() {
 
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
+      case 'billing':
+        return <Receipt className="w-4 h-4 text-accent" />;
       case 'payment_verification':
         return <Receipt className="w-4 h-4 text-warning" />;
       case 'order_received':
