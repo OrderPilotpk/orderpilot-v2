@@ -1,5 +1,6 @@
 import { useState, useRef, ChangeEvent, useMemo } from 'react';
 import * as XLSX from 'xlsx';
+import { readSpreadsheet } from './readSpreadsheet';
 import { useCatalog } from '../../hooks/useCatalog';
 import {
   Dialog,
@@ -221,7 +222,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
   };
 
   const parseFileContent = (data: ArrayBuffer): ParsedCSVRow[] => {
-    const workbook = XLSX.read(data, { type: 'array' });
+    const workbook = readSpreadsheet(data);
     if (!workbook.SheetNames || workbook.SheetNames.length === 0) return [];
 
     const rows: ParsedCSVRow[] = [];
