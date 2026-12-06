@@ -302,11 +302,9 @@ function LiveOrderTrackingRoute({
   const [error, setError] = useState<string | null>(
     activeOrderId ? null : "No order ID specified.",
   )
-  const [showLastOrder, setShowLastOrder] = useState(false)
-
-  useEffect(() => {
-    setShowLastOrder(false)
-  }, [activeOrderId])
+  // Which order the person chose to open from the completion card. Keyed by order id, so another order starts on the card again.
+  const [lastOrderOpenedFor, setLastOrderOpenedFor] = useState<string | null>(null)
+  const showLastOrder = lastOrderOpenedFor !== null && lastOrderOpenedFor === activeOrderId
 
   useEffect(() => {
     let active = true
@@ -410,7 +408,7 @@ function LiveOrderTrackingRoute({
       <TableVisitMessage
         actions={
           <div className="flex flex-wrap justify-center gap-3">
-            <Button onClick={() => setShowLastOrder(true)} variant="outline">
+            <Button onClick={() => setLastOrderOpenedFor(activeOrderId ?? null)} variant="outline">
               Last order
             </Button>
             <Button onClick={() => navigate(withTenantQuery("/", searchParams))}>
