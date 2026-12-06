@@ -82,7 +82,7 @@ describe("a web order that is waiting on its payment", () => {
 
   it("does not say the order was received or placed successfully", () => {
     const wording: Array<[string, string]> = [
-      ["awaiting_receipt", "Order placed, waiting for your payment"],
+      ["awaiting_receipt", "Waiting for your payment"],
       ["verification_pending", "We are checking your payment"],
       ["rejected", "Payment needs to be sent again"],
     ]
@@ -90,8 +90,9 @@ describe("a web order that is waiting on its payment", () => {
       cleanup()
       render1(paymentStatus)
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(title)
-      expect(document.body.textContent).not.toMatch(/Order Received|placed successfully|You will see it confirmed here/)
+      expect(document.body.textContent).not.toMatch(/Order Received|Order placed|placed successfully|You will see it confirmed here/)
       expect(screen.queryByTestId("next-step")).toBeNull()
+      expect(screen.getByRole("list", { name: "Order status" }).querySelector('[aria-current="step"]')).toBeNull()
     }
   })
 
