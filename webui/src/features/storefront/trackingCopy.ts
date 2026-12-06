@@ -73,7 +73,7 @@ export function paymentWaitCopy(status: string, paymentStatus: string | null | u
   if (status !== "pending_confirmation") return null
   switch (paymentStatus) {
     case "awaiting_receipt":
-      return { title: "Order placed, waiting for your payment", message: "Your order is saved. Pay and send us the screenshot so the restaurant can start on it." }
+      return { title: "Waiting for your payment", message: "Pay and send us the screenshot below so your order can be confirmed." }
     case "verification_pending":
       return { title: "We are checking your payment", message: "We have your screenshot. The restaurant starts your order as soon as the payment is confirmed." }
     case "rejected":

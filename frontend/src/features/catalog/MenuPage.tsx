@@ -310,8 +310,6 @@ export function MenuPage() {
 
   const segment =
     'flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9';
-  const chip =
-    'inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9';
 
   return (
     <div className={cn('relative', inAppShell ? 'space-y-3' : 'space-y-5')}>
@@ -448,31 +446,28 @@ export function MenuPage() {
         />
       ) : (
         <section aria-label="Dishes" className="space-y-3">
-          {/* Categories, search and sort on one compact bar */}
-          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-none pb-0.5 lg:flex-wrap lg:overflow-visible" role="group" aria-label="Categories" data-testid="menu-categories">
-              {isLoading && categories.length === 0
-                ? Array.from({ length: 4 }).map((_, idx) => <div key={idx} className="h-11 w-24 shrink-0 rounded-lg bg-counter sm:h-9" />)
-                : categories.map((cat) => {
-                    const isActive = selectedCategory === cat.id;
-                    const count = cat.id === 'cat_all' ? dishes.length : categoryCounts.get(cat.id) ?? 0;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        aria-pressed={isActive}
-                        onClick={() => setSelectedCategory(cat.id)}
-                        className={cn(chip, isActive ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter')}
-                      >
-                        {cat.id === 'cat_all' ? 'All' : cat.name}
-                        <span className={cn('tabular-nums', isActive ? 'text-paper/80' : 'text-ink-muted')}>{count}</span>
-                      </button>
-                    );
-                  })}
-            </div>
+          {/* Category dropdown on left, search and sort aligned right */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              disabled={isLoading && categories.length === 0}
+              className="control mt-0 w-full shrink-0 sm:w-44"
+              aria-label="Filter category"
+              data-testid="menu-category-select"
+            >
+              {categories.map((cat) => {
+                const count = cat.id === 'cat_all' ? dishes.length : categoryCounts.get(cat.id) ?? 0;
+                return (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.id === 'cat_all' ? 'All categories' : cat.name} ({count})
+                  </option>
+                );
+              })}
+            </select>
 
-            <div className="flex items-center gap-2 lg:shrink-0">
-              <div className="min-w-0 flex-1 lg:w-56 lg:flex-none">
+            <div className="flex flex-col gap-2 sm:ml-auto sm:flex-row sm:items-center">
+              <div className="w-full min-w-0 sm:w-64">
                 <SearchInput
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -480,12 +475,13 @@ export function MenuPage() {
                   aria-label="Search dishes"
                 />
               </div>
+
               <label className="flex shrink-0 items-center gap-2 text-sm text-ink-muted">
                 <span className="sr-only sm:not-sr-only shrink-0">Sort</span>
                 <select
                   value={sortValue}
                   onChange={(e) => chooseSort(e.target.value)}
-                  className="control mt-0 w-36 sm:w-44"
+                  className="control mt-0 w-full sm:w-44"
                   aria-label="Sort dishes"
                   data-testid="menu-sort"
                 >

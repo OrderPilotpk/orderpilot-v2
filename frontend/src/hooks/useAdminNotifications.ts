@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { superAdminApi } from '../api/superadmin.api';
@@ -15,6 +15,7 @@ export const ADMIN_NOTIFICATIONS_REFRESH_MS = 30_000;
  */
 export function useAdminNotifications({ announce = false }: { announce?: boolean } = {}) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ['admin-notifications'],
     queryFn: superAdminApi.getNotifications,
@@ -38,8 +39,19 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     });
   }, [announce, query.data, openIssues, navigate]);
 
-  // Prepaid wallet top-up claims waiting for verification: announced once when new ones arrive.
+  // Prepaid wallet top-up claims waiting for verification: keep top-ups list fresh when count changes, and announce once on new arrivals.
   const seenTopUps = useRef<Set<string> | null>(null);
+  const lastPendingCount = useRef<number | null>(null);
+  const pendingTopUpCount = query.data?.pending_wallet_topups?.count ?? 0;
+  useEffect(() => {
+    if (!query.data) return;
+    if (lastPendingCount.current !== null && lastPendingCount.current !== pendingTopUpCount) {
+      queryClient.invalidateQueries({ queryKey: ['finance-wallet-topups'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-kpis'] });
+    }
+    lastPendingCount.current = pendingTopUpCount;
+  }, [query.data, pendingTopUpCount, queryClient]);
+
   useEffect(() => {
     if (!announce || !query.data) return;
     const items = query.data.pending_wallet_topups?.items ?? [];
@@ -52,6 +64,9 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     items.forEach((item) => known.add(item.id));
     if (fresh.length === 0) return;
 
+    queryClient.invalidateQueries({ queryKey: ['finance-wallet-topups'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-commercial-kpis'] });
+
     toast.info('New wallet top-up to verify', {
       description:
         fresh.length === 1
@@ -60,7 +75,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
       duration: 15_000,
       action: { label: 'Review', onClick: () => navigate('/admin/finance?section=wallets') },
     });
-  }, [announce, query.data, navigate]);
+  }, [announce, query.data, navigate, queryClient]);
 
   return {
     pendingWalletTopUpCount: query.data?.pending_wallet_topups?.count ?? 0,

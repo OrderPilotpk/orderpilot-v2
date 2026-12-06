@@ -154,11 +154,15 @@ describe('dish rows', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Zinger Burger' })).toBeTruthy();
   });
 
-  it('counts dishes per category on the chips', () => {
+  it('counts dishes per category on the single category dropdown', () => {
     mockCatalog();
     renderPage();
-    const chips = within(screen.getByTestId('menu-categories')).getAllByRole('button').map((b) => b.textContent);
-    expect(chips).toEqual(['All3', 'Burgers2', 'Drinks1']);
+    expect(screen.queryByTestId('menu-categories')).toBeNull();
+    const select = screen.getByTestId('menu-category-select') as HTMLSelectElement;
+    const options = within(select).getAllByRole('option').map((o) => o.textContent);
+    expect(options).toEqual(['All categories (3)', 'Burgers (2)', 'Drinks (1)']);
+    fireEvent.change(select, { target: { value: 'c1' } });
+    expect(select.value).toBe('c1');
   });
 
   it('keeps the same sorting choices in words, and sorts by price', () => {
@@ -283,5 +287,21 @@ describe('the dish editor sheet', () => {
     expect(screen.getByRole('button', { name: 'Remove Mint Margarita' })).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Available to order' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+  });
+
+  it('uses only a single category dropdown even when a catalog has many categories', () => {
+    const manyCategories = [
+      { id: 'cat_all', name: 'All' },
+      ...Array.from({ length: 12 }, (_, idx) => ({ id: `cat_${idx}`, name: `Category ${idx + 1}` })),
+    ];
+    mockCatalog({ categories: manyCategories });
+    renderPage();
+    expect(screen.queryByTestId('menu-categories')).toBeNull();
+    const selects = screen.getAllByTestId('menu-category-select') as HTMLSelectElement[];
+    expect(selects).toHaveLength(1);
+    const select = selects[0];
+    expect(within(select).getByRole('option', { name: 'All categories (3)' })).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'cat_3' } });
+    expect(select.value).toBe('cat_3');
   });
 });

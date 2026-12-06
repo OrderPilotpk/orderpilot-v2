@@ -339,25 +339,28 @@ export function CustomerOrderTrackingPage({
             <section aria-label={isDineIn ? "Live Order Status" : "Order Tracking"} className={card}>
               <h2 className={cardTitle}>{isDineIn ? "Live Order Status" : "Order Tracking"}</h2>
               <p className="mb-5 mt-1 text-sm text-ink-muted">
-                {isDineIn
-                  ? status === "ready"
-                    ? "Ready to be served at your table"
-                    : status === "preparing"
-                      ? "Food is being prepared in the kitchen"
-                      : status === "confirmed"
-                        ? "Restaurant accepted your order"
-                        : status === "completed"
-                          ? "Your order has been served"
-                          : "Order received by restaurant"
-                  : "Order status updates from the restaurant"}
+                {paymentWait
+                  ? "Order tracking starts once your payment is verified."
+                  : isDineIn
+                    ? status === "ready"
+                      ? "Ready to be served at your table"
+                      : status === "preparing"
+                        ? "Food is being prepared in the kitchen"
+                        : status === "confirmed"
+                          ? "Restaurant accepted your order"
+                          : status === "completed"
+                            ? "Your order has been served"
+                            : "Order received by restaurant"
+                    : "Order status updates from the restaurant"}
               </p>
 
               <ol aria-label="Order status">
                 {visibleTrackingSteps.map((step, index) => {
                   const canonicalIndex = STATUS_ORDER.indexOf(step.id)
-                  const isCompleted = !isCancelled && (canonicalIndex < currentStatusIndex || (isFinished && canonicalIndex === currentStatusIndex))
-                  const isCurrent = canonicalIndex === currentStatusIndex
-                  const isReached = isCancelled || (!isUnknown && canonicalIndex <= currentStatusIndex)
+                  const waitingPaymentHold = Boolean(paymentWait)
+                  const isCompleted = !isCancelled && !waitingPaymentHold && (canonicalIndex < currentStatusIndex || (isFinished && canonicalIndex === currentStatusIndex))
+                  const isCurrent = !waitingPaymentHold && canonicalIndex === currentStatusIndex
+                  const isReached = isCancelled || (!waitingPaymentHold && !isUnknown && canonicalIndex <= currentStatusIndex)
                   const isLast = index === visibleTrackingSteps.length - 1
 
                   return (
@@ -377,7 +380,7 @@ export function CustomerOrderTrackingPage({
                         >
                           {isCompleted ? <CheckIcon aria-hidden="true" className="size-4" strokeWidth={3} /> : <span aria-hidden="true">{isCancelled ? "×" : index + 1}</span>}
                         </span>
-                        {!isLast ? <span aria-hidden="true" className={cn("my-1 min-h-6 w-0.5 flex-1", canonicalIndex < currentStatusIndex ? "bg-ink" : "bg-line")} /> : null}
+                        {!isLast ? <span aria-hidden="true" className={cn("my-1 min-h-6 w-0.5 flex-1", !waitingPaymentHold && canonicalIndex < currentStatusIndex ? "bg-ink" : "bg-line")} /> : null}
                       </div>
 
                       <div className={cn("min-w-0 pt-0.5", !isLast && "pb-3")}>
