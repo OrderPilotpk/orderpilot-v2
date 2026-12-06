@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Domain\CommercialBilling\Notifications\OnboardingNoticeDetector;
 use App\Mail\PaygNoticeMail;
 use App\Mail\ResetPasswordMail;
+use App\Mail\SecurityNoticeMail;
 use App\Mail\TopUpDecisionMail;
 use App\Mail\VerifyEmailMail;
 use App\Models\User;
@@ -32,6 +33,8 @@ class RequiredMailsHaveNoUnsubscribeTest extends TestCase
         $mails = [
             new VerifyEmailMail($user, 'https://app.example.com/verify', 'Burger Hub'),
             new ResetPasswordMail('123456', 'Sam', 'owner@example.com'),
+            new SecurityNoticeMail(SecurityNoticeMail::PASSWORD_CHANGED, 'owner@example.com', 'Sam', '6 Dec 2026, 3:00 pm PKT'),
+            new SecurityNoticeMail(SecurityNoticeMail::WHATSAPP_DISCONNECTED, 'owner@example.com', 'Sam', '6 Dec 2026, 3:00 pm PKT', 'Burger Hub', 'Ali'),
             new TopUpDecisionMail('verified', 'Burger Hub', 'PKR 1,500', 'REF-1', null, 'owner@example.com'),
             new PaygNoticeMail('payg_trial_d4', ['trial_ends_at' => '2026-12-25T09:00:00+00:00', 'timezone' => 'Asia/Karachi'], 'Burger Hub', 'delivery-1', (string) $user->id),
         ];

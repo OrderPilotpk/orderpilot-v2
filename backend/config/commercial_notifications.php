@@ -62,6 +62,11 @@ return [
         'window_end_hour' => 20,
         'grace_hours' => 24,
     ],
+    // Security e-mails (password changed, WhatsApp disconnected from the dashboard). Required mails (no unsubscribe), OFF by default and
+    // independent of the other switches; they also need `email_enabled`. Wording is PROVISIONAL.
+    'security' => [
+        'enabled' => filter_var(env('COMMERCIAL_SECURITY_NOTICES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+    ],
     // WhatsApp connection notice (EMAIL ONLY): a connection that used to work and has stayed disconnected for `min_minutes`. OFF by default,
     // independent of the mode and of the other switches. Wording is PROVISIONAL. `lookback_hours`: enabling never replays old disconnects.
     'connection' => [

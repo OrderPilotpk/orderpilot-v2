@@ -114,6 +114,8 @@ class WhatsAppConnectionController extends Controller
             return ApiResponse::error('DISCONNECT_FAILED', 'Failed to disconnect WhatsApp gateway session.', 500);
         }
 
+        app(\App\Domain\Notifications\SecurityNotifier::class)->whatsappDisconnected($business, request()->user());
+
         return ApiResponse::success(['message' => 'WhatsApp disconnected successfully.']);
     }
 }
