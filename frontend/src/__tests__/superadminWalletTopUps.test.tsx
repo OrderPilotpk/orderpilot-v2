@@ -326,4 +326,19 @@ describe('notifications', () => {
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('pending-wallet-topups-panel')).toBeNull();
   });
+
+  it('refetches Pending top-ups fresh on remount even when QueryClient has a 5-minute global staleTime', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000, refetchOnWindowFocus: false } },
+    });
+    api.walletTopUps.mockResolvedValueOnce(page([])).mockResolvedValueOnce(page([claim({ business_name: 'Urban Bites Hyderabad', amount_minor: 660_000 })]));
+
+    const first = wrap(<FinanceWalletTopUps />, client);
+    expect(await screen.findByText('No wallet top-ups need checking.')).toBeTruthy();
+    first.unmount();
+
+    wrap(<FinanceWalletTopUps />, client);
+    expect(await screen.findByText('Urban Bites Hyderabad')).toBeTruthy();
+    expect(api.walletTopUps).toHaveBeenCalledTimes(2);
+  });
 });

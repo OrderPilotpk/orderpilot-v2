@@ -98,7 +98,13 @@ function FinanceWalletTopUpsContent({
   useEffect(() => { setPage(1); }, [search, status, methodFilter, businessIdParam]);
 
   const filters = { page, per_page: 20, business_id: businessIdParam, status: status || undefined, payment_method: methodFilter || undefined, search: search.trim() || undefined };
-  const list = useQuery({ queryKey: ['finance-wallet-topups', filters], queryFn: () => commercialBillingAdminApi.walletTopUps(filters) });
+  const list = useQuery({
+    queryKey: ['finance-wallet-topups', filters],
+    queryFn: () => commercialBillingAdminApi.walletTopUps(filters),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+  });
   const selected = useQuery({ queryKey: ['finance-wallet-topup', selectedId], queryFn: () => commercialBillingAdminApi.walletTopUp(selectedId!), enabled: !!selectedId });
   const claim = selected.data;
 
