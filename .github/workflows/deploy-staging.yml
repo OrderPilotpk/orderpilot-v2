@@ -348,6 +348,13 @@ jobs:
               .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}]
             end) |
 
+            # Baileys (WhatsApp Web QR) gateway: staging only. The shared templates stay untouched so production
+            # task definitions never reference a key that the production secret does not have yet.
+            (if (.containerDefinitions[0].secrets | any(.name == "GATEWAY_SECRET")) then . else
+              .containerDefinitions[0].secrets += [{"name": "GATEWAY_SECRET", "valueFrom": ($secretArn + ":GATEWAY_SECRET::")}]
+            end) |
+            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("BAILEYS_GATEWAY_URL"; "http://whatsapp-gateway-staging.orderpilot.internal:3001")) |
+
             # Tester allowlist: exactly one reference to the staging secret when enabled, none when disabled.
             .containerDefinitions[0].secrets = (
               [.containerDefinitions[0].secrets[] | select(.name != "AGENT_PILOT_NUMBERS")] +
@@ -439,6 +446,13 @@ jobs:
               .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}]
             end) |
 
+            # Baileys (WhatsApp Web QR) gateway: staging only. The shared templates stay untouched so production
+            # task definitions never reference a key that the production secret does not have yet.
+            (if (.containerDefinitions[0].secrets | any(.name == "GATEWAY_SECRET")) then . else
+              .containerDefinitions[0].secrets += [{"name": "GATEWAY_SECRET", "valueFrom": ($secretArn + ":GATEWAY_SECRET::")}]
+            end) |
+            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("BAILEYS_GATEWAY_URL"; "http://whatsapp-gateway-staging.orderpilot.internal:3001")) |
+
             # Tester allowlist: exactly one reference to the staging secret when enabled, none when disabled.
             .containerDefinitions[0].secrets = (
               [.containerDefinitions[0].secrets[] | select(.name != "AGENT_PILOT_NUMBERS")] +
@@ -469,7 +483,9 @@ jobs:
             .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("APP_ENV"; "staging") | set_env("APP_DEBUG"; "false") | set_env("RUN_MIGRATIONS"; "false") | set_env("APP_URL"; "https://staging-api.orderpilot.pk") | set_env("FRONTEND_URL"; "https://staging.orderpilot.pk") | set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk") | (reduce $notice[] as $n (.; set_env($n.name; $n.value)))) |
             .containerDefinitions[0].secrets = (.containerDefinitions[0].secrets | map(.name as $n | .valueFrom as $v | ($v | split(":")[-3]) as $key | {name: $n, valueFrom: ($secretArn + ":" + $key + "::")})) |
             (if (.containerDefinitions[0].secrets | any(.name == "REDIS_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_DB", "valueFrom": ($secretArn + ":REDIS_DB::")}] end) |
-            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}] end)
+            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}] end) |
+            (if (.containerDefinitions[0].secrets | any(.name == "GATEWAY_SECRET")) then . else .containerDefinitions[0].secrets += [{"name": "GATEWAY_SECRET", "valueFrom": ($secretArn + ":GATEWAY_SECRET::")}] end) |
+            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("BAILEYS_GATEWAY_URL"; "http://whatsapp-gateway-staging.orderpilot.internal:3001"))
             ' "$TEMP_SCHEDULER_TASK_DEF" > "$TEMP_SCHEDULER_TASK_DEF.tmp" && mv "$TEMP_SCHEDULER_TASK_DEF.tmp" "$TEMP_SCHEDULER_TASK_DEF"
 
       - name: Hard Safety Preflight Assertions
