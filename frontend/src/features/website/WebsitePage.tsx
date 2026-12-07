@@ -1,10 +1,12 @@
 import { useContext, useEffect, useState } from 'react';
 import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Switch } from '../../components/ui/switch';
 import { MAX_ANNOUNCEMENT, WEBSITE_FONTS, type WebsiteFont } from '../../api/website.api';
+import { BannerList } from './BannerList';
+import { PhonePreview } from './PhonePreview';
 import { useWebsiteDraft } from './useWebsiteDraft';
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -20,6 +22,21 @@ function LeaveGuard({ when }: { when: boolean }) {
     else blocker.reset();
   }, [blocker]);
   return null;
+}
+
+/** True from the `lg` breakpoint up (1024 px): there the preview sits beside the form; below it, a button opens it full screen. */
+function useIsDesktop(): boolean {
+  const query = '(min-width: 1024px)';
+  const [matches, setMatches] = useState(() => (typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : true));
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+  return matches;
 }
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
@@ -59,6 +76,8 @@ export function WebsitePage() {
   const { draft } = website;
   const inDataRouter = useContext(UNSAFE_DataRouterContext) !== null;
   const [hexText, setHexText] = useState('');
+  const isDesktop = useIsDesktop();
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   // The text box follows the saved or reset colour; a half-typed value is never overwritten (it is not a valid colour yet).
   useEffect(() => {
@@ -107,6 +126,11 @@ export function WebsitePage() {
           <Button onClick={website.reset} type="button" variant="outline">
             Reset to defaults
           </Button>
+          {!isDesktop ? (
+            <Button onClick={() => setPreviewOpen(true)} type="button" variant="outline">
+              Preview Website
+            </Button>
+          ) : null}
           <Button disabled={!website.dirty || !hexValid || website.saving} onClick={() => void website.save()} type="button">
             {website.saving ? 'Saving…' : 'Save Changes'}
           </Button>
@@ -118,6 +142,7 @@ export function WebsitePage() {
         </p>
       ) : null}
 
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
       <div className="space-y-5">
         <Section title="Brand appearance">
           <div>
@@ -159,6 +184,10 @@ export function WebsitePage() {
           </div>
         </Section>
 
+        <Section title="Slider banners" hint="Pictures that slide across the top of your menu.">
+          <BannerList banners={draft.banners} onMove={website.moveBanner} onRemove={website.removeBanner} onUpload={website.addBanner} />
+        </Section>
+
         <Section title="Announcement bar" hint="A short message at the top of your menu, like “Free delivery over Rs. 1,500”.">
           <div className="flex items-center gap-3">
             <Switch
@@ -184,6 +213,28 @@ export function WebsitePage() {
           </div>
         </Section>
       </div>
+
+      {isDesktop ? (
+        <aside className="hidden lg:block">
+          <div className="sticky top-4">
+            <PhonePreview draft={draft} storefrontUrl={website.storefrontUrl} />
+          </div>
+        </aside>
+      ) : null}
+      </div>
+
+      {!isDesktop && previewOpen ? (
+        <div className="fixed inset-0 z-50 flex flex-col bg-counter p-3">
+          <div className="mb-2 flex justify-end">
+            <Button aria-label="Close preview" onClick={() => setPreviewOpen(false)} size="icon" type="button" variant="outline">
+              <X aria-hidden="true" className="size-4" />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1">
+            <PhonePreview draft={draft} fill storefrontUrl={website.storefrontUrl} />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

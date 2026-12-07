@@ -31,6 +31,27 @@ export function useWebsiteDraft() {
     setDraft((current) => (current ? { ...current, [key]: value } : current));
   }, []);
 
+  /** Uploads a banner right away and adds it to the draft; it is part of the saved list only after Save. */
+  const addBanner = useCallback(async (file: File) => {
+    const banner = await websiteApi.uploadBanner(file);
+    setDraft((current) => (current ? { ...current, banners: [...current.banners, banner] } : current));
+  }, []);
+
+  /** Only the draft changes; the file is deleted by the server when the list is saved without it. */
+  const removeBanner = useCallback((id: string) => {
+    setDraft((current) => (current ? { ...current, banners: current.banners.filter((banner) => banner.id !== id) } : current));
+  }, []);
+
+  const moveBanner = useCallback((from: number, to: number) => {
+    setDraft((current) => {
+      if (!current || to < 0 || to >= current.banners.length || from === to) return current;
+      const banners = [...current.banners];
+      const [moved] = banners.splice(from, 1);
+      banners.splice(to, 0, moved);
+      return { ...current, banners };
+    });
+  }, []);
+
   /** Puts the defaults in the form. They only reach the storefront after Save. */
   const reset = useCallback(() => {
     if (server) setDraft(server.defaults);
@@ -61,6 +82,9 @@ export function useWebsiteDraft() {
     saving,
     error,
     setField,
+    addBanner,
+    removeBanner,
+    moveBanner,
     reset,
     save,
   };
