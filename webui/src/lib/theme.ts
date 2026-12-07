@@ -1,7 +1,7 @@
 /**
  * Restaurant theme for the storefront.
  *
- * A restaurant may choose three things: an accent colour, one of three fonts and a corner style. Everything else in the design
+ * A restaurant may choose an accent colour, a heading font and a body font (from six), and a corner style. Everything else in the design
  * is fixed (see the tokens in src/index.css). The server will send `theme` with the storefront menu response (stored in
  * business.metadata.theme); until it does, every storefront simply uses DEFAULT_THEME.
  *
@@ -10,20 +10,23 @@
  * shown as-is, and it is never rejected.
  */
 
-export type ThemeFont = "poppins" | "dm-sans" | "lora"
+export type ThemeFont = "poppins" | "dm-sans" | "inter" | "lora" | "playfair-display" | "montserrat"
 export type ThemeCorners = "sharp" | "soft" | "round"
 
 export type Theme = {
   /** `#rrggbb` */
   accent: string
-  font: ThemeFont
+  /** Headings: the restaurant name, section and dish titles. */
+  headingFont: ThemeFont
+  /** Everything else. May be the same font as the headings. */
+  bodyFont: ThemeFont
   corners: ThemeCorners
 }
 
-export const THEME_FONTS: readonly ThemeFont[] = ["poppins", "dm-sans", "lora"]
+export const THEME_FONTS: readonly ThemeFont[] = ["poppins", "dm-sans", "inter", "lora", "playfair-display", "montserrat"]
 export const THEME_CORNERS: readonly ThemeCorners[] = ["sharp", "soft", "round"]
 
-export const DEFAULT_THEME: Theme = { accent: "#15803d", font: "poppins", corners: "soft" }
+export const DEFAULT_THEME: Theme = { accent: "#15803d", headingFont: "poppins", bodyFont: "dm-sans", corners: "soft" }
 
 const INK = "#12202b"
 const WHITE = "#ffffff"
@@ -36,13 +39,18 @@ const SERIF_FALLBACK = 'ui-serif, Georgia, "Times New Roman", serif'
 const FONT_STACKS: Record<ThemeFont, string> = {
   poppins: `"Poppins", ${SANS_FALLBACK}`,
   "dm-sans": `"DM Sans", ${SANS_FALLBACK}`,
+  inter: `"Inter", ${SANS_FALLBACK}`,
   lora: `"Lora", ${SERIF_FALLBACK}`,
+  "playfair-display": `"Playfair Display", ${SERIF_FALLBACK}`,
+  montserrat: `"Montserrat", ${SANS_FALLBACK}`,
 }
 
-/** Fonts other than the default are fetched when a restaurant picks them (the default ships in index.html). */
+/** Fonts other than the two defaults are fetched when a restaurant picks them (the defaults ship in index.html). */
 const FONT_HREF: Partial<Record<ThemeFont, string>> = {
-  "dm-sans": "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap",
+  inter: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap",
   lora: "https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap",
+  "playfair-display": "https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&display=swap",
+  montserrat: "https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap",
 }
 
 const CORNER_RADII: Record<ThemeCorners, { control: number; surface: number }> = {
@@ -158,9 +166,10 @@ function readableAccent(accent: string): { accent: string; soft: string } {
 export function parseTheme(input: unknown): Theme {
   const source = input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {}
   const accent = typeof source.accent === "string" && HEX_COLOR.test(source.accent.trim()) ? source.accent.trim().toLowerCase() : DEFAULT_THEME.accent
-  const font = THEME_FONTS.find((candidate) => candidate === source.font) ?? DEFAULT_THEME.font
+  const headingFont = THEME_FONTS.find((candidate) => candidate === source.headingFont) ?? DEFAULT_THEME.headingFont
+  const bodyFont = THEME_FONTS.find((candidate) => candidate === source.bodyFont) ?? DEFAULT_THEME.bodyFont
   const corners = THEME_CORNERS.find((candidate) => candidate === source.corners) ?? DEFAULT_THEME.corners
-  return { accent, font, corners }
+  return { accent, headingFont, bodyFont, corners }
 }
 
 /** The theme in a storefront payload (`theme`, or `restaurant.theme`), or null when the server sent none. */
@@ -192,7 +201,8 @@ export function deriveThemeVars(theme: Theme): Record<string, string> {
     "--on-accent": onAccent,
     "--radius-control": `${radii.control}px`,
     "--radius-surface": `${radii.surface}px`,
-    "--font-sans": FONT_STACKS[safe.font],
+    "--font-sans": FONT_STACKS[safe.bodyFont],
+    "--font-heading": FONT_STACKS[safe.headingFont],
   }
 }
 
@@ -215,7 +225,10 @@ export function loadThemeFont(font: ThemeFont, target: HTMLElement = document.do
   link.addEventListener("error", () => {
     link.remove()
     if (target.style.getPropertyValue("--font-sans") === FONT_STACKS[font]) {
-      target.style.setProperty("--font-sans", FONT_STACKS[DEFAULT_THEME.font])
+      target.style.setProperty("--font-sans", FONT_STACKS[DEFAULT_THEME.bodyFont])
+    }
+    if (target.style.getPropertyValue("--font-heading") === FONT_STACKS[font]) {
+      target.style.setProperty("--font-heading", FONT_STACKS[DEFAULT_THEME.headingFont])
     }
   })
   doc.head.appendChild(link)
@@ -227,7 +240,8 @@ export function applyTheme(theme: Theme | null | undefined, element: HTMLElement
   const resolved = parseTheme(theme ?? DEFAULT_THEME)
   const vars = deriveThemeVars(resolved)
   for (const [name, value] of Object.entries(vars)) element.style.setProperty(name, value)
-  loadThemeFont(resolved.font, element)
+  loadThemeFont(resolved.bodyFont, element)
+  if (resolved.headingFont !== resolved.bodyFont) loadThemeFont(resolved.headingFont, element)
   const meta = element.ownerDocument.querySelector('meta[name="theme-color"]')
   if (meta) meta.setAttribute("content", vars["--accent"])
   return vars
@@ -235,7 +249,7 @@ export function applyTheme(theme: Theme | null | undefined, element: HTMLElement
 
 /** Remove every runtime override, so the defaults in index.css apply again. */
 export function resetTheme(element: HTMLElement = document.documentElement): void {
-  for (const name of ["--accent", "--accent-strong", "--accent-soft", "--on-accent", "--radius-control", "--radius-surface", "--font-sans"]) {
+  for (const name of ["--accent", "--accent-strong", "--accent-soft", "--on-accent", "--radius-control", "--radius-surface", "--font-sans", "--font-heading"]) {
     element.style.removeProperty(name)
   }
 }
