@@ -88,6 +88,8 @@ Route::prefix('v1')->group(function () {
     Route::get('media/menu-deals/{id}', [MenuDealImageController::class, 'show'])->middleware('throttle:1200,1');
     // A restaurant's logo (public: the dashboard, the web menu and the browser tab icon show it).
     Route::get('media/business-logos/{id}', [BusinessLogoController::class, 'show'])->middleware('throttle:1200,1');
+    // A slider banner of a restaurant's storefront (public).
+    Route::get('media/website-banners/{businessId}/{id}', [\App\Http\Controllers\Api\V1\WebsiteBannerController::class, 'show'])->middleware('throttle:1200,1');
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
