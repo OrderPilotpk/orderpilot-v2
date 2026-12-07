@@ -437,6 +437,22 @@ function CartSummary({
 }
 
 /** At most this many banners slide; each stays for this long. */
+/** True on a wide screen (1024 px and up). Where the browser cannot tell (tests, old engines) it counts as wide. */
+function useIsDesktop() {
+  const query = "(min-width: 1024px)"
+  const read = () => (typeof window.matchMedia === "function" ? window.matchMedia(query).matches : true)
+  const [wide, setWide] = useState(read)
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
+    const list = window.matchMedia(query)
+    const onChange = () => setWide(list.matches)
+    onChange()
+    list.addEventListener("change", onChange)
+    return () => list.removeEventListener("change", onChange)
+  }, [])
+  return wide
+}
+
 const MAX_BANNERS = 5
 const BANNER_INTERVAL_MS = 5000
 
@@ -445,7 +461,7 @@ const BANNER_INTERVAL_MS = 5000
  * none (or none of them loads). It stops while a finger or the pointer is on it, and does not move at all for people who
  * asked their device for less motion.
  */
-function CoverCarousel({ banners }: { banners: string[] }) {
+function CoverCarousel({ banners, desktop }: { banners: string[]; desktop: boolean }) {
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   // A photo that fails to load is dropped, so the browser's broken-image icon never shows; with none left the tinted band stays.
@@ -466,7 +482,7 @@ function CoverCarousel({ banners }: { banners: string[] }) {
 
   return (
     <div
-      className="group relative h-48 w-full overflow-hidden bg-accent-soft sm:h-60 lg:h-72 lg:rounded-surface"
+      className={cn("group relative w-full overflow-hidden bg-accent-soft", desktop ? "h-36 rounded-surface sm:h-52 lg:h-72" : "h-48 sm:h-60")}
       data-testid="menu-cover"
       onBlur={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -609,6 +625,11 @@ export function CustomerMenuPage({
   const closedTitle = pausedMessage ?? CLOSED_TITLE
   const [searchQuery, setSearchQuery] = useState("")
   const [searchOpen, setSearchOpen] = useState(false)
+  const [overlayQuery, setOverlayQuery] = useState("")
+  // Set once the customer has confirmed how they want the order (Done in Order details); until then the first add asks.
+  const [orderTypeChosen, setOrderTypeChosen] = useState(false)
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
+  const isDesktop = useIsDesktop()
   // On a phone the cart is a view of this page (never a jump to the checkout form): the person can change quantities first.
   const [cartOpen, setCartOpen] = useState(activeMobileTab === "cart")
   // The "Order details" window (opened from the pill at the top): how the order is received, and where from.
@@ -648,6 +669,12 @@ export function CustomerMenuPage({
       [product.name, product.description, ...(product.variations ?? [])].join(" ").toLocaleLowerCase().includes(query),
     )
   }, [products, searchQuery])
+
+  const overlayProducts = useMemo(() => {
+    const query = overlayQuery.trim().toLocaleLowerCase()
+    if (!query) return products
+    return products.filter((product) => [product.name, product.description, ...(product.variations ?? [])].join(" ").toLocaleLowerCase().includes(query))
+  }, [products, overlayQuery])
 
   const visibleCategories = menuCategories
     .map((category) => ({
@@ -908,21 +935,34 @@ export function CustomerMenuPage({
           ? "Choose delivery area"
           : `Delivery from ${restaurant.name}`
 
-  // The phone layout keeps search behind an icon; opening it brings the field into view and focuses it.
-  function openSearch() {
-    setSearchOpen(true)
-    window.requestAnimationFrame(() => {
-      const field = document.querySelector<HTMLInputElement>('input[aria-label="Search menu"]')
-      field?.scrollIntoView({ block: "nearest" })
-      field?.focus()
-    })
-  }
-
   // Choosing Delivery when the restaurant has delivery areas: ask for the area right away (in the Order details window).
   function changeMode(mode: FulfillmentMode) {
     onFulfillmentModeChange?.(mode)
     if (mode === "delivery" && zones.length > 0 && !selectedZone) setDetailsOpen(true)
   }
+  // A new order starts by choosing pick-up or delivery (and the area), so a dish is never put together for a place the restaurant does not serve.
+  const needsOrderType = !dineInActive && !orderTypeChosen && cartItemCount === 0
+  function whenOrderTypeKnown(action: () => void) {
+    if (needsOrderType) {
+      setPendingAction(() => action)
+      setDetailsOpen(true)
+      return
+    }
+    action()
+  }
+  function closeDetails(confirmed: boolean) {
+    setDetailsOpen(false)
+    const action = pendingAction
+    setPendingAction(null)
+    if (!confirmed) return
+    setOrderTypeChosen(true)
+    action?.()
+  }
+  const addProduct = (product: MenuProduct) => whenOrderTypeKnown(() => onAddProduct?.(product))
+  const selectProduct = (product: MenuProduct) => whenOrderTypeKnown(() => onProductSelect?.(product))
+  const selectDeal = (deal: MenuDeal) => whenOrderTypeKnown(() => onDealSelect?.(deal))
+  const needsArea = fulfillmentMode === "delivery" && !dineInActive && zones.length > 0 && !selectedZone
+
   const serviceLine = [
     deliveryOn ? (typeof restaurant.deliveryFee === "number" ? `Delivery ${formatMoney(restaurant.deliveryFee, currencyLabel)}` : "Delivery") : null,
     pickupOn ? "Pick-up" : null,
@@ -930,25 +970,138 @@ export function CustomerMenuPage({
     .filter(Boolean)
     .join(" · ")
 
+  const ordersCard = (
+    <>
+            {ordersInProgress && ordersInProgress.count > 0 && onViewOrders ? (
+              <button
+                aria-label="View my table's orders"
+                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                data-testid="orders-in-progress"
+                onClick={onViewOrders}
+                type="button"
+              >
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
+                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-semibold text-ink">
+                    {ordersInProgress.count === 1 ? "1 order in progress" : `${ordersInProgress.count} orders in progress`}
+                  </span>
+                  <span className="block truncate text-sm text-ink-muted">{ordersInProgress.summary}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
+                  View all
+                  <ChevronRightIcon aria-hidden="true" className="size-4" />
+                </span>
+              </button>
+            ) : onTrackLastOrder ? (
+              <button
+                aria-label="Track my last order"
+                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={onTrackLastOrder}
+                type="button"
+              >
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
+                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-semibold text-ink">Your last order</span>
+                  <span className="block text-sm text-ink-muted">See where it is</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
+                  Track
+                  <ChevronRightIcon aria-hidden="true" className="size-4" />
+                </span>
+              </button>
+            ) : null}
+    </>
+  )
+
   return (
     <div className={cn("animate-page-in min-h-svh bg-counter pb-24 text-ink lg:pb-0", className)}>
       {announcement?.text ? <AnnouncementBar text={announcement.text} /> : null}
-      <main className="relative mx-auto w-full max-w-[1200px] px-4 pb-6 pt-0 lg:pt-6">
+      <main className={cn("relative mx-auto w-full max-w-[1200px] px-4 pb-6", isDesktop ? "pt-4 lg:pt-6" : "pt-0")}>
         {orderingClosed ? (
-          <div className="mb-4 mt-4" data-testid={pausedMessage ? "online-ordering-paused" : undefined}>
+          <div className={cn("mb-4", !isDesktop && "mt-4")} data-testid={pausedMessage ? "online-ordering-paused" : undefined}>
             <Notice tone="warning">{pausedMessage ?? CLOSED_BANNER}</Notice>
           </div>
         ) : null}
 
-        <div className="pointer-events-none absolute inset-x-4 top-3 z-20 flex items-center justify-end gap-2 lg:pointer-events-auto lg:static lg:mb-4" data-testid="menu-topbar">
+        {isDesktop ? (
+          <>
+        <div className="mb-4 flex items-center justify-between gap-3" data-testid="menu-topbar">
+          <div className="flex min-w-0 items-center gap-3">
+            <RestaurantLogo className="size-11 shrink-0 rounded-full object-cover" name={restaurant.name} src={restaurant.imageUrl} />
+            <button
+              aria-haspopup="dialog"
+              aria-label={`${orderTypeText}, order details`}
+              className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-full bg-paper px-4 text-sm font-medium text-ink shadow-raised transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              data-testid="order-details-pill"
+              onClick={() => setDetailsOpen(true)}
+              type="button"
+            >
+              <MapPinIcon aria-hidden="true" className="size-4 shrink-0" />
+              <span className="truncate">
+                {orderTypeText}
+              </span>
+              <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0" />
+            </button>
+          </div>
           <button
-            aria-label="Open search"
-            className="pointer-events-auto inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-ink/55 text-paper backdrop-blur transition-colors hover:bg-ink/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
-            onClick={openSearch}
+            aria-label={cartItemCount > 0 ? `Open cart, ${cartItemCount} items` : "Open cart"}
+            className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-paper text-ink shadow-raised transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            data-testid="top-cart-button"
+            onClick={() => openTab("cart")}
             type="button"
           >
-            <SearchIcon aria-hidden="true" className="size-5" />
+            <ShoppingBasketIcon aria-hidden="true" className="size-5" />
+            {cartItemCount > 0 ? (
+              <span aria-hidden="true" className="absolute -right-1 -top-1 inline-flex min-w-5 items-center justify-center rounded-full bg-ink px-1 text-xs font-bold tabular-nums text-paper">
+                {cartItemCount > 99 ? "99+" : cartItemCount}
+              </span>
+            ) : null}
           </button>
+        </div>
+
+        <header className="mb-6" data-testid="menu-header">
+          {/* A wide rounded cover photo when the restaurant has one; otherwise a plain tinted band, so the page still has a top. */}
+          <CoverCarousel banners={coverSlides} desktop={isDesktop} />
+          <div className="mt-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-3xl font-bold tracking-tight text-ink lg:text-4xl">{restaurant.name}</h1>
+              {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
+                <Badge tone={restaurant.isOpen ? "success" : "danger"}>{restaurant.isOpen ? "Open now" : "Closed"}</Badge>
+              )}
+            </div>
+            <p className="mt-1.5 flex items-start gap-1.5 text-sm text-ink-muted">
+              <MapPinIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              <span className="min-w-0">{restaurant.address}</span>
+            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-0 text-sm text-ink-muted">
+              <a className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent hover:text-accent-strong" href={`tel:${restaurant.phone.replace(/\s/g, "")}`}>
+                <PhoneIcon aria-hidden="true" className="size-4" />
+                {restaurant.phone}
+              </a>
+              {typeof restaurant.rating === "number" ? (
+                <span className="inline-flex items-center gap-1">
+                  <StarIcon aria-hidden="true" className="size-4 fill-current text-warning" />
+                  <span>({restaurant.rating.toFixed(1)})</span>
+                </span>
+              ) : null}
+              {!isDineIn && serviceLine ? <span>{serviceLine}</span> : null}
+            </div>
+
+            <div className="mt-3 max-w-md">
+              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
+            </div>
+
+            {ordersCard}
+          </div>
+        </header>
+          </>
+        ) : (
+          <>
+        <div className="pointer-events-none absolute inset-x-4 top-3 z-20 flex items-center justify-end gap-2 lg:pointer-events-auto lg:static lg:mb-4" data-testid="menu-topbar">
           <button
             aria-label={cartItemCount > 0 ? `Open cart, ${cartItemCount} items` : "Open cart"}
             className="pointer-events-auto relative inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-ink/55 text-paper backdrop-blur transition-colors hover:bg-ink/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:bg-paper lg:text-ink lg:shadow-raised lg:backdrop-blur-none lg:hover:bg-line"
@@ -968,7 +1121,7 @@ export function CustomerMenuPage({
         <header className="mb-6" data-testid="menu-header">
           {/* Edge to edge on a phone, a wide rounded photo on a big screen. */}
           <div className="-mx-4 lg:mx-0">
-            <CoverCarousel banners={coverSlides} />
+            <CoverCarousel banners={coverSlides} desktop={isDesktop} />
           </div>
           <div className="relative z-10 -mt-10">
             <RestaurantLogo className="size-20 rounded-2xl border-4 border-counter object-cover shadow-raised" name={restaurant.name} src={restaurant.imageUrl} />
@@ -1014,55 +1167,17 @@ export function CustomerMenuPage({
               </button>
             </div>
 
-            {ordersInProgress && ordersInProgress.count > 0 && onViewOrders ? (
-              <button
-                aria-label="View my table's orders"
-                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                data-testid="orders-in-progress"
-                onClick={onViewOrders}
-                type="button"
-              >
-                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
-                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-base font-semibold text-ink">
-                    {ordersInProgress.count === 1 ? "1 order in progress" : `${ordersInProgress.count} orders in progress`}
-                  </span>
-                  <span className="block truncate text-sm text-ink-muted">{ordersInProgress.summary}</span>
-                </span>
-                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
-                  View all
-                  <ChevronRightIcon aria-hidden="true" className="size-4" />
-                </span>
-              </button>
-            ) : onTrackLastOrder ? (
-              <button
-                aria-label="Track my last order"
-                className="mt-3 flex min-h-16 w-full items-center gap-3 rounded-surface border border-line bg-paper px-4 py-3 text-left transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                onClick={onTrackLastOrder}
-                type="button"
-              >
-                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-counter text-ink">
-                  <ReceiptTextIcon aria-hidden="true" className="size-5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-base font-semibold text-ink">Your last order</span>
-                  <span className="block text-sm text-ink-muted">See where it is</span>
-                </span>
-                <span className="flex shrink-0 items-center gap-1 text-sm font-semibold text-ink">
-                  Track
-                  <ChevronRightIcon aria-hidden="true" className="size-4" />
-                </span>
-              </button>
-            ) : null}
+            {ordersCard}
           </div>
         </header>
+          </>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,1fr)] lg:items-start lg:gap-x-8">
         <div className="contents" data-testid="menu-search-view">
           <div className="sticky top-0 z-30 -mx-4 mb-2 border-b border-line bg-counter px-4 pt-2 lg:contents">
-            <div className={cn("relative pb-2 lg:col-start-2 lg:row-start-1 lg:mb-6 lg:pb-0", !searchOpen && !searchQuery && "max-lg:hidden")}>
+            {isDesktop ? (
+            <div className="relative lg:col-start-2 lg:row-start-1 lg:mb-6">
               <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
               <Input
                 aria-label="Search menu"
@@ -1085,6 +1200,7 @@ export function CustomerMenuPage({
                 </Button>
               ) : null}
             </div>
+            ) : null}
 
             <div className="relative mt-1 max-lg:pr-11 lg:sticky lg:top-6 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:self-start">
               <p className="mb-1 hidden px-3 text-base font-semibold text-ink lg:block">Menu</p>
@@ -1117,7 +1233,7 @@ export function CustomerMenuPage({
               <button
                 aria-label="Search the menu"
                 className="absolute right-0 top-0 inline-flex size-11 items-center justify-center rounded-full bg-counter text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
-                onClick={openSearch}
+                onClick={() => setSearchOpen(true)}
                 type="button"
               >
                 <SearchIcon aria-hidden="true" className="size-5" />
@@ -1192,7 +1308,7 @@ export function CustomerMenuPage({
                     <button
                       className="flex snap-start items-center gap-3 rounded-surface border border-accent/40 bg-accent-soft p-3 text-left"
                       key={deal.id}
-                      onClick={() => onDealSelect?.(deal)}
+                      onClick={() => selectDeal(deal)}
                       type="button"
                     >
                       <DishImage alt={deal.title} className="size-16 shrink-0 rounded-control object-cover" src={deal.imageUrl} />
@@ -1220,9 +1336,9 @@ export function CustomerMenuPage({
                           closedTitle={closedTitle}
                           currencyLabel={currencyLabel}
                           key={product.id}
-                          onAdd={onAddProduct}
+                          onAdd={addProduct}
                           onDecrease={decreaseProduct}
-                          onSelect={onProductSelect}
+                          onSelect={selectProduct}
                           orderingClosed={orderingClosed}
                           product={product}
                           quantityInCart={quantityByProduct.get(product.id) ?? 0}
@@ -1297,7 +1413,7 @@ export function CustomerMenuPage({
           className="animate-overlay-in fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-6"
           data-testid="order-details-dialog"
           onClick={(event) => {
-            if (event.target === event.currentTarget) setDetailsOpen(false)
+            if (event.target === event.currentTarget) closeDetails(false)
           }}
           role="dialog"
         >
@@ -1306,7 +1422,7 @@ export function CustomerMenuPage({
               <button
                 aria-label="Close order details"
                 className="inline-flex size-11 items-center justify-center rounded-full bg-counter text-ink transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                onClick={() => setDetailsOpen(false)}
+                onClick={() => closeDetails(false)}
                 type="button"
               >
                 <XIcon aria-hidden="true" className="size-5" />
@@ -1359,10 +1475,68 @@ export function CustomerMenuPage({
               <p className="text-base text-ink-muted">{restaurant.address}</p>
             </div>
             <div className="border-t border-line p-4">
-              <Button className="h-12 w-full bg-ink text-base text-paper hover:bg-ink/90" onClick={() => setDetailsOpen(false)} type="button">
+              <Button className="h-12 w-full bg-ink text-base text-paper hover:bg-ink/90" disabled={needsArea} onClick={() => closeDetails(true)} type="button">
                 Done
               </Button>
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {searchOpen && !isDesktop ? (
+        <div aria-label="Search the menu" aria-modal="true" className="animate-overlay-in fixed inset-0 z-50 overflow-y-auto bg-counter" data-testid="search-screen" role="dialog">
+          <div className="sticky top-0 z-10 flex items-center gap-2 bg-counter px-3 py-2">
+            <button
+              aria-label="Close search"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-paper text-ink shadow-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={() => {
+                setSearchOpen(false)
+                setOverlayQuery("")
+              }}
+              type="button"
+            >
+              <ChevronLeftIcon aria-hidden="true" className="size-5" />
+            </button>
+            <div className="relative min-w-0 flex-1">
+              <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
+              <Input
+                aria-label="Search dishes"
+                autoFocus
+                className="rounded-full bg-paper pl-11 [&::-webkit-search-cancel-button]:appearance-none"
+                onChange={(event) => setOverlayQuery(event.target.value)}
+                placeholder={`Search in ${restaurant.name}`}
+                type="search"
+                value={overlayQuery}
+              />
+            </div>
+          </div>
+          <div className="px-4 pb-24 pt-2">
+            {overlayProducts.length ? (
+              <>
+                <h2 className="mb-1 text-xl font-bold text-ink">{overlayQuery.trim() ? "Results" : "Dishes to try"}</h2>
+                <ul className="divide-y divide-line">
+                  {overlayProducts.map((product) => (
+                    <ProductRow
+                      closedTitle={closedTitle}
+                      currencyLabel={currencyLabel}
+                      key={product.id}
+                      onAdd={addProduct}
+                      onDecrease={decreaseProduct}
+                      onSelect={(item) => {
+                        setSearchOpen(false)
+                        setOverlayQuery("")
+                        selectProduct(item)
+                      }}
+                      orderingClosed={orderingClosed}
+                      product={product}
+                      quantityInCart={quantityByProduct.get(product.id) ?? 0}
+                    />
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <EmptyState description={`Nothing on the menu matches "${overlayQuery.trim()}". Try another word.`} title="No items found" />
+            )}
           </div>
         </div>
       ) : null}

@@ -178,6 +178,7 @@ describe("the storefront in preview mode never places an order or opens WhatsApp
     window.history.pushState({}, "", "/?preview=1")
     render(<App />)
     fireEvent.click(await screen.findByLabelText("Add Classic Burger to cart"))
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }))
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to Checkout/i }))
     fireEvent.click(await screen.findByRole("button", { name: "Pick-up" }))
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: "Ali" } })

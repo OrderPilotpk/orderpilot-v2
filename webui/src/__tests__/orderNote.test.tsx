@@ -110,6 +110,7 @@ describe("Order note (sent to the API)", () => {
     render(<App />)
     const add = await screen.findByLabelText("Add Classic Burger to cart")
     fireEvent.click(add)
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }))
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to Checkout/i }))
     fireEvent.change(await screen.findByLabelText(/full name/i), { target: { value: "Ali" } })
     fireEvent.change(screen.getByLabelText(/phone/i), { target: { value: "03001234567" } })
