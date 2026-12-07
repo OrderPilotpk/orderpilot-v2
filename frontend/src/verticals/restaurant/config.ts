@@ -55,12 +55,6 @@ export const restaurantConfig: VerticalConfig = {
       section: 'operations',
     },
     {
-      label: 'Website',
-      href: '/website',
-      icon: 'Globe',
-      section: 'operations',
-    },
-    {
       label: 'Customers',
       href: '/customers',
       icon: 'Users',
@@ -90,6 +84,13 @@ export const restaurantConfig: VerticalConfig = {
       href: '/knowledge',
       icon: 'Brain',
       section: 'ai',
+    },
+    {
+      label: 'Website',
+      href: '/website',
+      icon: 'Globe',
+      section: 'system',
+      roles: ['owner', 'manager'],
     },
     {
       label: 'Wallet & Billing',
