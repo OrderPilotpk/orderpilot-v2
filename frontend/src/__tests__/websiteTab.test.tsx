@@ -209,6 +209,30 @@ describe('Website tab: slider banners', () => {
   });
 });
 
+describe('Website tab: header and layout', () => {
+  it('does not repeat the page name as a second big heading (the top bar already shows it)', async () => {
+    vi.mocked(websiteApi.get).mockResolvedValue(serverState() as any);
+    renderPage();
+    await screen.findByRole('button', { name: 'Save Changes' });
+
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.getByText('How your online menu looks to customers.')).toBeTruthy();
+  });
+
+  it('puts the preview beside the form only on screens wide enough for both (1280 px)', async () => {
+    const queries: string[] = [];
+    window.matchMedia = ((query: string) => {
+      queries.push(query);
+      return { matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} };
+    }) as any;
+    vi.mocked(websiteApi.get).mockResolvedValue(serverState() as any);
+    renderPage();
+    await screen.findByRole('button', { name: 'Save Changes' });
+
+    expect(queries).toContain('(min-width: 1280px)');
+  });
+});
+
 describe('Website tab: live preview', () => {
   const fakeWindow = { postMessage: vi.fn() };
   const ORIGIN = 'https://turkish-hub.orderpilot.pk';

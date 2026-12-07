@@ -24,9 +24,9 @@ function LeaveGuard({ when }: { when: boolean }) {
   return null;
 }
 
-/** True from the `lg` breakpoint up (1024 px): there the preview sits beside the form; below it, a button opens it full screen. */
+/** True from 1280 px up: there the preview sits beside the form (a 375 px phone needs the room); below it, a button opens it full screen. */
 function useIsDesktop(): boolean {
-  const query = '(min-width: 1024px)';
+  const query = '(min-width: 1280px)';
   const [matches, setMatches] = useState(() => (typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : true));
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -118,10 +118,7 @@ export function WebsitePage() {
       {inDataRouter ? <LeaveGuard when={website.dirty} /> : null}
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Website</h1>
-          <p className="text-sm text-ink-muted">How your online menu looks to customers.</p>
-        </div>
+        <p className="text-sm text-ink-muted">How your online menu looks to customers.</p>
         <div className="flex items-center gap-2">
           <Button onClick={website.reset} type="button" variant="outline">
             Reset to defaults
@@ -142,7 +139,7 @@ export function WebsitePage() {
         </p>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
       <div className="space-y-5">
         <Section title="Brand appearance">
           <div>
@@ -215,7 +212,7 @@ export function WebsitePage() {
       </div>
 
       {isDesktop ? (
-        <aside className="hidden lg:block">
+        <aside className="hidden xl:block">
           <div className="sticky top-4">
             <PhonePreview coverFallback={website.coverFallback} draft={draft} storefrontUrl={website.storefrontUrl} />
           </div>

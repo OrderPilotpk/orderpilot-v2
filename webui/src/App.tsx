@@ -1241,11 +1241,6 @@ function StoreApp() {
 
   return (
     <>
-      {previewActive ? (
-        <div className="pointer-events-none fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-full bg-ink px-3 py-1 text-xs font-medium text-paper shadow-raised" data-testid="preview-pill">
-          Preview: orders are off
-        </div>
-      ) : null}
       <Routes>
         {/* There are no customer accounts: an old /login link just opens the menu. */}
         <Route element={<Navigate replace to={withTenantQuery("/", searchParams)} />} path="/login" />

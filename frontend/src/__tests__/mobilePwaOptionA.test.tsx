@@ -72,7 +72,7 @@ describe('Option A Mobile PWA Shell & Bottom Navigation', () => {
     fireEvent.click(within(nav).getByRole('button', { name: 'More sections' }));
     const sheet = screen.getByTestId('mobile-more-sheet');
     expect(within(sheet).getByText('Menu')).toBeTruthy();
-    expect(within(sheet).getByText('Table Ordering')).toBeTruthy();
+    expect(within(sheet).getByText('Table & QR')).toBeTruthy();
     expect(within(sheet).getByText('Wallet & Billing')).toBeTruthy();
   });
 

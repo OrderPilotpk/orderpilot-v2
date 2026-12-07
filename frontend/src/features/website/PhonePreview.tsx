@@ -79,7 +79,7 @@ export function PhonePreview({
 
   return (
     <div className={fill ? 'flex h-full flex-col items-center justify-center' : 'flex flex-col items-center'}>
-      <div className={`overflow-hidden rounded-[2.5rem] border-[10px] border-ink bg-paper shadow-raised ${fill ? 'h-full max-h-[780px] w-full max-w-[390px]' : 'h-[680px] w-[340px]'}`}>
+      <div className={`overflow-hidden rounded-[2.5rem] border-[10px] border-ink bg-paper shadow-raised ${fill ? 'h-full max-h-[780px] w-full max-w-[390px]' : 'h-[760px] w-[395px]'}`}>
         <iframe
           className="size-full border-0"
           ref={frameRef}
