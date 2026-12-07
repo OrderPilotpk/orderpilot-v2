@@ -77,9 +77,11 @@ describe("the storefront on a phone", () => {
 describe("the storefront on a wide screen", () => {
   beforeEach(() => screenIs(true))
 
-  it("keeps the search field on the page and the logo and order details pill in the top bar", () => {
+  it("has the search field and the order type pill in the header, beside the name and switch", () => {
     renderMenu()
     expect(screen.getByLabelText("Search menu")).toBeTruthy()
-    expect(screen.getByTestId("menu-topbar").querySelector('[data-testid="order-details-pill"]')).toBeTruthy()
+    expect(screen.getByTestId("menu-header").querySelector('[data-testid="order-details-pill"]')).toBeTruthy()
+    expect(screen.getByTestId("menu-header").contains(screen.getByLabelText("Search menu"))).toBe(true)
+    expect(screen.getByTestId("order-details-pill").textContent).toContain("Delivery from Shop 4")
   })
 })

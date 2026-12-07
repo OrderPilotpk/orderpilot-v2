@@ -324,7 +324,7 @@ function CartSummary({
           </div>
         ) : isBothChannelsDisabled ? null : (
           <p className="mt-3 text-sm font-semibold text-ink" data-testid="cart-order-type">
-            {mode === "pickup" ? `Pick-up from ${restaurant.name}` : "Delivery to your address"}
+            {mode === "pickup" ? `Pick-up from ${restaurant.address?.trim() || restaurant.name}` : "Delivery to your address"}
           </p>
         )}
       </div>
@@ -928,12 +928,12 @@ export function CustomerMenuPage({
   const orderTypeText = dineInActive
     ? tableNumber ? `Table ${tableNumber}` : "Dine-in"
     : fulfillmentMode === "pickup"
-      ? `Pick-up from ${restaurant.name}`
+      ? `Pick-up from ${restaurant.address?.trim() || restaurant.name}`
       : selectedZone
         ? `Delivery to ${selectedZone.name}`
         : zones.length
           ? "Choose delivery area"
-          : `Delivery from ${restaurant.name}`
+          : `Delivery from ${restaurant.address?.trim() || restaurant.name}`
 
   // Choosing Delivery when the restaurant has delivery areas: ask for the area right away (in the Order details window).
   function changeMode(mode: FulfillmentMode) {
@@ -1032,20 +1032,6 @@ export function CustomerMenuPage({
         <div className="mb-4 flex items-center justify-between gap-3" data-testid="menu-topbar">
           <div className="flex min-w-0 items-center gap-3">
             <RestaurantLogo className="size-11 shrink-0 rounded-full object-cover" name={restaurant.name} src={restaurant.imageUrl} />
-            <button
-              aria-haspopup="dialog"
-              aria-label={`${orderTypeText}, order details`}
-              className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-full bg-paper px-4 text-sm font-medium text-ink shadow-raised transition-colors hover:bg-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              data-testid="order-details-pill"
-              onClick={() => setDetailsOpen(true)}
-              type="button"
-            >
-              <MapPinIcon aria-hidden="true" className="size-4 shrink-0" />
-              <span className="truncate">
-                {orderTypeText}
-              </span>
-              <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0" />
-            </button>
           </div>
           <button
             aria-label={cartItemCount > 0 ? `Open cart, ${cartItemCount} items` : "Open cart"}
@@ -1067,32 +1053,75 @@ export function CustomerMenuPage({
           {/* A wide rounded cover photo when the restaurant has one; otherwise a plain tinted band, so the page still has a top. */}
           <CoverCarousel banners={coverSlides} desktop={isDesktop} />
           <div className="mt-4">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 className="text-3xl font-bold tracking-tight text-ink lg:text-4xl">{restaurant.name}</h1>
-              {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
-                <Badge tone={restaurant.isOpen ? "success" : "danger"}>{restaurant.isOpen ? "Open now" : "Closed"}</Badge>
-              )}
-            </div>
-            <p className="mt-1.5 flex items-start gap-1.5 text-sm text-ink-muted">
-              <MapPinIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-              <span className="min-w-0">{restaurant.address}</span>
-            </p>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-0 text-sm text-ink-muted">
-              <a className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent hover:text-accent-strong" href={`tel:${restaurant.phone.replace(/\s/g, "")}`}>
-                <PhoneIcon aria-hidden="true" className="size-4" />
-                {restaurant.phone}
-              </a>
-              {typeof restaurant.rating === "number" ? (
-                <span className="inline-flex items-center gap-1">
-                  <StarIcon aria-hidden="true" className="size-4 fill-current text-warning" />
-                  <span>({restaurant.rating.toFixed(1)})</span>
-                </span>
+            <div className="flex items-start justify-between gap-6">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h1 className="text-3xl font-bold tracking-tight text-ink lg:text-4xl">{restaurant.name}</h1>
+                  {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
+                    <Badge tone={restaurant.isOpen ? "success" : "danger"}>{restaurant.isOpen ? "Open now" : "Closed"}</Badge>
+                  )}
+                </div>
+                {restaurant.address?.trim() ? (
+                  <p className="mt-1.5 flex items-start gap-1.5 text-sm text-ink-muted">
+                    <MapPinIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0">{restaurant.address}</span>
+                  </p>
+                ) : null}
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-0 text-sm text-ink-muted">
+                  <a className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent hover:text-accent-strong" href={`tel:${restaurant.phone.replace(/\s/g, "")}`}>
+                    <PhoneIcon aria-hidden="true" className="size-4" />
+                    {restaurant.phone}
+                  </a>
+                  {typeof restaurant.rating === "number" ? (
+                    <span className="inline-flex items-center gap-1">
+                      <StarIcon aria-hidden="true" className="size-4 fill-current text-warning" />
+                      <span>({restaurant.rating.toFixed(1)})</span>
+                    </span>
+                  ) : null}
+                  {!isDineIn && serviceLine ? <span>{serviceLine}</span> : null}
+                </div>
+              </div>
+            <div className="relative w-full max-w-sm shrink-0">
+              <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
+              <Input
+                aria-label="Search menu"
+                className="rounded-full bg-paper pl-11 pr-12 [&::-webkit-search-cancel-button]:appearance-none"
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={`Search in ${restaurant.name}`}
+                type="search"
+                value={searchQuery}
+              />
+              {searchQuery ? (
+                <Button
+                  aria-label="Clear menu search"
+                  className="absolute right-0 top-1/2 -translate-y-1/2"
+                  onClick={() => setSearchQuery("")}
+                  size="icon"
+                  type="button"
+                  variant="ghost"
+                >
+                  <XIcon className="size-4" />
+                </Button>
               ) : null}
-              {!isDineIn && serviceLine ? <span>{serviceLine}</span> : null}
+            </div>
             </div>
 
-            <div className="mt-3 max-w-md">
-              <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="w-[26rem] max-w-full">
+                <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
+              </div>
+              <button
+                aria-haspopup="dialog"
+                aria-label={`${orderTypeText}, order details`}
+                className="inline-flex min-h-12 min-w-0 max-w-full items-center gap-2 rounded-surface border border-line-strong bg-paper px-4 text-base font-medium text-ink transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                data-testid="order-details-pill"
+                onClick={() => setDetailsOpen(true)}
+                type="button"
+              >
+                <MapPinIcon aria-hidden="true" className="size-5 shrink-0" />
+                <span className="truncate">{orderTypeText}</span>
+                <ChevronDownIcon aria-hidden="true" className="size-5 shrink-0" />
+              </button>
             </div>
 
             {ordersCard}
@@ -1151,7 +1180,7 @@ export function CustomerMenuPage({
               {!isDineIn && serviceLine ? <span>{serviceLine}</span> : null}
             </div>
 
-            <div className="mt-3 max-w-md space-y-3">
+            <div className="mt-3 space-y-3">
               <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
               <button
                 aria-haspopup="dialog"
@@ -1176,32 +1205,6 @@ export function CustomerMenuPage({
         <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,1fr)] lg:items-start lg:gap-x-8">
         <div className="contents" data-testid="menu-search-view">
           <div className="sticky top-0 z-30 -mx-4 mb-2 border-b border-line bg-counter px-4 pt-2 lg:contents">
-            {isDesktop ? (
-            <div className="relative lg:col-start-2 lg:row-start-1 lg:mb-6">
-              <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
-              <Input
-                aria-label="Search menu"
-                className="rounded-full bg-paper pl-11 pr-12 [&::-webkit-search-cancel-button]:appearance-none"
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder={`Search in ${restaurant.name}`}
-                type="search"
-                value={searchQuery}
-              />
-              {searchQuery ? (
-                <Button
-                  aria-label="Clear menu search"
-                  className="absolute right-0 top-1/2 -translate-y-1/2"
-                  onClick={() => setSearchQuery("")}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <XIcon className="size-4" />
-                </Button>
-              ) : null}
-            </div>
-            ) : null}
-
             <div className="relative mt-1 max-lg:pr-11 lg:sticky lg:top-6 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:self-start">
               <p className="mb-1 hidden px-3 text-base font-semibold text-ink lg:block">Menu</p>
               <div

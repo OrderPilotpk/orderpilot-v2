@@ -112,7 +112,7 @@ describe("The View cart bar and the cart sheet", () => {
 
   it("names the order type in the cart without a second switch", () => {
     render(<CustomerMenuPage cartItems={[line("p1", 1)]} categories={categories} deals={[]} fulfillmentMode="pickup" products={products} restaurant={restaurant} />)
-    expect(screen.getByTestId("cart-order-type").textContent).toBe("Pick-up from Burger Barn")
+    expect(screen.getByTestId("cart-order-type").textContent).toBe("Pick-up from Shop 4, Latifabad")
     expect(screen.getAllByRole("button", { name: "Pick-up" })).toHaveLength(1)
   })
 })
