@@ -56,30 +56,30 @@ describe("The dish pill: trash or minus, how many, plus", () => {
   })
 })
 
-describe("The banner shows the dishes' photos one after another", () => {
+describe("The banner slides through the restaurant's banners", () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })
 
-  const withPhotos = products.map((product, position) => ({ ...product, imageUrl: `https://img.example/${position}.jpg` }))
+  const banners = ["https://img.example/b1.webp", "https://img.example/b2.webp"]
 
-  it("has the restaurant's cover first, then the dish photos, and moves on its own", () => {
+  it("shows the banners and moves on its own every five seconds", () => {
     const { container } = render(
-      <CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={withPhotos} restaurant={{ ...restaurant, heroImageUrl: "https://img.example/cover.jpg" }} />,
+      <CustomerMenuPage banners={banners} cartItems={[]} categories={categories} deals={[]} products={products} restaurant={restaurant} />,
     )
     const urls = () => [...container.querySelectorAll('[data-testid="menu-cover"] img')].map((img) => img.getAttribute("src"))
-    expect(urls()).toEqual(["https://img.example/cover.jpg", "https://img.example/0.jpg", "https://img.example/1.jpg"])
+    expect(urls()).toEqual(banners)
 
     const track = () => container.querySelector('[data-testid="menu-cover"] > div') as HTMLElement
     expect(track().style.transform).toBe("translateX(-0%)")
     act(() => {
-      vi.advanceTimersByTime(4600)
+      vi.advanceTimersByTime(5100)
     })
     expect(track().style.transform).toBe("translateX(-100%)")
   })
 
   it("stops while the pointer is on it, and has arrows to go back and forward", () => {
-    const { container } = render(<CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={withPhotos} restaurant={restaurant} />)
+    const { container } = render(<CustomerMenuPage banners={banners} cartItems={[]} categories={categories} deals={[]} products={products} restaurant={restaurant} />)
     const cover = screen.getByTestId("menu-cover")
     const track = () => container.querySelector('[data-testid="menu-cover"] > div') as HTMLElement
 
@@ -95,7 +95,7 @@ describe("The banner shows the dishes' photos one after another", () => {
     expect(track().style.transform).toBe("translateX(-0%)")
   })
 
-  it("is a plain band without arrows when there is nothing to show", () => {
+  it("is a plain band without arrows when there is only the default picture", () => {
     render(<CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={products} restaurant={restaurant} />)
     expect(screen.queryByRole("button", { name: "Next photo" })).toBeNull()
   })

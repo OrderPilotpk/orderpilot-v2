@@ -1245,6 +1245,8 @@ function StoreApp() {
               )}
               <CustomerMenuPage
                 activeMobileTab="menu"
+                announcement={storeCatalog?.announcement ?? null}
+                banners={storeCatalog?.banners}
                 cartItems={cartItems}
                 categories={storeCatalog?.categories ?? []}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
