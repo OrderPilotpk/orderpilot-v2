@@ -473,6 +473,12 @@ function StoreApp() {
   // Preview mode (the dashboard's Website tab shows this page in a frame). Read once: later navigation drops the ?preview=1.
   const [previewActive] = useState(isPreviewMode)
   const [previewDraft, setPreviewDraft] = useState<PreviewDraft>({})
+  // A phone has no visible scrollbars, so the framed preview shows none either.
+  useEffect(() => {
+    if (!previewActive) return
+    document.documentElement.classList.add("preview-frame")
+    return () => document.documentElement.classList.remove("preview-frame")
+  }, [previewActive])
   useEffect(() => {
     if (!previewActive) return
     return subscribePreview((draft) => setPreviewDraft((current) => ({ ...current, ...draft })))

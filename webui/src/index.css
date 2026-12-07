@@ -240,3 +240,15 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The Website tab's phone preview: no scrollbars and no sideways scrolling, like a real phone. */
+html.preview-frame,
+html.preview-frame body {
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+html.preview-frame::-webkit-scrollbar,
+html.preview-frame body::-webkit-scrollbar {
+  display: none;
+}

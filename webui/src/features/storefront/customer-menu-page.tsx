@@ -196,25 +196,25 @@ function ProductRow({
           type="button"
         >
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="text-base font-semibold leading-6 text-ink">{product.name}</h3>
+            <h3 className="text-base font-semibold leading-6 text-ink max-lg:text-lg max-lg:font-medium">{product.name}</h3>
             {product.badge ? <Badge tone="accent">{product.badge}</Badge> : null}
           </span>
           {product.description ? <span className="mt-0.5 line-clamp-2 block text-sm text-ink-muted">{product.description}</span> : null}
         </button>
         {product.variations?.length ? <p className="mt-1 text-sm text-ink-muted">{product.variations.join(" · ")}</p> : null}
-        <p className="mt-1.5 text-base font-bold tabular-nums text-ink">
+        <p className="mt-1.5 text-base font-bold tabular-nums text-ink max-lg:font-medium">
           {product.variations?.length ? <span className="font-normal text-ink-muted">from </span> : null}
           {formatMoney(product.price, currencyLabel)}
         </p>
       </div>
-      <div className={cn("relative shrink-0 lg:min-h-32 lg:w-40 lg:p-0", hasPhoto ? "pb-5 pr-2" : "lg:bg-counter")}>
-        {hasPhoto ? <DishImage alt={product.name} className="size-24 rounded-surface object-cover lg:absolute lg:inset-0 lg:size-full lg:rounded-none" src={product.imageUrl} /> : null}
+      <div className={cn("relative shrink-0 lg:min-h-32 lg:w-40 lg:p-0", hasPhoto ? "max-lg:w-36 lg:pb-5 lg:pr-2" : "lg:bg-counter")}>
+        {hasPhoto ? <DishImage alt={product.name} className="h-32 w-36 rounded-surface object-cover lg:absolute lg:inset-0 lg:h-full lg:w-full lg:rounded-none" src={product.imageUrl} /> : null}
         {/* The add button sits on the photo's corner (or alone when there is no photo). With dishes already in the cart it shows how many. */}
         {/* With the dish in the cart this is one pill: [trash or minus] [how many] [plus]. */}
         <div
           className={cn(
             "inline-flex h-11 items-center rounded-full border border-line-strong bg-paper text-ink shadow-raised",
-            hasPhoto && "absolute bottom-0 right-0",
+            hasPhoto && "absolute bottom-2 right-2 lg:bottom-0 lg:right-0",
             "lg:absolute lg:bottom-3 lg:right-3",
           )}
         >
@@ -1182,9 +1182,9 @@ export function CustomerMenuPage({
             ) : null}
 
             {visibleCategories.length ? (
-              <div className="space-y-8">
+              <div className="space-y-8 max-lg:space-y-0">
                 {visibleCategories.map(({ category, products: categoryProducts }) => (
-                  <section className="scroll-mt-40" id={`menu-category-${category.id}`} key={category.id}>
+                  <section className="scroll-mt-40 max-lg:-mx-4 max-lg:border-t-8 max-lg:border-line/40 max-lg:px-4 max-lg:pb-2 max-lg:pt-5 max-lg:first:border-t-0 max-lg:first:pt-1" id={`menu-category-${category.id}`} key={category.id}>
                     <h2 className="mb-1 text-2xl font-bold tracking-tight text-ink">{category.name}</h2>
                     <ul className="divide-y divide-line lg:grid lg:grid-cols-2 lg:gap-4 lg:divide-y-0">
                       {categoryProducts.map((product) => (
