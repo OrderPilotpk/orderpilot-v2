@@ -4,11 +4,34 @@ import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
 import { Loader2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { Skeleton } from '../../components/ui/skeleton';
 import { Switch } from '../../components/ui/switch';
 import { MAX_ANNOUNCEMENT, WEBSITE_FONTS, type WebsiteFont } from '../../api/website.api';
 import { BannerList } from './BannerList';
 import { PhonePreview } from './PhonePreview';
 import { useWebsiteDraft } from './useWebsiteDraft';
+
+/** The page's own shape while it loads (same look as the other pages' loading state): form cards beside the phone. */
+function WebsiteSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-6xl p-4 sm:p-6" role="status" aria-label="Loading website settings">
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="space-y-5 lg:col-span-8">
+          {[0, 1, 2].map((card) => (
+            <div className="space-y-4 rounded-xl border border-line bg-paper p-5 shadow-sm" key={card}>
+              <Skeleton className="h-6 w-44" />
+              <Skeleton className="h-11 w-full rounded-md" />
+              <Skeleton className="h-11 w-2/3 rounded-md" />
+            </div>
+          ))}
+        </div>
+        <div className="hidden lg:col-span-4 lg:block">
+          <Skeleton className="mx-auto h-[540px] w-[270px] rounded-[2.5rem]" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const SWATCHES = ['#15803d', '#b91c1c', '#1d4ed8', '#6b21a8', '#c2410c', '#0f766e', '#be185d', '#1f2937'];
@@ -103,11 +126,7 @@ export function WebsitePage() {
     return <p className="p-6 text-sm text-danger">Could not load your website settings. Please refresh the page.</p>;
   }
   if (website.isLoading || !draft) {
-    return (
-      <div className="flex items-center gap-2 p-6 text-sm text-ink-muted" role="status">
-        <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Loading…
-      </div>
-    );
+    return <WebsiteSkeleton />;
   }
 
   const hexValid = HEX.test(hexText);
