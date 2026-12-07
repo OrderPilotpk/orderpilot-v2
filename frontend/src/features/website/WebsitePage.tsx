@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
+import { Navigate, UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
+import { useWorkspaceStore } from '../../store/workspace.store';
 import { Loader2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -95,7 +96,14 @@ function FontSelect({ id, label, value, onChange }: { id: string; label: string;
   );
 }
 
+/** Owners and managers only, as the API is; anyone else who types the address is sent to the dashboard (as Billing does). */
 export function WebsitePage() {
+  const role = String(useWorkspaceStore((state) => state.currentUser?.role) || '').toLowerCase();
+  if (role !== 'owner' && role !== 'manager') return <Navigate to="/dashboard" replace />;
+  return <WebsitePageContent />;
+}
+
+function WebsitePageContent() {
   const website = useWebsiteDraft();
   const { draft } = website;
   const inDataRouter = useContext(UNSAFE_DataRouterContext) !== null;
@@ -123,7 +131,14 @@ export function WebsitePage() {
   }, [website.dirty]);
 
   if (website.loadError) {
-    return <p className="p-6 text-sm text-danger">Could not load your website settings. Please refresh the page.</p>;
+    return (
+      <div className="flex flex-col items-start gap-3 p-6" role="alert">
+        <p className="text-sm text-danger">Could not load your website settings.</p>
+        <Button onClick={website.retry} type="button" variant="outline">
+          Try again
+        </Button>
+      </div>
+    );
   }
   if (website.isLoading || !draft) {
     return <WebsiteSkeleton />;

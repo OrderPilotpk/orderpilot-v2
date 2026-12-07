@@ -6,6 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { WebsitePage } from '../features/website/WebsitePage';
 import { websiteApi } from '../api/website.api';
+import { useWorkspaceStore } from '../store/workspace.store';
+import { toast } from 'sonner';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../api/website.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/website.api')>()),
@@ -329,5 +333,58 @@ describe('Website tab: live preview', () => {
     expect(fakeWindow.postMessage.mock.calls.at(-1)![0].theme.accent).toBe('#6b21a8');
     fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
     expect(screen.queryByTitle('Live preview')).toBeNull();
+  });
+});
+
+describe('Website tab: same behaviour as the other screens', () => {
+  const asRole = (role: string) => useWorkspaceStore.setState({ currentUser: { ...(useWorkspaceStore.getState().currentUser as any), role } as any });
+  afterEach(() => asRole('owner'));
+
+  it('sends staff away instead of showing an error from the API', async () => {
+    asRole('staff');
+    renderPage();
+    expect(screen.queryByRole('button', { name: 'Save Changes' })).toBeNull();
+    expect(websiteApi.get).not.toHaveBeenCalled();
+  });
+
+  it('tells the owner when a save worked, and when it did not', async () => {
+    asRole('owner');
+    vi.mocked(websiteApi.get).mockResolvedValue(serverState() as any);
+    vi.mocked(websiteApi.save).mockResolvedValueOnce(serverState({ accent: '#1d4ed8' }) as any).mockRejectedValueOnce(new Error('Nope'));
+    renderPage();
+    await screen.findByRole('button', { name: 'Save Changes' });
+    fireEvent.change(screen.getByLabelText('Brand colour (hex)'), { target: { value: '#1d4ed8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText('Brand colour (hex)'), { target: { value: '#b91c1c' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Nope'));
+  });
+
+  it('offers Try again when the settings cannot be loaded', async () => {
+    vi.mocked(websiteApi.get).mockRejectedValueOnce(new Error('down')).mockResolvedValue(serverState() as any);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Save Changes' })).toBeTruthy();
+  });
+
+  it('deletes a banner file at once when it was never saved, but keeps a saved one until Save', async () => {
+    const saved = { id: 'saved-1', url: 'https://x/saved-1' };
+    vi.mocked(websiteApi.get).mockResolvedValue(serverState({ banners: [saved] }) as any);
+    vi.mocked(websiteApi.uploadBanner).mockResolvedValue({ id: 'new-1', url: 'https://x/new-1' });
+    vi.mocked(websiteApi.deleteBanner).mockResolvedValue(undefined as any);
+    renderPage();
+    await screen.findByRole('button', { name: 'Save Changes' });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['x'], 'b.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(websiteApi.uploadBanner).toHaveBeenCalled());
+
+    const removers = await screen.findAllByRole('button', { name: /remove/i });
+    fireEvent.click(removers[removers.length - 1]);
+    await waitFor(() => expect(websiteApi.deleteBanner).toHaveBeenCalledWith('new-1'));
+
+    fireEvent.click((await screen.findAllByRole('button', { name: /remove/i }))[0]);
+    expect(websiteApi.deleteBanner).toHaveBeenCalledTimes(1);
   });
 });

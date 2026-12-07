@@ -53,6 +53,19 @@ class WebsiteBannerTest extends TestCase
         $this->assertStringContainsString('immutable', (string) $served->headers->get('Cache-Control'));
     }
 
+    public function test_store_refuses_a_picture_larger_than_the_pixel_limit_before_decoding_it(): void
+    {
+        $business = $this->business();
+        // A valid PNG header that declares 7000 x 7000 pixels: tiny on disk, huge once decoded.
+        $png = base64_decode(self::PNG);
+        $png = substr($png, 0, 16).pack('N', 7000).pack('N', 7000).substr($png, 24);
+        $path = tempnam(sys_get_temp_dir(), 'png');
+        file_put_contents($path, $png);
+
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $this->service()->store($business, new UploadedFile($path, 'big.png', 'image/png', null, true));
+    }
+
     public function test_delete_removes_file(): void
     {
         $business = $this->business();
