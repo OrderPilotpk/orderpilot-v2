@@ -54,13 +54,19 @@ class WebsiteSettingsController extends Controller
         return ApiResponse::success($this->banners->store($business, $request->file('banner')));
     }
 
-    public function deleteBanner(string $id): Response
+    public function deleteBanner(string $id): Response|JsonResponse
     {
         $business = CurrentBusinessResolver::get();
         $saved = $this->settings->get($business);
         $remaining = array_values(array_filter($saved['banners'], fn ($banner) => $banner['id'] !== $id));
+        $isSaved = count($remaining) !== count($saved['banners']);
 
-        if (count($remaining) !== count($saved['banners'])) {
+        // Only this business's own banners exist here: anyone else's id (or an unknown one) is "not found".
+        if (! $isSaved && ! $this->banners->exists($business, $id)) {
+            return response()->json(['error' => ['code' => 'NOT_FOUND', 'message' => 'Banner not found.']], 404);
+        }
+
+        if ($isSaved) {
             $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['website' => array_merge($saved, ['banners' => $remaining])])])->save();
         }
         $this->banners->delete($business, $id);

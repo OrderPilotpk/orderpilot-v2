@@ -207,4 +207,17 @@ class WebsiteSettingsTest extends TestCase
         $this->assertFalse(app(\App\Services\WebsiteBannerService::class)->exists($business, $a['id']));
         $this->assertSame([], app(WebsiteSettingsService::class)->get($business->fresh())['banners']);
     }
+
+    public function test_deleting_a_banner_that_is_not_yours_is_404_and_leaves_it_alone(): void
+    {
+        Storage::fake('public');
+        $mine = $this->business();
+        $other = Business::create(['name' => 'Other', 'slug' => 'other-hub', 'type' => 'restaurant', 'is_active' => true, 'plan' => 'Business']);
+        $foreign = $this->uploadBanner($other);
+
+        $this->as('owner', $mine)->deleteJson('/api/v1/website-settings/banners/'.$foreign['id'])->assertNotFound();
+        $this->as('owner', $mine)->deleteJson('/api/v1/website-settings/banners/'.\Illuminate\Support\Str::uuid())->assertNotFound();
+
+        $this->assertTrue(app(\App\Services\WebsiteBannerService::class)->exists($other, $foreign['id']));
+    }
 }

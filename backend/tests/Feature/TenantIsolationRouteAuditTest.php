@@ -70,6 +70,7 @@ class TenantIsolationRouteAuditTest extends TestCase
     {
         $routes = [
             ['GET', 'ai/statements/{aiStatement}'],
+            ['DELETE', 'website-settings/banners/{banner}'],
             ['GET', 'billing/orders/{billingOrder}'],
             ['GET', 'billing/payments/{payment}'],
             ['GET', 'billing/payments/{payment}/proof'],

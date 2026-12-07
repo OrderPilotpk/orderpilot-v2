@@ -155,6 +155,10 @@ trait SeedsTenantAuditData
             'final_payable_amount_minor' => 308, 'outstanding_amount_minor' => 308, 'usage_summary' => ['calls_count' => 1], 'financial_snapshot' => ['provider_cost_pkr' => 2.8], 'diagnostics' => [],
         ])->id;
 
+        // A saved storefront banner (the file itself is not needed: the isolation check is that no other business can see or remove it).
+        $ids['banner'] = (string) Str::uuid();
+        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['website' => ['banners' => [['id' => $ids['banner']]]]])])->save();
+
         return array_map('strval', $ids);
     }
 
