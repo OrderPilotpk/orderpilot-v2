@@ -1,0 +1,189 @@
+import { useContext, useEffect, useState } from 'react';
+import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Switch } from '../../components/ui/switch';
+import { MAX_ANNOUNCEMENT, WEBSITE_FONTS, type WebsiteFont } from '../../api/website.api';
+import { useWebsiteDraft } from './useWebsiteDraft';
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const SWATCHES = ['#15803d', '#b91c1c', '#1d4ed8', '#6b21a8', '#c2410c', '#0f766e', '#be185d', '#1f2937'];
+const LEAVE_MESSAGE = 'You have unsaved changes on the Website tab. Leave without saving?';
+
+/** Asks before in-app navigation while there are unsaved changes (only works inside a data router, like the real app). */
+function LeaveGuard({ when }: { when: boolean }) {
+  const blocker = useBlocker(when);
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (window.confirm(LEAVE_MESSAGE)) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
+  return null;
+}
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-xl border border-line bg-paper p-5">
+      <h2 className="text-base font-semibold text-ink">{title}</h2>
+      {hint ? <p className="mt-1 text-sm text-ink-muted">{hint}</p> : null}
+      <div className="mt-4 space-y-4">{children}</div>
+    </section>
+  );
+}
+
+function FontSelect({ id, label, value, onChange }: { id: string; label: string; value: WebsiteFont; onChange: (font: WebsiteFont) => void }) {
+  return (
+    <div className="min-w-0 flex-1">
+      <label className="mb-1.5 block text-sm font-medium text-ink" htmlFor={id}>
+        {label}
+      </label>
+      <select
+        className="h-11 w-full rounded-lg border border-line-strong bg-paper px-3 text-base text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 sm:h-10 sm:text-sm"
+        id={id}
+        onChange={(event) => onChange(event.target.value as WebsiteFont)}
+        value={value}
+      >
+        {WEBSITE_FONTS.map((font) => (
+          <option key={font.value} value={font.value}>
+            {font.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function WebsitePage() {
+  const website = useWebsiteDraft();
+  const { draft } = website;
+  const inDataRouter = useContext(UNSAFE_DataRouterContext) !== null;
+  const [hexText, setHexText] = useState('');
+
+  // The text box follows the saved or reset colour; a half-typed value is never overwritten (it is not a valid colour yet).
+  useEffect(() => {
+    if (draft) setHexText(draft.accent);
+  }, [draft?.accent]);
+
+  // The browser's own "leave this page?" box for a reload or closing the tab.
+  useEffect(() => {
+    if (!website.dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [website.dirty]);
+
+  if (website.loadError) {
+    return <p className="p-6 text-sm text-danger">Could not load your website settings. Please refresh the page.</p>;
+  }
+  if (website.isLoading || !draft) {
+    return (
+      <div className="flex items-center gap-2 p-6 text-sm text-ink-muted" role="status">
+        <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Loading…
+      </div>
+    );
+  }
+
+  const hexValid = HEX.test(hexText);
+
+  const setColour = (value: string) => {
+    setHexText(value);
+    if (HEX.test(value)) website.setField('accent', value.toLowerCase());
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
+      {inDataRouter ? <LeaveGuard when={website.dirty} /> : null}
+
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-ink">Website</h1>
+          <p className="text-sm text-ink-muted">How your online menu looks to customers.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button onClick={website.reset} type="button" variant="outline">
+            Reset to defaults
+          </Button>
+          <Button disabled={!website.dirty || !hexValid || website.saving} onClick={() => void website.save()} type="button">
+            {website.saving ? 'Saving…' : 'Save Changes'}
+          </Button>
+        </div>
+      </div>
+      {website.error ? (
+        <p className="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">
+          {website.error}
+        </p>
+      ) : null}
+
+      <div className="space-y-5">
+        <Section title="Brand appearance">
+          <div>
+            <p className="mb-1.5 text-sm font-medium text-ink">Brand colour</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {SWATCHES.map((swatch) => (
+                <button
+                  aria-label={`Use ${swatch}`}
+                  aria-pressed={draft.accent === swatch}
+                  className="size-8 rounded-full border border-line-strong ring-offset-2 aria-pressed:ring-2 aria-pressed:ring-ink"
+                  key={swatch}
+                  onClick={() => setColour(swatch)}
+                  style={{ backgroundColor: swatch }}
+                  type="button"
+                />
+              ))}
+              <input
+                aria-label="Pick a brand colour"
+                className="size-9 cursor-pointer rounded-md border border-line-strong bg-paper p-0.5"
+                onChange={(event) => setColour(event.target.value)}
+                type="color"
+                value={HEX.test(draft.accent) ? draft.accent : '#15803d'}
+              />
+              <Input
+                aria-invalid={!hexValid}
+                aria-label="Brand colour (hex)"
+                className="w-32"
+                maxLength={7}
+                onChange={(event) => setColour(event.target.value)}
+                value={hexText}
+              />
+            </div>
+            {!hexValid ? <p className="mt-1.5 text-sm text-danger">Use a colour like #15803d.</p> : null}
+            <p className="mt-1.5 text-xs text-ink-muted">Very light colours are darkened automatically on your menu so text stays readable.</p>
+          </div>
+          <div className="flex flex-wrap gap-4">
+            <FontSelect id="heading-font" label="Heading font" onChange={(font) => website.setField('headingFont', font)} value={draft.headingFont} />
+            <FontSelect id="body-font" label="Body font" onChange={(font) => website.setField('bodyFont', font)} value={draft.bodyFont} />
+          </div>
+        </Section>
+
+        <Section title="Announcement bar" hint="A short message at the top of your menu, like “Free delivery over Rs. 1,500”.">
+          <div className="flex items-center gap-3">
+            <Switch
+              aria-label="Show announcement bar"
+              checked={draft.announcement.enabled}
+              onCheckedChange={(enabled) => website.setField('announcement', { ...draft.announcement, enabled })}
+            />
+            <span className="text-sm text-ink">{draft.announcement.enabled ? 'Shown on your menu' : 'Hidden'}</span>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-ink" htmlFor="announcement-text">
+              Announcement text
+            </label>
+            <Input
+              id="announcement-text"
+              onChange={(event) => website.setField('announcement', { ...draft.announcement, text: event.target.value.slice(0, MAX_ANNOUNCEMENT) })}
+              placeholder="e.g. Free delivery over Rs. 1,500"
+              value={draft.announcement.text}
+            />
+            <p className="mt-1 text-right text-xs text-ink-muted">
+              {draft.announcement.text.length}/{MAX_ANNOUNCEMENT}
+            </p>
+          </div>
+        </Section>
+      </div>
+    </div>
+  );
+}
