@@ -132,7 +132,6 @@ describe("cart persistence in the app", () => {
     window.history.pushState({}, "", "/")
     const first = render(<App />)
     fireEvent.click(await screen.findByLabelText("Add Classic Burger to cart"))
-    fireEvent.click(await screen.findByRole("button", { name: "Done" }))
     await waitFor(() => expect(loadCart("burger-joint", null)).toHaveLength(1))
     first.unmount()
 
@@ -191,7 +190,6 @@ describe("cart is cleared after a successful order", () => {
     window.history.pushState({}, "", "/")
     render(<App />)
     fireEvent.click(await screen.findByLabelText("Add Classic Burger to cart"))
-    fireEvent.click(await screen.findByRole("button", { name: "Done" }))
     await waitFor(() => expect(loadCart("burger-joint", null)).toHaveLength(1))
     fireEvent.click(await screen.findByRole("button", { name: /Proceed to Checkout/i }))
     fireEvent.change(await screen.findByLabelText(/full name/i), { target: { value: "Ali" } })
