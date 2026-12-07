@@ -139,8 +139,8 @@ export function WebsitePage() {
         </p>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
-      <div className="space-y-5">
+      <div className="grid gap-6 xl:grid-cols-12">
+      <div className="space-y-5 xl:col-span-8">
         <Section title="Brand appearance">
           <div>
             <p className="mb-1.5 text-sm font-medium text-ink">Brand colour</p>
@@ -212,7 +212,7 @@ export function WebsitePage() {
       </div>
 
       {isDesktop ? (
-        <aside className="hidden xl:block">
+        <aside className="hidden xl:col-span-4 xl:block">
           <div className="sticky top-4">
             <PhonePreview coverFallback={website.coverFallback} draft={draft} storefrontUrl={website.storefrontUrl} />
           </div>
