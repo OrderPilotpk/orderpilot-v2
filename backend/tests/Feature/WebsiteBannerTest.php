@@ -93,4 +93,14 @@ class WebsiteBannerTest extends TestCase
         $this->get('/api/v1/media/website-banners/'.$b->id.'/'.$banner['id'])->assertNotFound();
         $this->get('/api/v1/media/website-banners/'.$a->id.'/..%2F..%2Fx')->assertNotFound();
     }
+
+    public function test_exif_orientation_maps_to_the_turn_a_photo_needs(): void
+    {
+        $this->assertSame([0, null], WebsiteBannerService::orientationSteps(1));
+        $this->assertSame([180, null], WebsiteBannerService::orientationSteps(3));
+        $this->assertSame([-90, null], WebsiteBannerService::orientationSteps(6));
+        $this->assertSame([90, null], WebsiteBannerService::orientationSteps(8));
+        $this->assertSame([0, 'h'], WebsiteBannerService::orientationSteps(2));
+        $this->assertSame([0, null], WebsiteBannerService::orientationSteps(99));
+    }
 }

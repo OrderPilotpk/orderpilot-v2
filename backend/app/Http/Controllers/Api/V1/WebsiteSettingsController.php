@@ -47,8 +47,9 @@ class WebsiteSettingsController extends Controller
         ]);
 
         $business = CurrentBusinessResolver::get();
-        if (count($this->settings->get($business)['banners']) >= WebsiteSettingsService::MAX_BANNERS) {
-            throw ValidationException::withMessages(['banner' => ['You can have at most '.WebsiteSettingsService::MAX_BANNERS.' banners.']]);
+        // The list itself is capped at five when it is saved; this only stops a flood of uploads that are never saved.
+        if ($this->banners->count($business) >= WebsiteBannerService::MAX_STORED) {
+            throw ValidationException::withMessages(['banner' => ['Too many pictures are waiting to be saved. Save your changes first, or remove some.']]);
         }
 
         return ApiResponse::success($this->banners->store($business, $request->file('banner')));
@@ -85,6 +86,8 @@ class WebsiteSettingsController extends Controller
         return [
             'settings' => $this->settings->forDashboard($business),
             'defaults' => WebsiteSettingsService::DEFAULTS,
+            // What the storefront shows when the owner has no banners, so the preview can show the same.
+            'coverFallback' => $this->settings->coverFallback($business),
             'storefrontUrl' => $storefrontUrl,
         ];
     }

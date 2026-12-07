@@ -76,6 +76,7 @@ export function useWebsiteDraft() {
     draft,
     saved: server?.settings ?? null,
     storefrontUrl: server?.storefrontUrl ?? null,
+    coverFallback: server?.coverFallback ?? [],
     isLoading: query.isLoading || (!draft && !query.isError),
     loadError: query.isError,
     dirty,

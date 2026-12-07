@@ -30,6 +30,7 @@ const draft = { type: PREVIEW_MESSAGE, theme: { accent: "#6b21a8", headingFont: 
 afterEach(() => {
   cleanup()
   unframe()
+  window.sessionStorage.clear()
   window.history.pushState({}, "", "/")
 })
 
@@ -42,6 +43,27 @@ describe("isPreviewMode", () => {
   it("is false inside an iframe without ?preview=1", () => {
     const w = makeWindows()
     frameAs(w.dashboard)
+    expect(isPreviewMode()).toBe(false)
+    w.remove()
+  })
+
+  it("stays on in the same frame after in-app navigation or a reload dropped ?preview=1", () => {
+    const w = makeWindows()
+    frameAs(w.dashboard)
+    window.history.pushState({}, "", "/?preview=1")
+    expect(isPreviewMode()).toBe(true)
+    window.history.pushState({}, "", "/checkout")
+    expect(isPreviewMode()).toBe(true)
+    w.remove()
+  })
+
+  it("is never on outside an iframe, even when the flag was remembered", () => {
+    const w = makeWindows()
+    frameAs(w.dashboard)
+    window.history.pushState({}, "", "/?preview=1")
+    isPreviewMode()
+    unframe()
+    window.history.pushState({}, "", "/")
     expect(isPreviewMode()).toBe(false)
     w.remove()
   })

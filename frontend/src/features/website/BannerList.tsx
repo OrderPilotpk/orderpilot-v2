@@ -112,7 +112,7 @@ export function BannerList({ banners, onUpload, onRemove, onMove, max = MAX_BANN
         {banners.length}/{max}
       </p>
       <p className="text-xs text-ink-muted">Best size 1200 × 600 px (2:1), up to 2 MB. Other shapes are cropped to fit. They change every 5 seconds.</p>
-      {banners.length === 0 ? <p className="mt-1 text-xs text-ink-muted">With no banners, your menu shows a plain default picture.</p> : null}
+      {banners.length === 0 ? <p className="mt-1 text-xs text-ink-muted">With no banners, your menu shows your existing cover picture, or a plain default one.</p> : null}
       {error ? (
         <p className="mt-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">
           {error}

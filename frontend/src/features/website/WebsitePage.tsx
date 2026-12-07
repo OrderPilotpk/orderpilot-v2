@@ -217,7 +217,7 @@ export function WebsitePage() {
       {isDesktop ? (
         <aside className="hidden lg:block">
           <div className="sticky top-4">
-            <PhonePreview draft={draft} storefrontUrl={website.storefrontUrl} />
+            <PhonePreview coverFallback={website.coverFallback} draft={draft} storefrontUrl={website.storefrontUrl} />
           </div>
         </aside>
       ) : null}
@@ -231,7 +231,7 @@ export function WebsitePage() {
             </Button>
           </div>
           <div className="min-h-0 flex-1">
-            <PhonePreview draft={draft} fill storefrontUrl={website.storefrontUrl} />
+            <PhonePreview coverFallback={website.coverFallback} draft={draft} fill storefrontUrl={website.storefrontUrl} />
           </div>
         </div>
       ) : null}

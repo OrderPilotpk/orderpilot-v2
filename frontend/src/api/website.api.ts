@@ -37,6 +37,8 @@ export interface WebsiteSettingsResponse {
   defaults: WebsiteDraft;
   /** The restaurant's public storefront address (null when it has no valid one yet). */
   storefrontUrl: string | null;
+  /** What the storefront shows when there are no banners (the restaurant's existing cover, if it has one). */
+  coverFallback?: string[];
 }
 
 export const websiteApi = {

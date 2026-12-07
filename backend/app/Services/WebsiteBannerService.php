@@ -22,6 +22,9 @@ class WebsiteBannerService
 
     private const MAX_WIDTH = 1200;
 
+    /** Files one restaurant may have in storage at once: its five banners, plus uploads waiting to be saved or swapped in. */
+    public const MAX_STORED = 10;
+
     private function disk(): string
     {
         $default = (string) config('filesystems.default', 'public');
@@ -45,6 +48,12 @@ class WebsiteBannerService
         Storage::disk($this->disk())->put($this->path($business->id, $id, $extension), $contents, ['visibility' => 'private']);
 
         return ['id' => $id, 'url' => $this->urlFor($business, $id)];
+    }
+
+    /** How many banner files this business has in storage (saved or not). */
+    public function count(Business $business): int
+    {
+        return count(Storage::disk($this->disk())->files('website-banners/'.$business->id));
     }
 
     public function urlFor(Business $business, string $id): string
@@ -147,6 +156,40 @@ class WebsiteBannerService
         return null;
     }
 
+    /**
+     * What an EXIF orientation (1-8) asks for, as [counter-clockwise degrees to turn, mirror]: mirror ('h' or 'v') is applied first.
+     * Phones store the picture unturned and note the turn in EXIF; the WebP copy drops EXIF, so the turn must be applied.
+     *
+     * @return array{0: int, 1: string|null}
+     */
+    public static function orientationSteps(int $orientation): array
+    {
+        return match ($orientation) {
+            2 => [0, 'h'],
+            3 => [180, null],
+            4 => [0, 'v'],
+            5 => [90, 'h'],
+            6 => [-90, null],
+            7 => [-90, 'h'],
+            8 => [90, null],
+            default => [0, null],
+        };
+    }
+
+    private function orientationOf(string $contents): int
+    {
+        if (! function_exists('exif_read_data')) {
+            return 1;
+        }
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $contents);
+        rewind($stream);
+        $exif = @exif_read_data($stream);
+        fclose($stream);
+
+        return is_array($exif) ? (int) ($exif['Orientation'] ?? 1) : 1;
+    }
+
     /** Smaller WebP copy (at most 1200 px wide, never enlarged), or null when this server cannot convert (the original is kept). */
     private function toWebp(string $contents): ?string
     {
@@ -158,6 +201,17 @@ class WebsiteBannerService
             return null;
         }
         try {
+            [$turn, $mirror] = self::orientationSteps($this->orientationOf($contents));
+            if ($mirror !== null) {
+                imageflip($image, $mirror === 'h' ? IMG_FLIP_HORIZONTAL : IMG_FLIP_VERTICAL);
+            }
+            if ($turn !== 0) {
+                $turned = imagerotate($image, $turn, 0);
+                if ($turned !== false) {
+                    imagedestroy($image);
+                    $image = $turned;
+                }
+            }
             if (imagesx($image) > self::MAX_WIDTH) {
                 $scaled = imagescale($image, self::MAX_WIDTH);
                 if ($scaled !== false) {

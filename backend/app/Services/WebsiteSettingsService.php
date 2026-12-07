@@ -113,6 +113,14 @@ class WebsiteSettingsService
         return $settings;
     }
 
+    /** The restaurant's existing cover (metadata.banner_url) as a list of zero or one address: shown when there are no custom banners. */
+    public function coverFallback(Business $business): array
+    {
+        $cover = ($business->metadata ?? [])['banner_url'] ?? null;
+
+        return is_string($cover) && trim($cover) !== '' ? [trim($cover)] : [];
+    }
+
     /**
      * What the public storefront needs. Banners are addresses: the owner's uploads, else the restaurant's existing cover
      * (metadata.banner_url, never removed), else none (the storefront shows its own default picture).
@@ -126,8 +134,7 @@ class WebsiteSettingsService
         $banners = array_map(fn ($b) => $service->urlFor($business, $b['id']), $settings['banners']);
 
         if ($banners === []) {
-            $cover = ($business->metadata ?? [])['banner_url'] ?? null;
-            $banners = is_string($cover) && trim($cover) !== '' ? [trim($cover)] : [];
+            $banners = $this->coverFallback($business);
         }
 
         $announcement = $settings['announcement'];

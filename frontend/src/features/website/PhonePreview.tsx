@@ -5,12 +5,13 @@ export const PREVIEW_MESSAGE = 'orderpilot:website-preview';
 export const PREVIEW_READY = 'orderpilot:preview-ready';
 
 /** What the storefront needs to show the owner's unsaved choices (see webui/src/lib/previewMode.ts). */
-export function buildPreviewMessage(draft: WebsiteDraft) {
+export function buildPreviewMessage(draft: WebsiteDraft, coverFallback: string[] = []) {
   const text = draft.announcement.text.trim();
   return {
     type: PREVIEW_MESSAGE,
     theme: { accent: draft.accent, headingFont: draft.headingFont, bodyFont: draft.bodyFont },
-    banners: draft.banners.map((banner) => banner.url),
+    // With no banners of its own the real menu shows the restaurant's existing cover, so the preview does too.
+    banners: draft.banners.length ? draft.banners.map((banner) => banner.url) : coverFallback,
     announcement: draft.announcement.enabled && text ? { text } : null,
   };
 }
@@ -30,12 +31,22 @@ function previewUrl(storefrontUrl: string): URL | null {
  * draft by postMessage: only to this frame's own origin, and only after the storefront says it is ready and that message
  * came from this frame's window at that origin.
  */
-export function PhonePreview({ storefrontUrl, draft, fill = false }: { storefrontUrl: string | null; draft: WebsiteDraft; fill?: boolean }) {
+export function PhonePreview({
+  storefrontUrl,
+  draft,
+  coverFallback,
+  fill = false,
+}: {
+  storefrontUrl: string | null;
+  draft: WebsiteDraft;
+  coverFallback?: string[];
+  fill?: boolean;
+}) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   // Set when the storefront has said it is ready; it says so again after every reload of the frame.
   const ready = useRef(false);
   const url = useMemo(() => (storefrontUrl ? previewUrl(storefrontUrl) : null), [storefrontUrl]);
-  const message = useMemo(() => buildPreviewMessage(draft), [draft]);
+  const message = useMemo(() => buildPreviewMessage(draft, coverFallback), [draft, coverFallback]);
   const latest = useRef(message);
   latest.current = message;
 

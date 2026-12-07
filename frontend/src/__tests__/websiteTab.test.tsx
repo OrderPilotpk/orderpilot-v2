@@ -224,6 +224,17 @@ describe('Website tab: live preview', () => {
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'orderpilot:preview-ready' }, origin, source: source as any }));
     });
 
+  it('previews the existing cover picture when there are no banners, as the saved menu will', async () => {
+    vi.mocked(websiteApi.get).mockResolvedValue({ ...serverState(), coverFallback: ['https://cdn.example.com/cover.jpg'] } as any);
+    renderPage();
+    await screen.findByTitle('Live preview');
+    ready();
+
+    await waitFor(() => expect(fakeWindow.postMessage).toHaveBeenCalled());
+    expect(fakeWindow.postMessage.mock.calls[0][0].banners).toEqual(['https://cdn.example.com/cover.jpg']);
+    expect(screen.getByText(/existing cover picture/i)).toBeTruthy();
+  });
+
   it('frames the real storefront in preview mode', async () => {
     vi.mocked(websiteApi.get).mockResolvedValue(serverState() as any);
     renderPage();

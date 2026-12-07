@@ -176,12 +176,33 @@ class WebsiteSettingsTest extends TestCase
         $this->assertTrue($service->exists($business, $b['id']));
     }
 
-    public function test_sixth_banner_upload_rejected(): void
+    public function test_an_owner_with_five_saved_banners_can_upload_a_replacement(): void
     {
         Storage::fake('public');
         $business = $this->business(['website' => ['banners' => array_map(fn ($i) => ['id' => (string) \Illuminate\Support\Str::uuid()], range(1, 5))]]);
 
+        $this->as('owner', $business)->post('/api/v1/website-settings/banners', ['banner' => $this->png()], ['Accept' => 'application/json'])->assertOk();
+    }
+
+    public function test_upload_is_refused_when_ten_files_are_already_stored(): void
+    {
+        Storage::fake('public');
+        $business = $this->business();
+        $banners = app(\App\Services\WebsiteBannerService::class);
+        foreach (range(1, 10) as $i) {
+            $banners->store($business, $this->png());
+        }
+
         $this->as('owner', $business)->post('/api/v1/website-settings/banners', ['banner' => $this->png()], ['Accept' => 'application/json'])->assertStatus(422);
+    }
+
+    public function test_dashboard_payload_tells_the_preview_which_cover_the_storefront_falls_back_to(): void
+    {
+        $withCover = $this->business(['banner_url' => 'https://cdn.example.com/cover.jpg']);
+        $this->as('owner', $withCover)->getJson('/api/v1/website-settings')->assertOk()->assertJsonPath('data.coverFallback', ['https://cdn.example.com/cover.jpg']);
+
+        $without = Business::create(['name' => 'Plain', 'slug' => 'plain-hub', 'type' => 'restaurant', 'is_active' => true, 'plan' => 'Business']);
+        $this->as('owner', $without)->getJson('/api/v1/website-settings')->assertOk()->assertJsonPath('data.coverFallback', []);
     }
 
     public function test_svg_upload_rejected(): void

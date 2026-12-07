@@ -23,7 +23,13 @@ export type PreviewDraft = {
   announcement?: { text: string } | null
 }
 
-/** True only inside an iframe opened with ?preview=1. Call it once when the page starts: later navigation drops the query. */
+const PREVIEW_FLAG_KEY = "op:preview-frame"
+
+/**
+ * True only inside an iframe opened with ?preview=1. The flag is remembered for this frame (sessionStorage is per tab and per
+ * frame partition), so in-app navigation or a reload that drops the query does not turn the preview into a live storefront
+ * that can place real orders. Outside an iframe it is never on.
+ */
 export function isPreviewMode(): boolean {
   if (typeof window === "undefined") return false
   let framed: boolean
@@ -33,7 +39,16 @@ export function isPreviewMode(): boolean {
     framed = true
   }
 
-  return framed && new URLSearchParams(window.location.search).get("preview") === "1"
+  if (!framed) return false
+  try {
+    if (new URLSearchParams(window.location.search).get("preview") === "1") {
+      window.sessionStorage.setItem(PREVIEW_FLAG_KEY, "1")
+      return true
+    }
+    return window.sessionStorage.getItem(PREVIEW_FLAG_KEY) === "1"
+  } catch {
+    return new URLSearchParams(window.location.search).get("preview") === "1"
+  }
 }
 
 /** The dashboard origins (exact, comma-separated in VITE_PREVIEW_ALLOWED_ORIGINS). Nothing is allowed when it is not set outside dev. */
