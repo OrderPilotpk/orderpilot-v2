@@ -20,7 +20,7 @@ function useFitScale(ref: React.RefObject<HTMLDivElement | null>) {
     if (!node) return;
     const update = () => {
       const byWidth = node.clientWidth / DEVICE_W;
-      const byHeight = (window.innerHeight - 90) / DEVICE_H;
+      const byHeight = (window.innerHeight - 72 - 16 - 32) / DEVICE_H;
       setScale(Math.max(0.3, Math.min(1, byWidth, byHeight)));
     };
     update();

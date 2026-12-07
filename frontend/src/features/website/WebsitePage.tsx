@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
 import { Loader2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -24,9 +25,9 @@ function LeaveGuard({ when }: { when: boolean }) {
   return null;
 }
 
-/** True from 1280 px up: there the preview sits beside the form (a 375 px phone needs the room); below it, a button opens it full screen. */
+/** True from 1024 px up: there the preview sits beside the form (scaled to fit its column); below it, a button opens it full screen. */
 function useIsDesktop(): boolean {
-  const query = '(min-width: 1280px)';
+  const query = '(min-width: 1024px)';
   const [matches, setMatches] = useState(() => (typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : true));
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -77,6 +78,9 @@ export function WebsitePage() {
   const inDataRouter = useContext(UNSAFE_DataRouterContext) !== null;
   const [hexText, setHexText] = useState('');
   const isDesktop = useIsDesktop();
+  // Wide screens: Reset and Save sit in the top bar (see Topbar), once it has rendered.
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setActionsSlot(document.getElementById('topbar-actions')), []);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   // The text box follows the saved or reset colour; a half-typed value is never overwritten (it is not a valid colour yet).
@@ -113,34 +117,39 @@ export function WebsitePage() {
     if (HEX.test(value)) website.setField('accent', value.toLowerCase());
   };
 
+  const actions = (
+    <>
+      <Button onClick={website.reset} type="button" variant="outline">
+        Reset to defaults
+      </Button>
+      {!isDesktop ? (
+        <Button onClick={() => setPreviewOpen(true)} type="button" variant="outline">
+          Preview Website
+        </Button>
+      ) : null}
+      <Button disabled={!website.dirty || !hexValid || website.saving} onClick={() => void website.save()} type="button">
+        {website.saving ? 'Saving…' : 'Save Changes'}
+      </Button>
+    </>
+  );
+
   return (
     <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
       {inDataRouter ? <LeaveGuard when={website.dirty} /> : null}
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-ink-muted">How your online menu looks to customers.</p>
-        <div className="flex items-center gap-2">
-          <Button onClick={website.reset} type="button" variant="outline">
-            Reset to defaults
-          </Button>
-          {!isDesktop ? (
-            <Button onClick={() => setPreviewOpen(true)} type="button" variant="outline">
-              Preview Website
-            </Button>
-          ) : null}
-          <Button disabled={!website.dirty || !hexValid || website.saving} onClick={() => void website.save()} type="button">
-            {website.saving ? 'Saving…' : 'Save Changes'}
-          </Button>
-        </div>
-      </div>
+      {isDesktop && actionsSlot ? (
+        createPortal(actions, actionsSlot)
+      ) : (
+        <div className="mb-5 flex flex-wrap items-center justify-end gap-2">{actions}</div>
+      )}
       {website.error ? (
         <p className="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">
           {website.error}
         </p>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-12">
-      <div className="space-y-5 xl:col-span-8">
+      <div className="grid gap-4 lg:grid-cols-12">
+      <div className="space-y-5 lg:col-span-8">
         <Section title="Brand appearance">
           <div>
             <p className="mb-1.5 text-sm font-medium text-ink">Brand colour</p>
@@ -212,8 +221,8 @@ export function WebsitePage() {
       </div>
 
       {isDesktop ? (
-        <aside className="hidden xl:col-span-4 xl:block">
-          <div className="sticky top-4">
+        <aside className="hidden lg:col-span-4 lg:block">
+          <div className="sticky top-[4.5rem]">
             <PhonePreview coverFallback={website.coverFallback} draft={draft} storefrontUrl={website.storefrontUrl} />
           </div>
         </aside>

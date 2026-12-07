@@ -216,10 +216,23 @@ describe('Website tab: header and layout', () => {
     await screen.findByRole('button', { name: 'Save Changes' });
 
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
-    expect(screen.getByText('How your online menu looks to customers.')).toBeTruthy();
+    expect(screen.queryByText('How your online menu looks to customers.')).toBeNull();
   });
 
-  it('puts the preview beside the form only on screens wide enough for both (1280 px)', async () => {
+  it('puts Reset and Save in the top bar on wide screens', async () => {
+    window.matchMedia = ((query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
+    const slot = document.createElement('div');
+    slot.id = 'topbar-actions';
+    document.body.appendChild(slot);
+    vi.mocked(websiteApi.get).mockResolvedValue(serverState() as any);
+    renderPage();
+    const save = await screen.findByRole('button', { name: 'Save Changes' });
+    expect(slot.contains(save)).toBe(true);
+    expect(slot.contains(screen.getByRole('button', { name: 'Reset to defaults' }))).toBe(true);
+    slot.remove();
+  });
+
+  it('puts the preview beside the form only on screens wide enough for both (1024 px)', async () => {
     const queries: string[] = [];
     window.matchMedia = ((query: string) => {
       queries.push(query);
@@ -229,7 +242,7 @@ describe('Website tab: header and layout', () => {
     renderPage();
     await screen.findByRole('button', { name: 'Save Changes' });
 
-    expect(queries).toContain('(min-width: 1280px)');
+    expect(queries).toContain('(min-width: 1024px)');
   });
 });
 
