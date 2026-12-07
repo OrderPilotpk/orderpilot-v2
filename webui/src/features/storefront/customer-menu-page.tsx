@@ -12,6 +12,7 @@ import {
   SearchIcon,
   ShoppingBasketIcon,
   StarIcon,
+  StoreIcon,
   Trash2Icon,
   UtensilsCrossedIcon,
   XIcon,
@@ -1052,11 +1053,10 @@ export function CustomerMenuPage({
         <header className="mb-6" data-testid="menu-header">
           {/* A wide rounded cover photo when the restaurant has one; otherwise a plain tinted band, so the page still has a top. */}
           <CoverCarousel banners={coverSlides} desktop={isDesktop} />
-          <div className="mt-4">
-            <div className="flex items-start justify-between gap-6">
+          <div className="mt-4 grid grid-cols-[200px_minmax(0,1fr)] gap-x-8">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <h1 className="text-3xl font-bold tracking-tight text-ink lg:text-4xl">{restaurant.name}</h1>
+                  <h1 className="text-3xl font-bold tracking-tight text-ink">{restaurant.name}</h1>
                   {restaurant.isOpen === null || restaurant.isOpen === undefined ? null : (
                     <Badge tone={restaurant.isOpen ? "success" : "danger"}>{restaurant.isOpen ? "Open now" : "Closed"}</Badge>
                   )}
@@ -1081,11 +1081,12 @@ export function CustomerMenuPage({
                   {!isDineIn && serviceLine ? <span>{serviceLine}</span> : null}
                 </div>
               </div>
-            <div className="relative w-full max-w-sm shrink-0">
-              <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
+            <div className="min-w-0">
+            <div className="relative ml-auto w-full max-w-xl">
+              <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-ink-subtle" />
               <Input
                 aria-label="Search menu"
-                className="rounded-full bg-paper pl-11 pr-12 [&::-webkit-search-cancel-button]:appearance-none"
+                className="h-14 rounded-full !border-transparent !bg-line/60 pl-12 pr-12 text-base [&::-webkit-search-cancel-button]:appearance-none"
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder={`Search in ${restaurant.name}`}
                 type="search"
@@ -1104,33 +1105,41 @@ export function CustomerMenuPage({
                 </Button>
               ) : null}
             </div>
-            </div>
 
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <div className="w-[26rem] max-w-full">
-                <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <div className="w-80 max-w-full">
+                  <OrderTypeSwitch isDineIn={Boolean(isDineIn)} mode={fulfillmentMode} onChange={changeMode} restaurant={restaurant} tableNumber={tableNumber} />
+                </div>
+                <button
+                  aria-haspopup="dialog"
+                  aria-label={`${orderTypeText}, order details`}
+                  className="inline-flex min-h-14 min-w-0 max-w-full items-center gap-3 rounded-surface border border-line-strong bg-paper px-4 text-lg font-medium text-ink transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  data-testid="order-details-pill"
+                  onClick={() => setDetailsOpen(true)}
+                  type="button"
+                >
+                  {fulfillmentMode === "pickup" && !dineInActive ? <StoreIcon aria-hidden="true" className="size-6 shrink-0" /> : <MapPinIcon aria-hidden="true" className="size-6 shrink-0" />}
+                  <span className="truncate">{orderTypeText}</span>
+                  <ChevronDownIcon aria-hidden="true" className="size-5 shrink-0" />
+                </button>
               </div>
-              <button
-                aria-haspopup="dialog"
-                aria-label={`${orderTypeText}, order details`}
-                className="inline-flex min-h-12 min-w-0 max-w-full items-center gap-2 rounded-surface border border-line-strong bg-paper px-4 text-base font-medium text-ink transition-colors hover:bg-line/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                data-testid="order-details-pill"
-                onClick={() => setDetailsOpen(true)}
-                type="button"
-              >
-                <MapPinIcon aria-hidden="true" className="size-5 shrink-0" />
-                <span className="truncate">{orderTypeText}</span>
-                <ChevronDownIcon aria-hidden="true" className="size-5 shrink-0" />
-              </button>
-            </div>
 
-            {ordersCard}
+              {ordersCard}
+            </div>
           </div>
         </header>
           </>
         ) : (
           <>
         <div className="pointer-events-none absolute inset-x-4 top-3 z-20 flex items-center justify-end gap-2 lg:pointer-events-auto lg:static lg:mb-4" data-testid="menu-topbar">
+          <button
+            aria-label="Search the menu"
+            className="pointer-events-auto inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-ink/55 text-paper backdrop-blur transition-colors hover:bg-ink/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
+            onClick={() => setSearchOpen(true)}
+            type="button"
+          >
+            <SearchIcon aria-hidden="true" className="size-5" />
+          </button>
           <button
             aria-label={cartItemCount > 0 ? `Open cart, ${cartItemCount} items` : "Open cart"}
             className="pointer-events-auto relative inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-ink/55 text-paper backdrop-blur transition-colors hover:bg-ink/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:bg-paper lg:text-ink lg:shadow-raised lg:backdrop-blur-none lg:hover:bg-line"
@@ -1205,7 +1214,7 @@ export function CustomerMenuPage({
         <div className="grid grid-cols-1 lg:grid-cols-[200px_minmax(0,1fr)] lg:items-start lg:gap-x-8">
         <div className="contents" data-testid="menu-search-view">
           <div className="sticky top-0 z-30 -mx-4 mb-2 border-b border-line bg-counter px-4 pt-2 lg:contents">
-            <div className="relative mt-1 max-lg:pr-11 lg:sticky lg:top-6 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:self-start">
+            <div className="relative mt-1 lg:sticky lg:top-6 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:self-start">
               <p className="mb-1 hidden px-3 text-base font-semibold text-ink lg:block">Menu</p>
               <div
                 className="flex min-w-0 items-center gap-1 overflow-x-auto scroll-smooth [scrollbar-width:none] lg:flex-col lg:items-stretch lg:gap-0 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
@@ -1232,15 +1241,6 @@ export function CustomerMenuPage({
                   )
                 })}
               </div>
-
-              <button
-                aria-label="Search the menu"
-                className="absolute right-0 top-0 inline-flex size-11 items-center justify-center rounded-full bg-counter text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
-                onClick={() => setSearchOpen(true)}
-                type="button"
-              >
-                <SearchIcon aria-hidden="true" className="size-5" />
-              </button>
 
               {canScrollCategoriesLeft ? (
                 <Button
