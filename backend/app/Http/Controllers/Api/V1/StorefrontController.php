@@ -29,6 +29,7 @@ use App\Models\RestaurantOrderItem;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\BusinessProfileService;
+use App\Services\WebsiteSettingsService;
 use App\Services\DeliveryZoneService;
 use App\Services\StorefrontDomainProvisioningService;
 use App\Services\StorefrontTenantResolver;
@@ -165,7 +166,7 @@ class StorefrontController extends Controller
             'categories' => $catalog['categories'],
             'products' => $catalog['products'],
             'deals' => $catalog['deals'],
-        ])->header('Cache-Control', 'public, max-age=15');
+        ] + app(WebsiteSettingsService::class)->publicPayload($business))->header('Cache-Control', 'public, max-age=15');
     }
 
     /**

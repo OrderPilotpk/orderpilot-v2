@@ -55,6 +55,12 @@ export const restaurantConfig: VerticalConfig = {
       section: 'operations',
     },
     {
+      label: 'Website',
+      href: '/website',
+      icon: 'Globe',
+      section: 'operations',
+    },
+    {
       label: 'Customers',
       href: '/customers',
       icon: 'Users',

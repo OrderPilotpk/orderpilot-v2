@@ -48,6 +48,7 @@ import {
 import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
 import { applyTheme, readThemeFromPayload } from "@/lib/theme"
+import { isPreviewMode, subscribePreview, type PreviewDraft } from "@/lib/previewMode"
 import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/cartStorage"
 import { loadCheckoutDraft, saveCheckoutDraft } from "@/lib/checkoutDraft"
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
@@ -469,6 +470,23 @@ function StoreApp() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [storeCatalog, setStoreCatalog] = useState<StorefrontCatalog | null>(null)
+  // Preview mode (the dashboard's Website tab shows this page in a frame). Read once: later navigation drops the ?preview=1.
+  const [previewActive] = useState(isPreviewMode)
+  const [previewDraft, setPreviewDraft] = useState<PreviewDraft>({})
+  useEffect(() => {
+    if (!previewActive) return
+    return subscribePreview((draft) => setPreviewDraft((current) => ({ ...current, ...draft })))
+  }, [previewActive])
+  // In preview nothing may reach the restaurant or a customer's phone: WhatsApp and phone links do nothing.
+  useEffect(() => {
+    if (!previewActive) return
+    const block = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a") : null
+      if (link && /^(https?:\/\/(wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)|whatsapp:|tel:)/i.test(link.getAttribute("href") ?? "")) event.preventDefault()
+    }
+    document.addEventListener("click", block, true)
+    return () => document.removeEventListener("click", block, true)
+  }, [previewActive])
   const [tenantState, setTenantState] = useState<TenantState>("loading")
   // Set when the server says this restaurant's free trial has ended (from the menu, a table QR, an order or a visit).
   const [trialExpired, setTrialExpired] = useState<TrialExpiredInfo | null>(null)
@@ -576,8 +594,8 @@ function StoreApp() {
 
   // The restaurant's own look (accent, font, corners). Until the server sends a theme every store uses OrderPilot's default.
   useEffect(() => {
-    applyTheme(readThemeFromPayload(storeCatalog))
-  }, [storeCatalog])
+    applyTheme(previewDraft.theme ?? readThemeFromPayload(storeCatalog))
+  }, [storeCatalog, previewDraft.theme])
 
   // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
   // uploaded logo gets no icon at all, never a default one.
@@ -984,6 +1002,10 @@ function StoreApp() {
     paymentMethod?: string
     notes?: string
   }) {
+    if (previewActive) {
+      setOrderError("Orders are switched off in the preview.")
+      return
+    }
     if (isDineInMode && (!tableNumber || (!isSessionOrdering && !tableToken))) return
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
     if (cartReviewRequired) return
@@ -1219,6 +1241,11 @@ function StoreApp() {
 
   return (
     <>
+      {previewActive ? (
+        <div className="pointer-events-none fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-full bg-ink px-3 py-1 text-xs font-medium text-paper shadow-raised" data-testid="preview-pill">
+          Preview: orders are off
+        </div>
+      ) : null}
       <Routes>
         {/* There are no customer accounts: an old /login link just opens the menu. */}
         <Route element={<Navigate replace to={withTenantQuery("/", searchParams)} />} path="/login" />
@@ -1245,6 +1272,8 @@ function StoreApp() {
               )}
               <CustomerMenuPage
                 activeMobileTab="menu"
+                announcement={previewDraft.announcement !== undefined ? previewDraft.announcement : (storeCatalog?.announcement ?? null)}
+                banners={previewDraft.banners ?? storeCatalog?.banners}
                 cartItems={cartItems}
                 categories={storeCatalog?.categories ?? []}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
