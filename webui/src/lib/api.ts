@@ -23,8 +23,12 @@ export type PaymentInstructions = {
 }
 
 export type StorefrontCatalog = {
-  /** The restaurant's look (accent, font, corners). Optional and validated field by field in lib/theme.ts. */
+  /** The restaurant's look (accent, heading and body font, corners). Optional and validated field by field in lib/theme.ts. */
   theme?: unknown
+  /** Slider banner addresses the owner chose (or the restaurant's old cover); empty means the storefront's default picture. */
+  banners?: string[]
+  /** The announcement bar text; null or absent means no bar. */
+  announcement?: { text: string } | null
   restaurant: {
     id: string
     name: string

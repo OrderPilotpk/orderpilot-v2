@@ -146,3 +146,11 @@ Schedule::command('queue:prune-failed --hours=168')
     ->timezone(config('app.timezone'))
     ->onOneServer()
     ->name('failed-jobs-pruning');
+
+// Storefront banners that were uploaded but never saved into the Website settings (the owner left the page).
+Schedule::command('website:purge-banners')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('website-purge-abandoned-banners');

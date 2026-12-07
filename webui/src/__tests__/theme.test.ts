@@ -64,10 +64,14 @@ describe("deriveThemeVars: corners and fonts", () => {
     expect(radii).toEqual({ sharp: ["4px", "6px"], soft: ["8px", "12px"], round: ["12px", "20px"] })
   })
 
-  it("puts the chosen font first in the stack, with a safe fallback behind it", () => {
-    expect(deriveThemeVars({ ...DEFAULT_THEME, font: "lora" })["--font-sans"]).toMatch(/^"Lora", .*serif/)
-    expect(deriveThemeVars({ ...DEFAULT_THEME, font: "dm-sans" })["--font-sans"]).toMatch(/^"DM Sans", .*sans-serif/)
-    expect(deriveThemeVars(DEFAULT_THEME)["--font-sans"]).toMatch(/^"Poppins", /)
+  it("puts the chosen body font first in --font-sans and the heading font in --font-heading, each with a safe fallback", () => {
+    const vars = deriveThemeVars({ ...DEFAULT_THEME, bodyFont: "lora", headingFont: "playfair-display" })
+    expect(vars["--font-sans"]).toMatch(/^"Lora", .*serif/)
+    expect(vars["--font-heading"]).toMatch(/^"Playfair Display", .*serif/)
+    expect(deriveThemeVars({ ...DEFAULT_THEME, bodyFont: "inter" })["--font-sans"]).toMatch(/^"Inter", .*sans-serif/)
+    expect(deriveThemeVars({ ...DEFAULT_THEME, headingFont: "montserrat" })["--font-heading"]).toMatch(/^"Montserrat", .*sans-serif/)
+    expect(deriveThemeVars(DEFAULT_THEME)["--font-heading"]).toMatch(/^"Poppins", /)
+    expect(deriveThemeVars(DEFAULT_THEME)["--font-sans"]).toMatch(/^"DM Sans", /)
   })
 
   it("the defaults in index.css are exactly what the default theme derives (no flash when it is applied)", () => {
@@ -77,6 +81,8 @@ describe("deriveThemeVars: corners and fonts", () => {
     }
     expect(css).toContain(`--radius-control: ${vars["--radius-control"]};`)
     expect(css).toContain(`--radius-surface: ${vars["--radius-surface"]};`)
+    expect(css).toContain(`--font-sans: ${vars["--font-sans"]};`)
+    expect(css).toContain(`--font-heading: ${vars["--font-heading"]};`)
   })
 })
 
@@ -86,14 +92,15 @@ describe("parseTheme and readThemeFromPayload ignore anything invalid, field by 
   })
 
   it("keeps valid fields and falls back only for the invalid ones", () => {
-    expect(parseTheme({ accent: "#B91C1C", font: "lora", corners: "round" })).toEqual({ accent: "#b91c1c", font: "lora", corners: "round" })
-    expect(parseTheme({ accent: "red", font: "comic-sans", corners: "round" })).toEqual({ ...DEFAULT_THEME, corners: "round" })
-    expect(parseTheme({ accent: "#12345", font: 7, corners: null })).toEqual(DEFAULT_THEME)
-    expect(parseTheme({ accent: "#abcdefg", font: "dm-sans" })).toEqual({ ...DEFAULT_THEME, font: "dm-sans" })
+    expect(parseTheme({ accent: "#B91C1C", headingFont: "lora", bodyFont: "inter", corners: "round" })).toEqual({ accent: "#b91c1c", headingFont: "lora", bodyFont: "inter", corners: "round" })
+    expect(parseTheme({ accent: "red", headingFont: "comic-sans", bodyFont: "papyrus", corners: "round" })).toEqual({ ...DEFAULT_THEME, corners: "round" })
+    expect(parseTheme({ accent: "#12345", headingFont: 7, bodyFont: null, corners: null })).toEqual(DEFAULT_THEME)
+    expect(parseTheme({ accent: "#abcdefg", bodyFont: "montserrat" })).toEqual({ ...DEFAULT_THEME, bodyFont: "montserrat" })
+    expect(parseTheme({ headingFont: "inter", bodyFont: "garbage" })).toEqual({ ...DEFAULT_THEME, headingFont: "inter" })
   })
 
   it("rejects script-like values in every field", () => {
-    expect(parseTheme({ accent: "#fff;} body{display:none", font: 'x"; y', corners: "<b>" })).toEqual(DEFAULT_THEME)
+    expect(parseTheme({ accent: "#fff;} body{display:none", headingFont: 'x"; y', bodyFont: "<i>", corners: "<b>" })).toEqual(DEFAULT_THEME)
   })
 
   it("reads the theme from the payload or from payload.restaurant, and reports none when the server sent none", () => {
@@ -105,8 +112,8 @@ describe("parseTheme and readThemeFromPayload ignore anything invalid, field by 
     expect(readThemeFromPayload(undefined)).toBeNull()
   })
 
-  it("exposes exactly three fonts and three corner styles", () => {
-    expect(THEME_FONTS).toHaveLength(3)
+  it("exposes exactly six fonts and three corner styles", () => {
+    expect(THEME_FONTS).toEqual(["poppins", "dm-sans", "inter", "lora", "playfair-display", "montserrat"])
     expect(THEME_CORNERS).toHaveLength(3)
   })
 })
@@ -114,7 +121,7 @@ describe("parseTheme and readThemeFromPayload ignore anything invalid, field by 
 describe("applyTheme", () => {
   it("writes the variables onto the element and returns them", () => {
     const element = document.createElement("div")
-    const vars = applyTheme({ accent: "#b91c1c", font: "poppins", corners: "round" }, element)
+    const vars = applyTheme({ accent: "#b91c1c", headingFont: "poppins", bodyFont: "dm-sans", corners: "round" }, element)
     expect(element.style.getPropertyValue("--accent")).toBe("#b91c1c")
     expect(element.style.getPropertyValue("--radius-surface")).toBe("20px")
     expect(vars["--on-accent"]).toBe("#ffffff")
@@ -143,29 +150,39 @@ describe("applyTheme", () => {
 })
 
 describe("font loading", () => {
-  it("loads a non-default font once, and never loads the default", () => {
+  it("loads a font that is not shipped with the page once, and never loads the shipped ones", () => {
     expect(loadThemeFont("poppins")).toBeNull()
+    expect(loadThemeFont("dm-sans")).toBeNull()
     const first = loadThemeFont("lora")
     expect(first?.href).toContain("family=Lora")
     expect(loadThemeFont("lora")).toBeNull()
     expect(document.head.querySelectorAll('link[data-theme-font="lora"]')).toHaveLength(1)
   })
 
+  it("loads both chosen fonts, and only one link when they are the same", () => {
+    applyTheme({ ...DEFAULT_THEME, headingFont: "playfair-display", bodyFont: "inter" }, document.createElement("div"))
+    expect(document.head.querySelectorAll('link[data-theme-font="playfair-display"]')).toHaveLength(1)
+    expect(document.head.querySelectorAll('link[data-theme-font="inter"]')).toHaveLength(1)
+    applyTheme({ ...DEFAULT_THEME, headingFont: "montserrat", bodyFont: "montserrat" }, document.createElement("div"))
+    expect(document.head.querySelectorAll('link[data-theme-font="montserrat"]')).toHaveLength(1)
+  })
+
   it("falls back to the default font when the stylesheet fails to load", () => {
     const element = document.documentElement
-    applyTheme({ ...DEFAULT_THEME, font: "lora" }, element)
+    applyTheme({ ...DEFAULT_THEME, bodyFont: "lora", headingFont: "lora" }, element)
     expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"Lora"/)
     document.head.querySelector('link[data-theme-font="lora"]')!.dispatchEvent(new Event("error"))
-    expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"Poppins"/)
+    expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"DM Sans"/)
+    expect(element.style.getPropertyValue("--font-heading")).toMatch(/^"Poppins"/)
     expect(document.head.querySelector('link[data-theme-font="lora"]')).toBeNull()
   })
 
   it("does not undo a font chosen later when an earlier font fails", () => {
     const element = document.documentElement
-    applyTheme({ ...DEFAULT_THEME, font: "lora" }, element)
+    applyTheme({ ...DEFAULT_THEME, bodyFont: "lora" }, element)
     const lora = document.head.querySelector('link[data-theme-font="lora"]')!
-    applyTheme({ ...DEFAULT_THEME, font: "dm-sans" }, element)
+    applyTheme({ ...DEFAULT_THEME, bodyFont: "inter" }, element)
     lora.dispatchEvent(new Event("error"))
-    expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"DM Sans"/)
+    expect(element.style.getPropertyValue("--font-sans")).toMatch(/^"Inter"/)
   })
 })

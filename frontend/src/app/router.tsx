@@ -83,6 +83,9 @@ const MenuPage = lazy(() =>
 const TableOrderingPage = lazy(() =>
   import('../features/tables/TableOrderingPage').then((m) => ({ default: m.TableOrderingPage }))
 );
+const WebsitePage = lazy(() =>
+  import('../features/website/WebsitePage').then((m) => ({ default: m.WebsitePage }))
+);
 const RestaurantAnalytics = lazy(() =>
   import('../features/analytics/RestaurantAnalytics').then((m) => ({ default: m.RestaurantAnalytics }))
 );
@@ -493,6 +496,14 @@ export const router = createBrowserRouter([{
           </CapabilityGuard>
         ),
       },
+      {
+        path: 'website',
+        element: (
+          <CapabilityGuard requiredCapability="menu">
+            <WebsitePage />
+          </CapabilityGuard>
+        ),
+      },
       // Operations (Salon capabilities)
       {
         path: 'bookings',
@@ -622,6 +633,14 @@ export const router = createBrowserRouter([{
             element: (
               <CapabilityGuard requiredCapability="menu">
                 <TableOrderingPage />
+              </CapabilityGuard>
+            ),
+          },
+          {
+            path: 'website',
+            element: (
+              <CapabilityGuard requiredCapability="menu">
+                <WebsitePage />
               </CapabilityGuard>
             ),
           },
