@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Business;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The look of a restaurant's public storefront that the owner can change in the dashboard (Website tab): brand colour,
@@ -74,6 +75,71 @@ class WebsiteSettingsService
                 'enabled' => (bool) $data['announcement']['enabled'],
                 'text' => trim((string) ($data['announcement']['text'] ?? '')),
             ],
+        ];
+    }
+
+    /**
+     * Validates and saves what the owner sent. Every banner id must be an uploaded banner of this business (422
+     * otherwise, nothing saved). Banners that were removed from the list have their files deleted.
+     */
+    public function save(Business $business, array $input): array
+    {
+        $clean = $this->validate($input);
+        $banners = app(WebsiteBannerService::class);
+
+        foreach ($clean['banners'] as $banner) {
+            if (! $banners->exists($business, $banner['id'])) {
+                throw ValidationException::withMessages(['banners' => ['One of the banners could not be found. Please upload it again.']]);
+            }
+        }
+
+        $previous = array_column($this->get($business)['banners'], 'id');
+        $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['website' => $clean])])->save();
+
+        foreach (array_diff($previous, array_column($clean['banners'], 'id')) as $removedId) {
+            $banners->delete($business, $removedId);
+        }
+
+        return $this->get($business->refresh());
+    }
+
+    /** Settings with each banner's public address, for the dashboard: banners become [['id' => …, 'url' => …]]. */
+    public function forDashboard(Business $business): array
+    {
+        $settings = $this->get($business);
+        $banners = app(WebsiteBannerService::class);
+        $settings['banners'] = array_map(fn ($b) => ['id' => $b['id'], 'url' => $banners->urlFor($business, $b['id'])], $settings['banners']);
+
+        return $settings;
+    }
+
+    /**
+     * What the public storefront needs. Banners are addresses: the owner's uploads, else the restaurant's existing cover
+     * (metadata.banner_url, never removed), else none (the storefront shows its own default picture).
+     *
+     * @return array{theme: array, banners: list<string>, announcement: array|null}
+     */
+    public function publicPayload(Business $business): array
+    {
+        $settings = $this->get($business);
+        $service = app(WebsiteBannerService::class);
+        $banners = array_map(fn ($b) => $service->urlFor($business, $b['id']), $settings['banners']);
+
+        if ($banners === []) {
+            $cover = ($business->metadata ?? [])['banner_url'] ?? null;
+            $banners = is_string($cover) && trim($cover) !== '' ? [trim($cover)] : [];
+        }
+
+        $announcement = $settings['announcement'];
+
+        return [
+            'theme' => [
+                'accent' => $settings['accent'],
+                'headingFont' => $settings['headingFont'],
+                'bodyFont' => $settings['bodyFont'],
+            ],
+            'banners' => $banners,
+            'announcement' => $announcement['enabled'] && $announcement['text'] !== '' ? ['text' => $announcement['text']] : null,
         ];
     }
 

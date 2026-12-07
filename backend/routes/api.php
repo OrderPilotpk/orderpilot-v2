@@ -347,6 +347,14 @@ Route::prefix('v1')->group(function () {
             Route::patch('workspace', [WorkspaceController::class, 'update'])->middleware('business.role:owner,manager');
             Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo'])->middleware('business.role:owner,manager');
 
+            // Website tab: colour, fonts, slider banners and announcement bar of the public storefront.
+            Route::middleware('business.role:owner,manager')->prefix('website-settings')->group(function () {
+                Route::get('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'show']);
+                Route::put('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'update']);
+                Route::post('banners', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'uploadBanner']);
+                Route::delete('banners/{id}', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'deleteBanner']);
+            });
+
             Route::middleware('business.role:owner,manager')->prefix('kitchen-stations')->group(function () {
                 Route::get('/', [KitchenStationController::class, 'index']);
                 Route::post('/', [KitchenStationController::class, 'store']);
