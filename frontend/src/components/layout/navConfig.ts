@@ -43,7 +43,7 @@ export const FALLBACK_PAGE_TITLES: Record<string, string> = {
   '/orders': 'Orders',
   '/kitchen': 'Kitchen',
   '/menu': 'Menu',
-  '/tables': 'Table Ordering',
+  '/tables': 'Table & QR',
   '/website': 'Website',
   '/products': 'Products',
   '/bookings': 'Bookings',

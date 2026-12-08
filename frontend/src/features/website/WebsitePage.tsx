@@ -1,13 +1,38 @@
 import { useContext, useEffect, useState } from 'react';
-import { UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { Navigate, UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
+import { useWorkspaceStore } from '../../store/workspace.store';
 import { Loader2, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { Skeleton } from '../../components/ui/skeleton';
 import { Switch } from '../../components/ui/switch';
 import { MAX_ANNOUNCEMENT, WEBSITE_FONTS, type WebsiteFont } from '../../api/website.api';
 import { BannerList } from './BannerList';
 import { PhonePreview } from './PhonePreview';
 import { useWebsiteDraft } from './useWebsiteDraft';
+
+/** The page's own shape while it loads (same look as the other pages' loading state): form cards beside the phone. */
+function WebsiteSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-6xl p-4 sm:p-6" role="status" aria-label="Loading website settings">
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="space-y-5 lg:col-span-8">
+          {[0, 1, 2].map((card) => (
+            <div className="space-y-4 rounded-xl border border-line bg-paper p-5 shadow-sm" key={card}>
+              <Skeleton className="h-6 w-44" />
+              <Skeleton className="h-11 w-full rounded-md" />
+              <Skeleton className="h-11 w-2/3 rounded-md" />
+            </div>
+          ))}
+        </div>
+        <div className="hidden lg:col-span-4 lg:block">
+          <Skeleton className="mx-auto h-[540px] w-[270px] rounded-[2.5rem]" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const SWATCHES = ['#15803d', '#b91c1c', '#1d4ed8', '#6b21a8', '#c2410c', '#0f766e', '#be185d', '#1f2937'];
@@ -24,7 +49,7 @@ function LeaveGuard({ when }: { when: boolean }) {
   return null;
 }
 
-/** True from the `lg` breakpoint up (1024 px): there the preview sits beside the form; below it, a button opens it full screen. */
+/** True from 1024 px up: there the preview sits beside the form (scaled to fit its column); below it, a button opens it full screen. */
 function useIsDesktop(): boolean {
   const query = '(min-width: 1024px)';
   const [matches, setMatches] = useState(() => (typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : true));
@@ -71,12 +96,22 @@ function FontSelect({ id, label, value, onChange }: { id: string; label: string;
   );
 }
 
+/** Owners and managers only, as the API is; anyone else who types the address is sent to the dashboard (as Billing does). */
 export function WebsitePage() {
+  const role = String(useWorkspaceStore((state) => state.currentUser?.role) || '').toLowerCase();
+  if (role !== 'owner' && role !== 'manager') return <Navigate to="/dashboard" replace />;
+  return <WebsitePageContent />;
+}
+
+function WebsitePageContent() {
   const website = useWebsiteDraft();
   const { draft } = website;
   const inDataRouter = useContext(UNSAFE_DataRouterContext) !== null;
   const [hexText, setHexText] = useState('');
   const isDesktop = useIsDesktop();
+  // Wide screens: Reset and Save sit in the top bar (see Topbar), once it has rendered.
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setActionsSlot(document.getElementById('topbar-actions')), []);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   // The text box follows the saved or reset colour; a half-typed value is never overwritten (it is not a valid colour yet).
@@ -96,14 +131,17 @@ export function WebsitePage() {
   }, [website.dirty]);
 
   if (website.loadError) {
-    return <p className="p-6 text-sm text-danger">Could not load your website settings. Please refresh the page.</p>;
-  }
-  if (website.isLoading || !draft) {
     return (
-      <div className="flex items-center gap-2 p-6 text-sm text-ink-muted" role="status">
-        <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Loading…
+      <div className="flex flex-col items-start gap-3 p-6" role="alert">
+        <p className="text-sm text-danger">Could not load your website settings.</p>
+        <Button onClick={website.retry} type="button" variant="outline">
+          Try again
+        </Button>
       </div>
     );
+  }
+  if (website.isLoading || !draft) {
+    return <WebsiteSkeleton />;
   }
 
   const hexValid = HEX.test(hexText);
@@ -113,37 +151,39 @@ export function WebsitePage() {
     if (HEX.test(value)) website.setField('accent', value.toLowerCase());
   };
 
+  const actions = (
+    <>
+      <Button onClick={website.reset} type="button" variant="outline">
+        Reset to defaults
+      </Button>
+      {!isDesktop ? (
+        <Button onClick={() => setPreviewOpen(true)} type="button" variant="outline">
+          Preview Website
+        </Button>
+      ) : null}
+      <Button disabled={!website.dirty || !hexValid || website.saving} onClick={() => void website.save()} type="button">
+        {website.saving ? 'Saving…' : 'Save Changes'}
+      </Button>
+    </>
+  );
+
   return (
     <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
       {inDataRouter ? <LeaveGuard when={website.dirty} /> : null}
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-ink">Website</h1>
-          <p className="text-sm text-ink-muted">How your online menu looks to customers.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button onClick={website.reset} type="button" variant="outline">
-            Reset to defaults
-          </Button>
-          {!isDesktop ? (
-            <Button onClick={() => setPreviewOpen(true)} type="button" variant="outline">
-              Preview Website
-            </Button>
-          ) : null}
-          <Button disabled={!website.dirty || !hexValid || website.saving} onClick={() => void website.save()} type="button">
-            {website.saving ? 'Saving…' : 'Save Changes'}
-          </Button>
-        </div>
-      </div>
+      {isDesktop && actionsSlot ? (
+        createPortal(actions, actionsSlot)
+      ) : (
+        <div className="mb-5 flex flex-wrap items-center justify-end gap-2">{actions}</div>
+      )}
       {website.error ? (
         <p className="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">
           {website.error}
         </p>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-      <div className="space-y-5">
+      <div className="grid gap-4 lg:grid-cols-12">
+      <div className="space-y-5 lg:col-span-8">
         <Section title="Brand appearance">
           <div>
             <p className="mb-1.5 text-sm font-medium text-ink">Brand colour</p>
@@ -215,8 +255,8 @@ export function WebsitePage() {
       </div>
 
       {isDesktop ? (
-        <aside className="hidden lg:block">
-          <div className="sticky top-4">
+        <aside className="hidden lg:col-span-4 lg:block">
+          <div className="sticky top-[4.5rem]">
             <PhonePreview coverFallback={website.coverFallback} draft={draft} storefrontUrl={website.storefrontUrl} />
           </div>
         </aside>
