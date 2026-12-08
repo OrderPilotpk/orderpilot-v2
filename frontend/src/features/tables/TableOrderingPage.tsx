@@ -346,7 +346,7 @@ export function TableOrderingPage() {
       {!inAppShell && (
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-ink sm:text-3xl">Table Ordering</h1>
+            <h1 className="text-2xl font-bold text-ink sm:text-3xl">Table &amp; QR</h1>
             <p className="mt-1 text-sm text-ink-muted">
               Allow sitting customers to scan table QR codes and place orders directly from their smartphone.
             </p>

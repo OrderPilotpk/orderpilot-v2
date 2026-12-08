@@ -9,6 +9,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -25,6 +26,9 @@ class WebsiteBannerService
     /** Files one restaurant may have in storage at once: its five banners, plus uploads waiting to be saved or swapped in. */
     public const MAX_STORED = 10;
 
+    /** The longest side a picture may have. Read from the header, so a small file that unpacks to a huge image is refused before it is decoded. */
+    public const MAX_PIXELS = 6000;
+
     private function disk(): string
     {
         $default = (string) config('filesystems.default', 'public');
@@ -36,6 +40,10 @@ class WebsiteBannerService
     public function store(Business $business, UploadedFile $file): array
     {
         $extension = SafeUploadExtension::for($file, 'banner');
+        $size = @getimagesize($file->getRealPath());
+        if ($size === false || max($size[0], $size[1]) > self::MAX_PIXELS) {
+            throw ValidationException::withMessages(['image' => ['This is not a usable picture (or it is larger than '.self::MAX_PIXELS.' pixels).']]);
+        }
         $id = (string) Str::uuid();
         $contents = (string) file_get_contents($file->getRealPath());
 

@@ -173,6 +173,8 @@ export function Topbar() {
               <HeaderDateFilter />
             </div>
           )}
+          {/* A page can put its own buttons here (the Website page's Reset and Save). */}
+          <div className="hidden items-center gap-2 empty:hidden lg:flex" id="topbar-actions" />
           {showWhatsAppBadge && renderWhatsAppBadge()}
           <button
             type="button"

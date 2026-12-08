@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { websiteApi, type WebsiteDraft, type WebsiteSettingsResponse } from '../../api/website.api';
 
 /** Banners are compared by id: their address never changes for a given id. */
@@ -37,10 +38,19 @@ export function useWebsiteDraft() {
     setDraft((current) => (current ? { ...current, banners: [...current.banners, banner] } : current));
   }, []);
 
-  /** Only the draft changes; the file is deleted by the server when the list is saved without it. */
-  const removeBanner = useCallback((id: string) => {
-    setDraft((current) => (current ? { ...current, banners: current.banners.filter((banner) => banner.id !== id) } : current));
-  }, []);
+  /**
+   * A banner that is already saved stays on the server until Save (the storefront still shows it). One that was only uploaded in
+   * this session is not on the storefront, so its file is deleted at once instead of waiting for the hourly clean-up.
+   */
+  const removeBanner = useCallback(
+    (id: string) => {
+      setDraft((current) => (current ? { ...current, banners: current.banners.filter((banner) => banner.id !== id) } : current));
+      if (!server?.settings.banners.some((banner) => banner.id === id)) {
+        void websiteApi.deleteBanner(id).catch(() => undefined);
+      }
+    },
+    [server],
+  );
 
   const moveBanner = useCallback((from: number, to: number) => {
     setDraft((current) => {
@@ -65,8 +75,11 @@ export function useWebsiteDraft() {
       const response = await websiteApi.save(draft);
       setServer(response);
       setDraft(response.settings);
+      toast.success('Website saved. Your menu shows the changes in a few seconds.');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save your changes. Please try again.');
+      const message = e instanceof Error ? e.message : 'Could not save your changes. Please try again.';
+      setError(message);
+      toast.error(message);
     } finally {
       setSaving(false);
     }
@@ -79,6 +92,7 @@ export function useWebsiteDraft() {
     coverFallback: server?.coverFallback ?? [],
     isLoading: query.isLoading || (!draft && !query.isError),
     loadError: query.isError,
+    retry: () => void query.refetch(),
     dirty,
     saving,
     error,
