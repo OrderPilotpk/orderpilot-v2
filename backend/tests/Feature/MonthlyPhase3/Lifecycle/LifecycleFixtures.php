@@ -68,7 +68,7 @@ trait LifecycleFixtures
         $version ??= SubscriptionPlanVersion::findOrFail($subscription->plan_version_id);
         $n = ++$this->lcSeq;
         $invoice = SubscriptionInvoice::create([
-            'invoice_number' => 'OPS-TEST-'.str_pad((string) $n, 6, '0', STR_PAD_LEFT), 'business_id' => $subscription->business_id, 'subscription_id' => $subscription->id,
+            'invoice_number' => 'OPS-TEST-'.Str::upper(Str::random(12)), 'business_id' => $subscription->business_id, 'subscription_id' => $subscription->id,
             'plan_version_id' => $version->id, 'plan_snapshot' => ['name' => $version->name], 'amount_minor' => (int) $version->price_minor, 'currency' => 'PKR', 'kind' => 'renewal',
             'expected_period_start' => $periodStart ?? CarbonImmutable::now()->addDays($n), 'issued_at' => now(), 'due_at' => now()->addDays(7), 'status' => 'paid', 'paid_at' => now(),
             'issue_key' => 'k-'.$n.'-'.Str::random(6),

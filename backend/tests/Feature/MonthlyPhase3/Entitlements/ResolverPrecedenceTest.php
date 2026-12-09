@@ -181,6 +181,18 @@ class ResolverPrecedenceTest extends TestCase
         $this->assertFalse($quota->snapshot($none)['applies'], 'no plan limit: never shown as unlimited');
     }
 
+    public function test_the_ai_daily_limit_consumes_the_real_plan_limit_and_resets_with_the_local_day(): void
+    {
+        $b = $this->subscribed('active', ['ai_bot'], ['ai_daily_runs' => 2]);
+        $quota = app(AiDailyRunQuota::class);
+        $this->assertTrue($quota->reserve($b));
+        $this->assertTrue($quota->reserve($b));
+        $this->assertFalse($quota->reserve($b), 'the third turn of the day is refused');
+        $this->assertSame(['applies' => true, 'limit' => 2, 'used_today' => 2, 'remaining' => 0], array_intersect_key($quota->snapshot($b), array_flip(['applies', 'limit', 'used_today', 'remaining'])));
+        $this->travelTo($this->at('2026-06-02 00:00:00'));                                                // business-local midnight (UTC restaurant)
+        $this->assertTrue($quota->reserve($b));
+    }
+
     // --- PAYG and legacy are untouched -------------------------------------------------------------------------------------------
 
     private function payg(): Business
