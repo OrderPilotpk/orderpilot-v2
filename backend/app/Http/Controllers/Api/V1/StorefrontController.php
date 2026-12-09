@@ -704,6 +704,7 @@ class StorefrontController extends Controller
                 // Table QR orders always require an operator to explicitly confirm them.
                 $order = RestaurantOrder::create([
                     'business_id' => $business->id,
+                    'commercial_model' => app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $business->id),
                     'order_number' => $orderNumber,
                     'customer_id' => $customerId,
                     'conversation_id' => null,
@@ -1039,7 +1040,7 @@ class StorefrontController extends Controller
                 if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
                 $customer->save();
                 $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
-                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'commercial_model'=>app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $business->id),'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
                 foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
                 app(RestaurantOrderService::class)->holdCommissionForPublicOrder($order); // only when the web channel is charged; paused when the wallet cannot cover it
                 CustomerMetricsService::recalculate($customer); return $order;

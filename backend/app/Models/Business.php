@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
@@ -71,7 +72,13 @@ class Business extends Model
      */
     private function trialIgnoresSubscriptions(): bool
     {
-        return $this->exists && app(BillingModeService::class)->isPrepaid((string) $this->id);
+        if (! $this->exists) {
+            return false;
+        }
+        $modes = app(BillingModeService::class);
+
+        // A monthly restaurant has no legacy subscription either: its trial is governed by its dates alone.
+        return in_array($modes->modelOrNull((string) $this->id), [BusinessCommercialModel::MODEL_PAYG, BusinessCommercialModel::MODEL_MONTHLY], true);
     }
 
     public function isPendingApproval(): bool
@@ -366,7 +373,8 @@ class Business extends Model
         // A prepaid restaurant whose trial ended keeps the bot while its verified wallet funds cover an order. That is the one
         // case in which an old expired-subscription record or the expired trial does not pause it; weekly restaurants never get it.
         $trialExpired = $this->isTrialExpired();
-        $prepaidFunded = $trialExpired && app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($this);
+        $policy = app(BusinessAccessPolicy::class);
+        $prepaidFunded = $trialExpired && ($policy->expiredPrepaidMayTakeAiOrders($this) || $policy->monthlyCompatibilityOpen($this));
 
         // 1. A legacy (weekly) restaurant whose subscription expired: auto-pause the AI bot. A PAYG restaurant never depends on
         // a subscription record or its expiry (contract S-5); its trial and wallet admission decide below.

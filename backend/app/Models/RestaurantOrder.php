@@ -16,6 +16,7 @@ class RestaurantOrder extends Model
 
     protected $fillable = [
         'business_id',
+        'commercial_model',
         'order_number',
         'customer_id',
         'conversation_id',
@@ -65,6 +66,23 @@ class RestaurantOrder extends Model
         'payment_verified_at' => 'datetime',
         'payment_rejected_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        // Safety net for any creation path that did not pin explicitly (seeders, factories, future code): the order is pinned to the
+        // model in force at creation. An unresolvable model leaves the pin empty, which the resolver treats as "no billing treatment".
+        static::creating(function (self $order) {
+            if (empty($order->commercial_model) && ! empty($order->business_id)) {
+                $order->commercial_model = app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $order->business_id);
+            }
+        });
+        // The pin is written once, at creation, and never changed (no later switch, retry or backfill may rewrite it).
+        static::updating(function (self $order) {
+            if ($order->isDirty('commercial_model')) {
+                throw new \App\Domain\CommercialBilling\CommercialAccountingException('ORDER_COMMERCIAL_MODEL_IMMUTABLE: The commercial model of an order is fixed when it is created.');
+            }
+        });
+    }
 
     public function statusEvents(): HasMany
     {

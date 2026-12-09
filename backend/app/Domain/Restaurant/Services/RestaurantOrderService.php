@@ -307,6 +307,8 @@ class RestaurantOrderService
                 // Create Restaurant Order
                 $order = RestaurantOrder::create([
                     'business_id' => $businessId,
+                    // The commercial model in force now, pinned for the life of the order (read under the business lock held here).
+                    'commercial_model' => app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $businessId),
                     'order_number' => $orderNumber,
                     'customer_id' => $cart->customer_id,
                     'conversation_id' => $conversationId,
@@ -671,6 +673,8 @@ class RestaurantOrderService
             try {
                 $order = RestaurantOrder::create([
                     'business_id' => $businessId,
+                    // The commercial model in force now, pinned for the life of the order (read under the business lock held here).
+                    'commercial_model' => app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $businessId),
                     'order_number' => $orderNumber,
                     'idempotency_key' => $idempotencyKey,
                     'customer_id' => $customerId,

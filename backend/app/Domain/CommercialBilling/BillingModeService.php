@@ -8,6 +8,7 @@ use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingMode;
 use App\Models\BusinessBillingPricingVersion;
+use App\Models\BusinessCommercialModel;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialPayment;
 use App\Models\OrderBillingEntry;
@@ -16,6 +17,7 @@ use App\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The one answer to "how does this restaurant pay OrderPilot?"
@@ -42,20 +44,89 @@ final class BillingModeService
         return (bool) config('commercial_billing.prepaid_enabled', false);
     }
 
+    /**
+     * THE one answer to "which commercial model is this restaurant on?" (payg | monthly_subscription | legacy_weekly).
+     *
+     * Without a date it is the model in force now and behaves exactly as the old isPrepaid() did: the latest history row decides,
+     * else a business_billing_modes prepaid row means payg (its effective_from is ignored), else legacy weekly. With a date it is the
+     * model that was in force at that instant (a prepaid row only counts from its effective_from). A history row holding an
+     * unknown value throws CommercialModelUnresolvableException: bad data never silently becomes a model that charges money.
+     */
+    public function modelFor(string $businessId, ?CarbonInterface $at = null): string
+    {
+        $cut = $at ?? now();
+        $row = BusinessCommercialModel::query()->where('business_id', $businessId)->where('effective_from', '<=', $cut)->orderByDesc('sequence')->first();
+        if ($row !== null) {
+            if (! in_array($row->model, BusinessCommercialModel::MODELS, true)) {
+                throw new CommercialModelUnresolvableException('COMMERCIAL_MODEL_UNRESOLVABLE: The commercial model history of this restaurant holds an unknown value.');
+            }
+
+            return $row->model;
+        }
+
+        $prepaid = BusinessBillingMode::query()->where('business_id', $businessId)->where('mode', BusinessBillingMode::MODE_PREPAID);
+        if ($at !== null) {
+            $prepaid->where('effective_from', '<=', $at);
+        }
+
+        return $prepaid->exists() ? BusinessCommercialModel::MODEL_PAYG : BusinessCommercialModel::MODEL_LEGACY_WEEKLY;
+    }
+
+    /** modelFor() that answers null instead of throwing when the data is unusable; the failure is logged. Never a charging model. */
+    public function modelOrNull(string $businessId, ?CarbonInterface $at = null): ?string
+    {
+        try {
+            return $this->modelFor($businessId, $at);
+        } catch (CommercialModelUnresolvableException $exception) {
+            Log::critical('Commercial model could not be resolved; no billing treatment is applied.', ['business_id' => $businessId, 'detail' => $exception->getMessage()]);
+
+            return null;
+        }
+    }
+
     public function isPrepaid(string $businessId): bool
     {
-        return BusinessBillingMode::query()->where('business_id', $businessId)->where('mode', BusinessBillingMode::MODE_PREPAID)->exists();
+        return $this->modelOrNull($businessId) === BusinessCommercialModel::MODEL_PAYG;
     }
 
+    public function isMonthly(string $businessId): bool
+    {
+        return $this->modelOrNull($businessId) === BusinessCommercialModel::MODEL_MONTHLY;
+    }
+
+    public function isLegacyWeekly(string $businessId): bool
+    {
+        return $this->modelOrNull($businessId) === BusinessCommercialModel::MODEL_LEGACY_WEEKLY;
+    }
+
+    /**
+     * The legacy label of the model (prepaid_payg | legacy_weekly) kept for existing callers, plus monthly_subscription.
+     * Throws when the model cannot be resolved.
+     */
     public function modeFor(string $businessId): string
     {
-        return $this->isPrepaid($businessId) ? BusinessBillingMode::MODE_PREPAID : BusinessBillingMode::MODE_LEGACY;
+        return match ($this->modelFor($businessId)) {
+            BusinessCommercialModel::MODEL_PAYG => BusinessBillingMode::MODE_PREPAID,
+            BusinessCommercialModel::MODEL_MONTHLY => BusinessCommercialModel::MODEL_MONTHLY,
+            default => BusinessBillingMode::MODE_LEGACY,
+        };
     }
 
-    /** Throws when the restaurant is prepaid: used by every legacy weekly-billing write path. */
+    /** The label of a model for screens and APIs; an unresolvable model is shown as such, never as a billing model. */
+    public function modeLabel(?string $model): string
+    {
+        return match ($model) {
+            BusinessCommercialModel::MODEL_PAYG => BusinessBillingMode::MODE_PREPAID,
+            BusinessCommercialModel::MODEL_LEGACY_WEEKLY => BusinessBillingMode::MODE_LEGACY,
+            null => 'unresolved',
+            default => $model,
+        };
+    }
+
+    /** Throws unless the restaurant is on the weekly model: used by every legacy weekly-billing write path. */
     public function assertLegacyBilling(string $businessId, string $code, string $message): void
     {
-        if ($this->isPrepaid($businessId)) {
+        if (! $this->isLegacyWeekly($businessId)) {
             throw new CommercialAccountingException($code.': '.$message);
         }
     }
@@ -75,7 +146,7 @@ final class BillingModeService
      */
     public function isEligibleAsNewBusiness(Business $business): bool
     {
-        return $this->prepaidEnabled() && ! $this->isPrepaid((string) $business->id) && ! $this->hasBillingHistory((string) $business->id);
+        return $this->prepaidEnabled() && $this->isLegacyWeekly((string) $business->id) && ! $this->hasBillingHistory((string) $business->id);
     }
 
     /** Records a new restaurant as prepaid. Idempotent. The caller has already decided it is eligible. */
@@ -178,6 +249,9 @@ final class BillingModeService
             $business = Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
             if ($existing = BusinessBillingMode::query()->where('business_id', $businessId)->first()) {
                 return $existing;
+            }
+            if ($this->modelFor($businessId) !== BusinessCommercialModel::MODEL_LEGACY_WEEKLY) {
+                throw new CommercialAccountingException('COMMERCIAL_MODEL_UNSUPPORTED_SOURCE: Only a restaurant on weekly billing can be moved to prepaid.');
             }
 
             $readiness = $this->readiness($businessId);
