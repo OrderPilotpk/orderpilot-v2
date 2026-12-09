@@ -51,4 +51,23 @@ class DevSeedMonthlySubscriptionTest extends TestCase
         }
         $this->assertSame(['active' => 'active', 'grace' => 'grace', 'expired' => 'expired'], $states);
     }
+
+    public function test_the_dev_seeder_also_builds_trial_cancelled_and_payg_restaurants_for_the_shell_journey(): void
+    {
+        $this->artisan('dev:seed-monthly-subscription', ['--password' => 'x', '--tag' => 'ut'])->assertSuccessful();
+
+        $states = [];
+        foreach (['trial', 'cancelled'] as $scenario) {
+            $owner = User::query()->where('email', "owner-{$scenario}-ut@example.test")->firstOrFail();
+            $business = Business::query()->findOrFail(BusinessMember::query()->where('user_id', $owner->id)->value('business_id'));
+            $json = $this->actingAs($owner)->withHeaders(['X-Business-Id' => $business->id])->getJson('/api/v1/billing/subscription')->assertOk()->json('data');
+            $states[$scenario] = $json['subscription']['state'];
+        }
+        $this->assertSame(['trial' => 'trialing', 'cancelled' => 'cancelled'], $states);
+
+        $payg = User::query()->where('email', 'owner-payg-ut@example.test')->firstOrFail();
+        $paygBusiness = Business::query()->findOrFail(BusinessMember::query()->where('user_id', $payg->id)->value('business_id'));
+        $json = $this->actingAs($payg)->withHeaders(['X-Business-Id' => $paygBusiness->id])->getJson('/api/v1/billing/subscription')->assertOk()->json('data');
+        $this->assertNull($json['subscription'], 'the PAYG restaurant has no subscription');
+    }
 }

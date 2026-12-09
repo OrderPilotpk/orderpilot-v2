@@ -1,0 +1,76 @@
+{
+  "engine": "axe-core via @axe-core/playwright",
+  "tags": [
+    "wcag2a",
+    "wcag2aa",
+    "wcag21a",
+    "wcag21aa"
+  ],
+  "scannedScreens": [
+    "owner billing + shell banner and chip (active)",
+    "owner AI settings with usage indicator (active)",
+    "locked feature, not in plan (active)",
+    "owner billing + shell banner and chip (grace)",
+    "owner billing + shell banner and chip (expired)",
+    "locked feature, subscription inactive (expired)",
+    "owner pay-invoice dialog (open)",
+    "owner billing + shell banner and chip (cancelled)",
+    "owner billing + shell banner and chip (trial)",
+    "SuperAdmin subscription payments queue",
+    "SuperAdmin payment detail (open)",
+    "SuperAdmin subscription exceptions",
+    "Business 360 subscription card (CTL Cancel Me)",
+    "cancel subscription dialog (open)",
+    "complimentary months dialog (open)",
+    "schedule plan change dialog (open)",
+    "assign subscription dialog (open)",
+    "billing-model transitions panel (PAYG ready)",
+    "billing-model switch dialog (open)",
+    "billing-model transitions panel (blocked by add-on)",
+    "Plan Builder list",
+    "plan editor (open)",
+    "sign-up plan step (nothing chosen)",
+    "sign-up plan step (validation notice)",
+    "sign-up plan step (plan chosen, consent given)",
+    "approval dialog (open)"
+  ],
+  "findings": [],
+  "keyboardChecks": [
+    {
+      "dialog": "owner pay-invoice dialog",
+      "result": "focus enters, Tab and Shift+Tab are trapped, labelled, Escape closes, focus returns to the trigger"
+    },
+    {
+      "dialog": "SuperAdmin payment detail sheet",
+      "result": "Escape closes, focus returns to the Review button"
+    },
+    {
+      "dialog": "cancel subscription dialog",
+      "result": "focus enters, Tab and Shift+Tab are trapped, labelled, Escape closes, focus returns to the trigger"
+    },
+    {
+      "dialog": "complimentary months dialog",
+      "result": "focus enters, Tab and Shift+Tab are trapped, labelled, Escape closes, focus returns to the trigger"
+    },
+    {
+      "dialog": "schedule plan change dialog",
+      "result": "focus enters, Tab and Shift+Tab are trapped, labelled, Escape closes, focus returns to the trigger"
+    },
+    {
+      "dialog": "assign subscription dialog",
+      "result": "focus enters, Tab and Shift+Tab are trapped, labelled, Escape closes, focus returns to the trigger"
+    },
+    {
+      "dialog": "billing-model switch dialog",
+      "result": "Escape closes, focus returns to the Switch button"
+    },
+    {
+      "dialog": "plan editor",
+      "result": "focus enters, Tab and Shift+Tab are trapped, labelled, Escape closes, focus returns to the trigger"
+    },
+    {
+      "dialog": "approval dialog",
+      "result": "Tab trapped, Escape closes (focus return to the row action menu is not asserted)"
+    }
+  ]
+}

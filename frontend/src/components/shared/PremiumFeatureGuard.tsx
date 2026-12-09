@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { Button } from '../ui/button';
 import { workspaceApi } from '../../api/workspace.api';
-import { useWorkspaceStore } from '../../store/workspace.store';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
+import { MONTHLY_LOCK_COPY, isMonthlyAccess, monthlyLockFor } from '../../lib/monthlyShell';
 import { PREMIUM_FEATURE_LABELS, premiumLockFor, type PremiumFeature, type PremiumLock } from '../../lib/premiumAccess';
 
 const COPY: Record<PremiumLock, string> = {
@@ -26,6 +28,8 @@ export function PremiumLockedScreen({ feature, lock }: { feature: PremiumFeature
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
   const [retrying, setRetrying] = useState(false);
   const label = PREMIUM_FEATURE_LABELS[feature];
+  const monthly = isMonthlyAccess(useWorkspaceStore(selectCurrentAccess));
+  const entitlement = useWorkspaceStore((s) => s.currentWorkspace.entitlements?.[feature]);
 
   // Re-read the workspace (it carries the feature flags); apply it only if the same restaurant is still open.
   const retry = async () => {
@@ -39,6 +43,32 @@ export function PremiumLockedScreen({ feature, lock }: { feature: PremiumFeature
       setRetrying(false);
     }
   };
+
+  // A monthly restaurant has no wallet and no add-on shop: the reason Laravel reported (not in the plan, subscription inactive,
+  // account not operational, switched off by OrderPilot) is said as it is, and the wallet wording never appears.
+  if (monthly) {
+    const reason = lock === 'unknown' ? 'unknown' : (monthlyLockFor(entitlement) ?? 'not_in_plan');
+    const inactive = reason === 'subscription_inactive';
+    return (
+      <section className="mx-auto max-w-xl space-y-3 rounded-xl border border-line bg-paper p-6" data-testid="premium-locked" data-lock={lock} data-monthly-reason={reason} aria-labelledby="premium-locked-title">
+        <h2 id="premium-locked-title" className="flex items-center gap-2 text-lg font-semibold text-ink">
+          <Lock className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+          {reason === 'unavailable' ? `${label} is not available` : `${label} is locked`}
+        </h2>
+        <p className="text-base text-ink">{MONTHLY_LOCK_COPY[reason]}</p>
+        {inactive && <Link to="/billing" className="inline-flex min-h-11 items-center rounded-lg bg-accent px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2">Open billing</Link>}
+        {(reason === 'not_in_plan' || reason === 'admin_switch' || reason === 'account_not_operational') && <p className="text-sm text-ink-muted">To ask about this, contact OrderPilot support.</p>}
+        {reason === 'unknown' && (
+          <Button variant="outline" disabled={retrying} onClick={retry} className="h-11">
+            Try again
+          </Button>
+        )}
+        <p className="border-t border-line pt-3 text-sm text-ink-muted">
+          {inactive ? 'You can still sign in, use billing and payment, and read your inbox.' : 'Everything else in your plan is not affected.'}
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section

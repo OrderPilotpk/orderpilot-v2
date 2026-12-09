@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
 import { validatePassword } from '../../lib/validations';
 import { roleLabel } from '../../lib/roleAccess';
-import { useWorkspaceStore } from '../../store/workspace.store';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
 import { useInAppShell } from '../../components/layout/appShellContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { Button } from '../../components/ui/button';
@@ -62,6 +62,8 @@ import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
 import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingModeSwitch } from './components/BillingModeSwitch';
+import { AiUsageIndicator } from '../billing/subscription/AiUsageIndicator';
+import { isMonthlyAccess, monthlyAiStatusLabel } from '../../lib/monthlyShell';
 import { DeliveryZonesManager } from './components/DeliveryZonesManager';
 import { PaymentMethodIcon } from './components/PaymentMethodIcon';
 import { readWebOnlinePayments, webMenuSummary, writeWebOnlinePayments } from './webPayments';
@@ -85,6 +87,7 @@ export function SettingsPage() {
   const inAppShell = useInAppShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
+  const currentAccess = useWorkspaceStore(selectCurrentAccess);
   const requestedTab = searchParams.get('tab') || 'profile';
   const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   // The old link target ?tab=billing is the billing tab (billing_usage); anyone who cannot see billing lands on the profile.
@@ -2020,12 +2023,18 @@ export function SettingsPage() {
                           </span>
                         ) : (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-warning-soft text-warning">
-                            {aiStatusLabel(
-                              settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
-                              Boolean(settings?.plan ?? currentWorkspace.plan),
-                              Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
-                              aiActive,
-                            )}
+                            {isMonthlyAccess(currentAccess)
+                              ? monthlyAiStatusLabel(
+                                settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
+                                Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
+                                aiActive,
+                              )
+                              : aiStatusLabel(
+                                settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
+                                Boolean(settings?.plan ?? currentWorkspace.plan),
+                                Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
+                                aiActive,
+                              )}
                           </span>
                         )}
                       </div>
@@ -2036,6 +2045,8 @@ export function SettingsPage() {
                   </div>
                   <Switch aria-label="WhatsApp assistant on" checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
                 </div>
+
+                <AiUsageIndicator />
 
                 <div className="flex items-center justify-between gap-4 pt-3 border-t border-line">
                   <div className="flex items-start gap-3">

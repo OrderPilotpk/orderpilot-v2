@@ -40,6 +40,7 @@ export function PayInvoiceDialog({ open, onOpenChange, invoice, accounts, accoun
   const [done, setDone] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const firstField = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const keyRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   useEffect(() => {
@@ -85,13 +86,20 @@ export function PayInvoiceDialog({ open, onOpenChange, invoice, accounts, accoun
     setError(null);
     submit.mutate();
   };
+  // The payment accounts may arrive after the dialog opened. Focus must never be left behind the dialog: it falls back to the dialog
+  // itself, and moves to the first account as soon as there is one.
+  useEffect(() => {
+    if (open && !accountsLoading && contentRef.current && document.activeElement === contentRef.current) firstField.current?.focus();
+  }, [open, accountsLoading, accounts.length]);
   const handleOpenChange = (value: boolean) => { if (!value && submit.isPending) return; onOpenChange(value); };
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        ref={contentRef}
+        tabIndex={-1}
         className="p-0 gap-0 w-full max-w-lg sm:max-w-xl grid-cols-[minmax(0,1fr)] overflow-x-hidden top-auto bottom-0 translate-y-0 rounded-b-none sm:top-[50%] sm:bottom-auto sm:translate-y-[-50%] sm:rounded-2xl max-h-[92dvh]"
-        onOpenAutoFocus={(e) => { e.preventDefault(); window.setTimeout(() => firstField.current?.focus(), 0); }}
+        onOpenAutoFocus={(e) => { e.preventDefault(); window.setTimeout(() => (firstField.current ?? contentRef.current)?.focus(), 0); }}
         onCloseAutoFocus={onCloseAutoFocus}
         data-testid="pay-invoice-dialog"
       >
@@ -99,7 +107,7 @@ export function PayInvoiceDialog({ open, onOpenChange, invoice, accounts, accoun
           <DialogHeader className="p-5 sm:p-6 pb-3 text-left">
             <DialogTitle>{done ? 'Payment submitted' : `Pay invoice ${invoice.invoice_number}`}</DialogTitle>
             <DialogDescription>
-              {done ? 'We will confirm your payment after we verify it.' : 'Send the transfer from your own bank or wallet app, then tell us about it. Your plan period starts after OrderPilot verifies the payment.'}
+              {done ? 'We will confirm your payment after we verify it.' : 'Send the transfer from your own bank or mobile money app, then tell us about it. Your plan period starts after OrderPilot verifies the payment.'}
             </DialogDescription>
           </DialogHeader>
 
