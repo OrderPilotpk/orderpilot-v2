@@ -4,7 +4,9 @@ Status: Phase 2 contract between the backend and the SuperAdmin Plan Builder UI.
 payment or issues an invoice. Plans have no subscribers yet, so every subscriber figure is `null` ("not tracked yet"), never `0`.
 
 All SuperAdmin endpoints live under `/api/v1/superadmin/commercial-billing` (`EnsureSuperAdmin` + 2FA, like the rest of Finance).
-Responses use the existing envelope `{ "success": true, "data": ... }`; errors use `{ "success": false, "message": "...", "code": "...", "errors": {...} }`.
+Success responses use the existing envelope `{ "data": ... }` (plus optional `meta`). Errors use the existing envelope
+`{ "error": { "code": "PLAN_FEATURE_DEPENDENCY_MISSING", "message": "…", "request_id": "…", "details": { … } } }` with the HTTP status noted per case
+(422 validation, 409 state conflicts, 404 unknown plan); Laravel request-validation failures keep their standard `422 { message, errors: { field: [..] } }` shape.
 Money is an integer in minor units (`price_minor`, PKR paisa). There are no plan names, prices or feature lists in the frontend: everything
 below comes from the API.
 
@@ -67,14 +69,14 @@ Draft validation (422) covers types and registry membership only; dependency and
 Setting `is_recommended: true` clears the flag on every other plan atomically (at most one recommended published public plan).
 
 `POST /subscription-plans/{plan}/publish`  `{ "version_id": "uuid", "reason": "…" }` – the draft becomes the plan's current published version; the previous current
-version becomes `superseded`. 422 with `code` and `details`:
+version becomes `superseded`. 422 (409 where stated) with `error.code` and `error.details`:
 
 | code | meaning |
 |---|---|
 | `PLAN_PRICE_INVALID` | price must be a positive whole number of minor units |
-| `PLAN_FEATURE_NOT_SELECTABLE` | a feature is unknown, unavailable, opt-in, or not released for plans (`details.features`) |
-| `PLAN_FEATURE_DEPENDENCY_MISSING` | `details.missing`: `[ { "feature": "knowledge_faqs", "requires": ["ai_bot"] } ]` |
-| `PLAN_LIMIT_INVALID` | unregistered, not selectable, or out of range (`details.limits`) |
+| `PLAN_FEATURE_NOT_SELECTABLE` | a feature is unknown, unavailable, opt-in, or not released for plans (`error.details.features`) |
+| `PLAN_FEATURE_DEPENDENCY_MISSING` | `error.details.missing`: `[ { "feature": "knowledge_faqs", "requires": ["ai_bot"] } ]` |
+| `PLAN_LIMIT_INVALID` | unregistered, not selectable, or out of range (`error.details.limits`) |
 | `PLAN_NAME_REQUIRED` | a customer-facing name is required |
 | `PLAN_VERSION_NOT_DRAFT` | that version is not the open draft (409; includes a concurrent publish of the same draft) |
 | `PLAN_ARCHIVED` | restore the plan first (409) |
