@@ -12,6 +12,9 @@ interface Props {
   destructive?: boolean;
   /** When false the dialog only asks for confirmation (no reason field), e.g. delete, which takes no reason in the contract. */
   requireReason?: boolean;
+  /** Optional length rules for the reason (trimmed). */
+  minLength?: number;
+  maxLength?: number;
   blockedReason?: string | null;
   error?: PlanErrorInfo | null;
   pending?: boolean;
@@ -22,13 +25,13 @@ interface Props {
 }
 
 /** One confirmation dialog for every audited plan action (publish, archive, restore, presentation edit): a written reason is required. */
-export function PlanReasonDialog({ open, title, description, confirmLabel, destructive, requireReason = true, blockedReason, error, pending, children, onCancel, onConfirm, testId }: Props) {
+export function PlanReasonDialog({ open, title, description, confirmLabel, destructive, requireReason = true, minLength = 1, maxLength, blockedReason, error, pending, children, onCancel, onConfirm, testId }: Props) {
   const [reason, setReason] = useState('');
   const locked = useRef(false);
   useEffect(() => { if (open) { setReason(''); locked.current = false; } }, [open]);
   useEffect(() => { if (!pending) locked.current = false; }, [pending]);
   const trimmed = reason.trim();
-  const canSubmit = (!requireReason || trimmed.length > 0) && !blockedReason && !pending;
+  const canSubmit = (!requireReason || trimmed.length >= minLength) && !blockedReason && !pending;
   const submit = () => {
     if (!canSubmit || locked.current) return;
     locked.current = true;
@@ -50,6 +53,7 @@ export function PlanReasonDialog({ open, title, description, confirmLabel, destr
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               rows={3}
+              maxLength={maxLength}
               required
               aria-required="true"
               data-testid="reason-input"
