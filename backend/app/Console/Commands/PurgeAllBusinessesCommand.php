@@ -159,6 +159,7 @@ class PurgeAllBusinessesCommand extends Command
                 'business_ai_billing_settings',
                 'ai_tool_calls',
                 'ai_runs',
+                'ai_daily_usage_counters',
                 'knowledge_chunks',
                 'knowledge_faqs',
                 'knowledge_sources',
