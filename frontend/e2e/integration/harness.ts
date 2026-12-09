@@ -1,4 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { killPort } from './ports';
+export { killPort };
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,6 +62,7 @@ export function killTree(pid: number): void {
   try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already gone */ }
 }
 
+
 export async function waitHttp(url: string, ms = 60_000): Promise<void> {
   const end = Date.now() + ms;
   let last = '';
@@ -85,6 +88,7 @@ export function spawnBackend(state: State, overrides: Record<string, string> = {
 export async function restartBackend(overrides: Record<string, string>): Promise<void> {
   const state = readState();
   killTree(state.backendPid);
+  killPort(state.backendPort);
   await new Promise((r) => setTimeout(r, 1500));
   state.backendEnv = { ...state.backendEnv, ...overrides };
   state.backendPid = spawnBackend(state);
