@@ -164,6 +164,14 @@ final class SubscriptionReconciliationService
             if ($refundKey !== null) {
                 $this->locks->acquire((string) $in['payment_method'], (string) $in['reference']);
             }
+            if ($resolution === 'link') {
+                // Lock order (spec §17): the invoice is locked BEFORE the exception row (invoice -> payment -> exception), so a link can never
+                // wait on an invoice while holding the exception that a payment path is about to insert against.
+                $linkInvoiceId = (string) ($in['invoice_id'] ?? $head->related_invoice_id ?? '');
+                if ($linkInvoiceId !== '') {
+                    SubscriptionInvoice::query()->where('business_id', $head->business_id)->whereKey($linkInvoiceId)->lockForUpdate()->first();
+                }
+            }
             $exception = SubscriptionPaymentException::query()->whereKey($head->id)->lockForUpdate()->firstOrFail();
             if ($exception->status !== 'open') {
                 throw new PaymentRefusal('SUBSCRIPTION_EXCEPTION_NOT_OPEN', 'This exception is already resolved.', 409);

@@ -53,7 +53,9 @@ trait ReversalHarness
     {
         config(['commercial_billing.monthly.servicing_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
         Storage::fake('local');
-        $this->configureWalletReceivingAccounts();
+        if (! CommercialReceivingAccount::query()->where('method', 'bank_transfer')->where('is_active', true)->exists()) {
+            $this->configureWalletReceivingAccounts();                     // a shared (PostgreSQL) database keeps them between tests
+        }
         $this->setGrace(72);
         $this->clock('2026-03-05 09:00:00');
         $this->business = $this->monthlyBusiness($trialEnds ? $this->at('2026-03-01 09:00:00') : null, $trialEnds ? $this->at($trialEnds) : null, 'UTC');
@@ -97,7 +99,7 @@ trait ReversalHarness
     {
         $input = $over + [
             'amount_minor' => (int) $invoice->amount_minor, 'receiving_account_id' => (string) CommercialReceivingAccount::query()->where('method', 'bank_transfer')->value('id'),
-            'reference' => $reference ?? 'TRX-'.(100000 + ++$this->refSeq), 'accepted_plan_version_id' => (string) $invoice->plan_version_id,
+            'reference' => $reference ?? 'TRX-'.strtoupper(bin2hex(random_bytes(5))).(++$this->refSeq), 'accepted_plan_version_id' => (string) $invoice->plan_version_id,
             'accepted_amount_minor' => (int) $invoice->amount_minor, 'terms_acknowledged' => true, 'idempotency_key' => 'k-'.uniqid('', true),
         ];
 

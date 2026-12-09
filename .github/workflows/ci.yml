@@ -131,7 +131,7 @@ jobs:
         run: php artisan migrate --force --env=pgsql.testing
 
       - name: Commercial model foundation, billing migrations rollback and financial cycle
-        run: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter 'PostgresMonthlyPhase1Test|PostgresMonthlyPhase2PlansTest|PostgresMonthlyAiDailyRunLimitTest|PostgresMonthlyLifecycleRaceTest|PostgresMonthlyInvoiceIssuanceTest|PostgresMonthlyPaymentRaceTest|PostgresBillingMigrationRollbackTest|PostgresFinancialCycleTest|PostgresPaygNotificationConcurrencyTest|PostgresWalletConcurrencyTest|PostgresCommercialBillingConcurrencyTest|PostgresCommercialAccountingConcurrencyTest'
+        run: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter 'PostgresMonthlyPhase1Test|PostgresMonthlyPhase2PlansTest|PostgresMonthlyAiDailyRunLimitTest|PostgresMonthlyLifecycleRaceTest|PostgresMonthlyInvoiceIssuanceTest|PostgresMonthlyPaymentRaceTest|PostgresMonthlyLockOrderTest|PostgresMonthlyReversalRaceTest|PostgresBillingMigrationRollbackTest|PostgresFinancialCycleTest|PostgresPaygNotificationConcurrencyTest|PostgresWalletConcurrencyTest|PostgresCommercialBillingConcurrencyTest|PostgresCommercialAccountingConcurrencyTest'
 
   frontend-ci:
     name: Frontend React Validation

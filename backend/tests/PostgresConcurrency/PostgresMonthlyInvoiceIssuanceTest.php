@@ -122,7 +122,7 @@ class PostgresMonthlyInvoiceIssuanceTest extends TestCase
         $refused(fn () => DB::table('subscription_invoices')->where('id', $invoice->id)->delete(), 'delete', 'SUBSCRIPTION_INVOICE_IMMUTABLE');
     }
 
-    public function test_a_reversal_keeps_one_open_invoice_on_postgresql(): void
+    public function test_a_reversal_reopens_the_same_invoice_and_supersedes_the_later_one_on_postgresql(): void
     {
         $service = app(SubscriptionInvoiceService::class);
         $sub = $this->subscription($this->makeBusiness(), $this->plan());
@@ -134,10 +134,12 @@ class PostgresMonthlyInvoiceIssuanceTest extends TestCase
         $this->assertNotNull($next);
         $this->reverse($payment, '2027-04-26 00:00:00');
 
-        $outcome = DB::transaction(fn () => $service->reopenOrReplaceAfterReversal($payment->refresh()));
+        \App\Models\SubscriptionPeriod::query()->where('subscription_payment_id', $payment->id)->update(['voided_at' => $this->at('2027-04-26 00:00:00'), 'void_reason' => 'payment reversed']);
+        $outcome = DB::transaction(fn () => $service->reopenAfterReversal($payment->refresh()));
 
-        $this->assertSame('kept_paid_replaced', $outcome->action);
-        $this->assertSame('paid', $invoice->refresh()->status);
+        $this->assertSame('reopened_superseding', $outcome->action);
+        $this->assertSame('open', $invoice->refresh()->status, 'the reversed invoice itself comes back');
+        $this->assertSame('void', $next->refresh()->status, 'the later unpaid invoice is superseded');
         $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('status', 'open')->count());
     }
 }
