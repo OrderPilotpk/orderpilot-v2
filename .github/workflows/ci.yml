@@ -128,10 +128,8 @@ jobs:
       - name: Run every migration on PostgreSQL
         run: php artisan migrate --force --env=pgsql.testing
 
-      # One pre-existing test is left out: it fails on a fast runner because the AI overview window compares created_at < now() at
-      # whole-second precision (see the pull request). It is unrelated to this change and is not modified here.
       - name: Commercial model foundation, billing migrations rollback and financial cycle
-        run: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter 'PostgresMonthlyPhase1Test|PostgresBillingMigrationRollbackTest|PostgresFinancialCycleTest::(?!test_api_endpoints_return_authoritative_financial_data_to_owner_and_admin)|PostgresWalletConcurrencyTest|PostgresCommercialBillingConcurrencyTest|PostgresCommercialAccountingConcurrencyTest'
+        run: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter 'PostgresMonthlyPhase1Test|PostgresBillingMigrationRollbackTest|PostgresFinancialCycleTest|PostgresPaygNotificationConcurrencyTest|PostgresWalletConcurrencyTest|PostgresCommercialBillingConcurrencyTest|PostgresCommercialAccountingConcurrencyTest'
 
   frontend-ci:
     name: Frontend React Validation
