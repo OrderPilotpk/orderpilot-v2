@@ -3,7 +3,6 @@
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\Subscriptions\Payments\PaymentRefusal;
 use App\Domain\CommercialBilling\Subscriptions\Payments\SubscriptionPaymentService;
-use App\Domain\CommercialBilling\Subscriptions\SubscriptionPeriodWriter;
 use App\Domain\CommercialBilling\Wallet\WalletTopUpService;
 use App\Models\Business;
 use App\Models\SubscriptionInvoice;
@@ -26,33 +25,9 @@ if (config('database.default') !== 'pgsql' || config('database.connections.pgsql
     exit(2);
 }
 
-/** Stands in for the lifecycle workstream's writer: the same contract (one period per payment, idempotent), real rows, real constraints. */
-final class WorkerPeriodWriter implements SubscriptionPeriodWriter
-{
-    public function activateForPayment(SubscriptionPayment $payment, CarbonImmutable $verifiedAt): SubscriptionPeriod
-    {
-        $existing = SubscriptionPeriod::query()->where('subscription_payment_id', $payment->id)->first();
-        if ($existing) {
-            return $existing;
-        }
-        $invoice = SubscriptionInvoice::query()->findOrFail($payment->subscription_invoice_id);
-
-        return SubscriptionPeriod::query()->create([
-            'business_id' => $payment->business_id, 'subscription_id' => $invoice->subscription_id, 'plan_version_id' => $invoice->plan_version_id,
-            'starts_at' => $verifiedAt, 'ends_at' => $verifiedAt->addMonth(), 'source' => 'payment', 'subscription_payment_id' => $payment->id,
-        ]);
-    }
-
-    public function voidForPayment(SubscriptionPayment $payment, string $reason, string $actorId, CarbonImmutable $at): ?SubscriptionPeriod
-    {
-        return null;
-    }
-}
-
 [$script, $encoded, $barrier, $expected] = array_pad($argv, 4, null);
 $payload = json_decode(base64_decode((string) $encoded), true, 512, JSON_THROW_ON_ERROR);
 config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
-app()->instance(SubscriptionPeriodWriter::class, new WorkerPeriodWriter);
 
 $proofPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'pgpay-'.Str::uuid().'.png';
 file_put_contents($proofPath, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==', true).Str::random(8));
