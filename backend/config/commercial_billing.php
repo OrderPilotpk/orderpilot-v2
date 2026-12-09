@@ -112,6 +112,8 @@ return [
         'grace_hours' => (int) env('COMMERCIAL_SUBSCRIPTION_GRACE_HOURS', 72),
         'invoice_lead_days' => (int) env('COMMERCIAL_SUBSCRIPTION_INVOICE_LEAD_DAYS', 7),
         'plan_change_notice_days' => 30,
+        // Days before due_at at which a due reminder is raised (A-5: 3 days and 1 day). Used by subscriptions:notify-due.
+        'due_reminder_offsets_days' => [3, 1],
     ],
 
     'payg_defaults' => [
