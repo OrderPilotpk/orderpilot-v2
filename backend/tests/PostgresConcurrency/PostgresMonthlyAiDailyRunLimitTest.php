@@ -13,9 +13,12 @@ use Tests\TestCase;
 /**
  * The per-plan `ai_daily_runs` reservation on real PostgreSQL: parallel worker processes racing for the same restaurant's units can
  * never take more than the limit, including the very first reservation of the day (the counter row does not exist yet).
- * Run with: bash scripts/disposable-pg-test.sh phpunit.pgsql.xml --filter PostgresAiDailyRunLimitConcurrencyTest
+ * NAMING: this test must create monthly history rows (the append-only history cannot be cleaned up), and the shared disposable database
+ * is not refreshed between classes. PostgresBillingMigrationRollbackTest refuses to roll back over any monthly row, so it has to run
+ * BEFORE any class that creates one: keep every such class named Postgres Monthly* (after "Billing" in the suite's file order).
+ * Run with: bash scripts/disposable-pg-test.sh phpunit.pgsql.xml --filter PostgresMonthlyAiDailyRunLimitTest
  */
-class PostgresAiDailyRunLimitConcurrencyTest extends TestCase
+class PostgresMonthlyAiDailyRunLimitTest extends TestCase
 {
     protected function setUp(): void
     {
