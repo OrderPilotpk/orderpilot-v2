@@ -48,6 +48,12 @@ class User extends Authenticatable
         return (bool) $this->is_superadmin;
     }
 
+    /** A SuperAdmin who must set up two-factor sign-in (policy on) but has not: their session may only reach the setup screen. */
+    public function superAdminNeedsTwoFactorSetup(): bool
+    {
+        return $this->isSuperAdmin() && (bool) config('security.superadmin.two_factor_required') && ! $this->hasTwoFactorEnabled();
+    }
+
     public function hasTwoFactorEnabled(): bool
     {
         return $this->two_factor_confirmed_at !== null && ! empty($this->two_factor_secret);

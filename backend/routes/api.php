@@ -148,7 +148,8 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/toggle-ai', [SuperAdminController::class, 'toggleBusinessAi']);
             Route::delete('businesses/{id}', [SuperAdminController::class, 'destroyBusiness']);
             Route::post('businesses/{id}/restore', [SuperAdminController::class, 'restoreBusiness']);
-            Route::delete('businesses/{id}/purge', [SuperAdminController::class, 'purgeBusiness']);
+            Route::delete('businesses/{id}/purge', [SuperAdminController::class, 'purgeBusiness'])->middleware('throttle:10,1');
+            Route::post('businesses/{id}/anonymise', [SuperAdminController::class, 'anonymiseBusiness'])->middleware('throttle:10,1');
             Route::post('businesses/{id}/impersonate', [SuperAdminController::class, 'impersonateToken']);
             Route::post('businesses/{id}/whatsapp/disconnect', [SuperAdminController::class, 'disconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);

@@ -219,7 +219,7 @@ export function useSuperAdminMutations() {
   });
 
   const purgeBusinessMutation = useMutation({
-    mutationFn: (id: string) => superAdminApi.purgeBusiness(id),
+    mutationFn: ({ id, reason }: { id: string; reason: string }) => superAdminApi.purgeBusiness(id, reason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
