@@ -19,7 +19,8 @@ below comes from the API.
   "currency": "PKR", "interval": "month",
   "features": [ { "key": "ai_bot", "label": "WhatsApp AI assistant", "description": "…",
                    "class": "configurable", "depends_on": ["meta_cloud_api", "catalog_sync"],
-                   "plan_selectable": true, "always_included": false, "implemented": true } ],
+                   "plan_selectable": true, "always_included": false, "implemented": true,
+                   "advertised": true, "unavailable_reason": null } ],
   "limits":   [ { "key": "ai_daily_runs", "label": "AI assistant replies per day", "description": "…", "unit": "runs per day",
                    "min": 1, "max": 100000, "selectable": true } ]
 } }
@@ -34,10 +35,17 @@ below comes from the API.
 | class | in the editor |
 |---|---|
 | `mandatory` | shown as "Always included", locked on |
-| `configurable` | a toggle, only when `plan_selectable` is true; otherwise shown disabled with "Not available to choose yet" (and the server includes it in every plan) |
-| `included` | shown as "Included", locked on, not a choice |
+| `configurable` | a toggle, only when `plan_selectable` is true; otherwise shown disabled with "Not available to choose yet" and the reason; it is NOT part of any plan (a monthly plan only has what it lists) |
+| `included` | locked on, not a choice. When `advertised` is false (voice ordering) it is shown as "Not offered yet" with the reason and never as part of a plan |
 | `opt_in` | shown as "Set per restaurant by the platform team", locked off, never plan-granted |
 | `unavailable` | shown disabled "Not available yet", never advertised |
+
+`advertised` (boolean) is true only for implemented `mandatory`/`configurable` features: those may be named to customers. `included` (voice ordering),
+`opt_in` and `unavailable` features are never shown in the builder preview or the public plans API. `unavailable_reason` is `null` for a choice
+and for mandatory features, otherwise `{ "code", "message" }` explaining why the feature cannot be chosen: `not_yet_enforced` (configurable but not
+released: some gate is missing), `opt_in` (set per restaurant, never plan-granted), `unavailable` (not built) or `not_offered` (exists but is not
+offered to customers, e.g. voice ordering because the assistant does not transcribe voice notes). The editor shows that message next to the disabled
+switch; a dependency that cannot be chosen is derived by the editor from `depends_on`.
 
 `depends_on` lists catalog keys that must be present (or always included) for the feature to be published.
 

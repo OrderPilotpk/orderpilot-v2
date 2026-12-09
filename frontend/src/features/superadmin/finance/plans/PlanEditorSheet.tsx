@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../../../components/ui/button';
@@ -20,10 +20,29 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onPublish: (plan: Plan) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   canPublishNow: boolean;
 }
 
 const FIELD = 'mt-1 w-full rounded-lg border border-line-strong bg-paper px-3 py-2 text-base text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 sm:text-sm';
+
+interface FieldControlProps { id: string; 'aria-invalid'?: true; 'aria-describedby'?: string }
+
+/**
+ * One labelled form control. The label contains ONLY the label text (so the accessible name is not polluted by hint or error text);
+ * the hint and the error are separate elements wired up with aria-describedby, and an error also sets aria-invalid.
+ */
+function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: (props: FieldControlProps) => ReactNode }) {
+  const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(' ');
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-ink">{label}</label>
+      {children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': describedBy || undefined })}
+      {hint && <p id={`${id}-hint`} className="mt-1 text-xs text-ink-muted">{hint}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="mt-1 text-xs font-semibold text-danger">{error}</p>}
+    </div>
+  );
+}
 
 function sourceVersion(plan: Plan | null): PlanVersion | null {
   return plan?.draft_version ?? plan?.current_version ?? null;
@@ -33,7 +52,7 @@ function sourceVersion(plan: Plan | null): PlanVersion | null {
  * Create a plan, or edit the plan's single open draft (starting from the published version when there is no draft yet).
  * Editing never touches the published version. Left: the form. Right (stacked below on phones): the live pricing-card preview.
  */
-export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish, canPublishNow }: Props) {
+export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish, onCloseAutoFocus, canPublishNow }: Props) {
   const mutations = usePlanMutations();
   const version = sourceVersion(plan);
   const [slug, setSlug] = useState('');
@@ -97,7 +116,14 @@ export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish, canPu
 
   const save = async () => {
     setTouched(true); setError(null);
-    if (hasErrors || priceMinor === null) return;
+    if (hasErrors || priceMinor === null) {
+      // Keyboard and screen-reader users: move focus to the first field that needs attention (the error text is wired to it).
+      const order: Array<[string, string]> = [['internal', 'plan-internal-name'], ['slug', 'plan-slug'], ['order', 'plan-display-order'], ['name', 'plan-name'], ['price', 'plan-price'], ['reason', 'plan-change-reason']];
+      const firstLimit = Object.keys(parsedLimits.errors)[0];
+      const target = order.find(([key]) => fieldErrors[key])?.[1] ?? (firstLimit ? `plan-limit-${firstLimit}` : null);
+      if (target) document.getElementById(target)?.focus();
+      return;
+    }
     const draft = { name: name.trim(), description: description.trim(), price_minor: priceMinor, features, limits: parsedLimits.limits };
     try {
       if (isCreate) {
@@ -118,7 +144,7 @@ export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish, canPu
 
   return (
     <Sheet open={open} onOpenChange={(next) => { if (!next && !pending) onClose(); }}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-5xl lg:max-w-5xl" data-testid="plan-editor">
+      <SheetContent className="w-full overflow-y-auto sm:max-w-5xl lg:max-w-5xl" data-testid="plan-editor" onCloseAutoFocus={onCloseAutoFocus}>
         <SheetHeader>
           <SheetTitle>{isCreate ? 'New plan' : `Edit draft: ${plan.internal_name}`}</SheetTitle>
           <SheetDescription>
@@ -131,46 +157,44 @@ export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish, canPu
             {isCreate && (
               <section className="space-y-3 rounded-xl border border-line p-4" aria-label="Plan identity">
                 <h3 className="text-sm font-semibold text-ink">Plan identity</h3>
-                <label className="block text-sm font-medium text-ink">Internal name
-                  <Input value={internalName} onChange={(e) => setInternalName(e.target.value)} aria-invalid={!!show('internal')} className="mt-1" />
-                  {show('internal') && <span role="alert" className="text-xs font-semibold text-danger">{show('internal')}</span>}
-                </label>
-                <label className="block text-sm font-medium text-ink">Slug
-                  <Input value={slug} onChange={(e) => setSlug(e.target.value)} aria-invalid={!!show('slug')} aria-describedby="slug-help" className="mt-1" />
-                  <span id="slug-help" className="text-xs font-normal text-ink-muted">Lowercase kebab-case, unique. It cannot be changed after the first publish.</span>
-                  {show('slug') && <span role="alert" className="block text-xs font-semibold text-danger">{show('slug')}</span>}
-                </label>
+                <Field id="plan-internal-name" label="Internal name" error={show('internal')}>
+                  {(p) => <Input value={internalName} onChange={(e) => setInternalName(e.target.value)} className="mt-1" {...p} />}
+                </Field>
+                <Field id="plan-slug" label="Slug" hint="Lowercase kebab-case, unique. It cannot be changed after the first publish." error={show('slug')}>
+                  {(p) => <Input value={slug} onChange={(e) => setSlug(e.target.value)} className="mt-1" {...p} />}
+                </Field>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block text-sm font-medium text-ink">Visibility
-                    <select value={visibility} onChange={(e) => setVisibility(e.target.value as PlanVisibility)} className={FIELD}>
-                      <option value="public">Public</option>
-                      <option value="private">Private</option>
-                    </select>
-                  </label>
-                  <label className="block text-sm font-medium text-ink">Display order
-                    <Input inputMode="numeric" value={displayOrder} onChange={(e) => setDisplayOrder(e.target.value)} aria-invalid={!!show('order')} className="mt-1" />
-                    {show('order') && <span role="alert" className="text-xs font-semibold text-danger">{show('order')}</span>}
-                  </label>
+                  <Field id="plan-visibility" label="Visibility">
+                    {(p) => (
+                      <select value={visibility} onChange={(e) => setVisibility(e.target.value as PlanVisibility)} className={FIELD} {...p}>
+                        <option value="public">Public</option>
+                        <option value="private">Private</option>
+                      </select>
+                    )}
+                  </Field>
+                  <Field id="plan-display-order" label="Display order" error={show('order')}>
+                    {(p) => <Input inputMode="numeric" value={displayOrder} onChange={(e) => setDisplayOrder(e.target.value)} className="mt-1" {...p} />}
+                  </Field>
                 </div>
               </section>
             )}
 
             <section className="space-y-3 rounded-xl border border-line p-4" aria-label="Customer-facing details">
               <h3 className="text-sm font-semibold text-ink">Customer-facing details</h3>
-              <label className="block text-sm font-medium text-ink">Plan name
-                <Input value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!show('name')} data-testid="field-name" className="mt-1" />
-                {show('name') && <span role="alert" className="text-xs font-semibold text-danger">{show('name')}</span>}
-              </label>
-              <label className="block text-sm font-medium text-ink">Description
-                <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} className={FIELD} data-testid="field-description" />
-              </label>
-              <label className="block text-sm font-medium text-ink">Price per month (rupees)
-                <Input inputMode="decimal" value={priceText} onChange={(e) => setPriceText(e.target.value)} aria-invalid={!!show('price')} aria-describedby="price-help" data-testid="field-price" className="mt-1" />
-                <span id="price-help" className="text-xs font-normal text-ink-muted">
-                  {priceMinor ? `Stored as ${priceMinor.toLocaleString('en-PK')} minor units (paisa).` : 'Whole rupees or up to two decimals.'}
-                </span>
-                {show('price') && <span role="alert" className="block text-xs font-semibold text-danger">{show('price')}</span>}
-              </label>
+              <Field id="plan-name" label="Plan name" error={show('name')}>
+                {(p) => <Input value={name} onChange={(e) => setName(e.target.value)} data-testid="field-name" className="mt-1" {...p} />}
+              </Field>
+              <Field id="plan-description" label="Description">
+                {(p) => <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} className={FIELD} data-testid="field-description" {...p} />}
+              </Field>
+              <Field
+                id="plan-price"
+                label="Price per month (rupees)"
+                hint={priceMinor ? `Stored as ${priceMinor.toLocaleString('en-PK')} minor units (paisa).` : 'Whole rupees or up to two decimals.'}
+                error={show('price')}
+              >
+                {(p) => <Input inputMode="decimal" value={priceText} onChange={(e) => setPriceText(e.target.value)} data-testid="field-price" className="mt-1" {...p} />}
+              </Field>
             </section>
 
             <section className="space-y-2" aria-label="Features">
@@ -189,30 +213,32 @@ export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish, canPu
               <section className="space-y-3 rounded-xl border border-line p-4" aria-label="Limits">
                 <h3 className="text-sm font-semibold text-ink">Limits</h3>
                 {selectableLimits(catalog).map((limit) => (
-                  <label key={limit.key} className="block text-sm font-medium text-ink">{limit.label} ({limit.unit})
-                    <Input
-                      inputMode="numeric"
-                      value={limitText[limit.key] ?? ''}
-                      onChange={(e) => setLimitText({ ...limitText, [limit.key]: e.target.value })}
-                      aria-invalid={!!parsedLimits.errors[limit.key]}
-                      aria-describedby={`limit-${limit.key}-help`}
-                      data-testid={`limit-${limit.key}`}
-                      className="mt-1"
-                    />
-                    <span id={`limit-${limit.key}-help`} className="text-xs font-normal text-ink-muted">
-                      {limit.description ? `${limit.description} ` : ''}Allowed: {limit.min.toLocaleString('en-PK')} to {limit.max.toLocaleString('en-PK')}. Leave empty for no limit.
-                    </span>
-                    {parsedLimits.errors[limit.key] && <span role="alert" className="block text-xs font-semibold text-danger">{parsedLimits.errors[limit.key]}</span>}
-                  </label>
+                  <Field
+                    key={limit.key}
+                    id={`plan-limit-${limit.key}`}
+                    label={`${limit.label} (${limit.unit})`}
+                    hint={`${limit.description ? `${limit.description} ` : ''}Allowed: ${limit.min.toLocaleString('en-PK')} to ${limit.max.toLocaleString('en-PK')}. Leave empty for no limit.`}
+                    error={parsedLimits.errors[limit.key]}
+                  >
+                    {(p) => (
+                      <Input
+                        inputMode="numeric"
+                        value={limitText[limit.key] ?? ''}
+                        onChange={(e) => setLimitText({ ...limitText, [limit.key]: e.target.value })}
+                        data-testid={`limit-${limit.key}`}
+                        className="mt-1"
+                        {...p}
+                      />
+                    )}
+                  </Field>
                 ))}
               </section>
             )}
 
             {!isCreate && (
-              <label className="block text-sm font-medium text-ink">Reason for this change (required)
-                <textarea value={changeReason} onChange={(e) => setChangeReason(e.target.value)} rows={2} required aria-invalid={!!show('reason')} className={FIELD} data-testid="field-change-reason" />
-                {show('reason') && <span role="alert" className="text-xs font-semibold text-danger">{show('reason')}</span>}
-              </label>
+              <Field id="plan-change-reason" label="Reason for this change (required)" error={show('reason')}>
+                {(p) => <textarea value={changeReason} onChange={(e) => setChangeReason(e.target.value)} rows={2} required className={FIELD} data-testid="field-change-reason" {...p} />}
+              </Field>
             )}
 
             {error && (

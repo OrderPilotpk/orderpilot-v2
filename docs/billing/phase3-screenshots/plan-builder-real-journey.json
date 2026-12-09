@@ -1,0 +1,65 @@
+{
+  "backend": "real Laravel + disposable SQLite, no interception",
+  "steps": [
+    {
+      "step": "sign in + open Plans",
+      "result": "pass",
+      "detail": "Signed in through the login form; Plan Builder loaded; publication is enabled so there is no \"publishing is off\" notice."
+    },
+    {
+      "step": "validation errors (create)",
+      "result": "pass",
+      "detail": "Empty form shows four field errors tied to their inputs and focus moves to the first; \"Bad Slug!\" and a 3-decimal price are rejected before any request."
+    },
+    {
+      "step": "unavailable-feature reasons",
+      "result": "pass",
+      "detail": "Opt-in, not built and not-offered features are disabled with the catalog reason in text; voice ordering is not described as a working feature."
+    },
+    {
+      "step": "create plan",
+      "result": "pass",
+      "detail": "Plan e2e-growth created with a draft; order_placement auto-enabled ai_bot; limit 500; preview shows name, Rs. 5,000, features, limit and no voice ordering."
+    },
+    {
+      "step": "preview pricing card",
+      "result": "pass",
+      "detail": "Preview rendered from the form and the catalog labels while editing (screenshots: preview, create)."
+    },
+    {
+      "step": "edit draft",
+      "result": "pass",
+      "detail": "Draft price changed to Rs. 5,500; saving without a reason was refused with a field error; saved with a reason; list shows the draft price."
+    },
+    {
+      "step": "dependency + feature errors",
+      "result": "pass",
+      "detail": "Server: PLAN_FEATURE_DEPENDENCY_MISSING (knowledge_faqs requires ai_bot) = HTTP 422; PLAN_FEATURE_NOT_SELECTABLE for an opt-in feature = HTTP 422. UI: publish dialog blocks with a \"needs\" message and a disabled confirm; the server error is rendered in the dialog."
+    },
+    {
+      "step": "publish",
+      "result": "pass",
+      "detail": "Version 1 published; row shows Published v1; the public API lists the plan at 550000 minor units with no voice/broadcast/opt-in features."
+    },
+    {
+      "step": "new version v2",
+      "result": "pass",
+      "detail": "New draft from the published plan, v2 published; history lists v2 Published and v1 Superseded with the diff (price, analytics)."
+    },
+    {
+      "step": "recommend",
+      "result": "pass",
+      "detail": "Recommended flag set through the presentation dialog with a reason; the public API shows is_recommended=true."
+    },
+    {
+      "step": "archive + restore",
+      "result": "pass",
+      "detail": "Archive cleared the recommended flag and removed the plan from the public API; it showed under Archived; Restore brought it back as Published."
+    },
+    {
+      "step": "delete",
+      "result": "pass",
+      "detail": "A never-published plan was deleted; the published plan offers no Delete button."
+    }
+  ]
+}
