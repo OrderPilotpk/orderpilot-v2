@@ -31,9 +31,10 @@ test.describe.serial('expired restaurant', () => {
     const s = readState().seeded.expired;
     const page = await signInOwner(browser, 'expired');
     await page.goto('/dashboard');
-    await expect(page.getByText('Your SaaS subscription has expired. AI automation is paused.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('monthly-subscription-banner')).toContainText('Your plan has ended. New orders and the AI assistant are stopped.', { timeout: 30_000 });
+    await expect(page.getByText('Your SaaS subscription has expired')).toHaveCount(0);   // the legacy wallet/SaaS banner never shows for a monthly restaurant
     await j.shot(page, 'dashboard-expired-banner');
-    j.pass('login-banner', 'Owner signs in; the shell banner says "Your SaaS subscription has expired. AI automation is paused." with a Renew / Manage Plan link.');
+    j.pass('login-banner', 'Owner signs in; the shell banner says the plan has ended and new orders and the AI assistant are stopped, with an Open billing link (no legacy SaaS banner).');
 
     await page.goto('/billing');
     await expect(page.getByTestId('monthly-billing')).toBeVisible({ timeout: 30_000 });
@@ -125,7 +126,7 @@ test.describe.serial('expired restaurant', () => {
     const ai = page.getByText('AI automation (requested)');
     await expect(ai).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('AI Active & Running')).toHaveCount(0);
-    await expect(page.getByText(/Unavailable|Paused|Turned Off/).first()).toBeVisible();
+    await expect(page.getByText('Stopped — Your subscription is not active').first()).toBeVisible();
     await j.shot(page, 'settings-ai-off', true);
     const summary = await ownerApi(page, 'GET', '/api/v1/billing/summary');
     j.pass('ai-off', `Settings shows no "AI Active & Running" badge; billing summary ai = ${JSON.stringify(summary.body?.data?.ai ?? summary.body?.data?.ai_status ?? null)}.`);

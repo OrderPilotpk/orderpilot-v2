@@ -5,7 +5,7 @@
     {
       "step": "login-banner",
       "result": "pass",
-      "detail": "Owner signs in; the shell banner says \"Your SaaS subscription has expired. AI automation is paused.\" with a Renew / Manage Plan link."
+      "detail": "Owner signs in; the shell banner says the plan has ended and new orders and the AI assistant are stopped, with an Open billing link (no legacy SaaS banner)."
     },
     {
       "step": "billing",

@@ -1,7 +1,7 @@
 {
   "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
   "branch": "test/monthly-phase-4-integrated-journeys",
-  "restaurant": "INT Chain Grill 1147232",
+  "restaurant": "INT Chain Grill 3005460",
   "leadDaysForJobs": 60,
   "steps": [
     {
