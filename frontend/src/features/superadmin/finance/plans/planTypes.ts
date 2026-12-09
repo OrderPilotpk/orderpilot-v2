@@ -22,7 +22,7 @@ export interface CatalogLimit {
   selectable: boolean;
 }
 
-export interface PlanCatalog { currency: string; interval: string; features: CatalogFeature[]; limits: CatalogLimit[] }
+export interface PlanCatalog { currency: string; interval: string; publication_enabled?: boolean; features: CatalogFeature[]; limits: CatalogLimit[] }
 
 export type PlanStatus = 'draft' | 'published' | 'archived';
 export type PlanVisibility = 'public' | 'private';

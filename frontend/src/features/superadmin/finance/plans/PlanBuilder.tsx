@@ -12,7 +12,7 @@ import { DiffList, PlanHistoryDialog } from './PlanHistoryDialog';
 import { PlanReasonDialog } from './PlanReasonDialog';
 import { PresentationDialog } from './PresentationDialog';
 import { usePlanCatalog, usePlanMutations, usePlans } from './planApi';
-import { describeDiff, diffVersions, formatPrice, mapPlanError, validateDependencies, dependencyMessage, type PlanErrorInfo } from './planLogic';
+import { PUBLICATION_OFF_MESSAGE, publicationEnabled, describeDiff, diffVersions, formatPrice, mapPlanError, validateDependencies, dependencyMessage, type PlanErrorInfo } from './planLogic';
 import type { Plan, PlanStatus } from './planTypes';
 
 const FILTERS: Array<{ value: PlanStatus | 'all'; label: string }> = [
@@ -51,12 +51,12 @@ function PriceCell({ plan }: { plan: Plan }) {
   );
 }
 
-function RowActions({ plan, onAction }: { plan: Plan; onAction: (a: Action) => void }) {
+function RowActions({ plan, onAction, canPublishNow }: { plan: Plan; onAction: (a: Action) => void; canPublishNow: boolean }) {
   const canPublish = !!plan.draft_version && plan.status !== 'archived';
   return (
     <div className="flex flex-wrap gap-1.5">
       {plan.status !== 'archived' && <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'edit', plan })}>{plan.draft_version ? 'Edit draft' : 'New draft'}</Button>}
-      {canPublish && <Button size="sm" onClick={() => onAction({ kind: 'publish', plan })}>Publish…</Button>}
+      {canPublish && <Button size="sm" disabled={!canPublishNow} title={canPublishNow ? undefined : PUBLICATION_OFF_MESSAGE} aria-describedby={canPublishNow ? undefined : 'publication-off'} onClick={() => onAction({ kind: 'publish', plan })}>Publish…</Button>}
       <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'present', plan })}>Presentation…</Button>
       <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'history', plan })}>History</Button>
       {plan.status === 'archived'
@@ -101,6 +101,7 @@ export function PlanBuilder() {
   const publishIssues = target && action?.kind === 'publish' && target.draft_version && catalog.data
     ? validateDependencies(catalog.data, target.draft_version.features).map((i) => dependencyMessage(catalog.data!, i)) : [];
 
+  const publishOn = publicationEnabled(catalog.data);
   const list = plans.data ?? [];
   const setFilter = (value: string) => { const next = new URLSearchParams(params); if (value === 'all') next.delete('ps'); else next.set('ps', value); setParams(next, { replace: true }); };
 
@@ -120,6 +121,9 @@ export function PlanBuilder() {
         ))}
       </div>
 
+      {catalog.data && !publishOn && (
+        <p id="publication-off" role="status" className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning" data-testid="publication-off">{PUBLICATION_OFF_MESSAGE}</p>
+      )}
       {catalog.isError && (
         <p role="alert" className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning" data-testid="catalog-error">
           The feature catalog could not be loaded, so plans cannot be created or edited right now.
@@ -158,7 +162,7 @@ export function PlanBuilder() {
                       <TableCell><PriceCell plan={plan} /></TableCell>
                       <TableCell>{plan.display_order}</TableCell>
                       <TableCell data-testid="plan-subscribers">{subscribersText(plan.subscribers)}</TableCell>
-                      <TableCell><RowActions plan={plan} onAction={setAction} /></TableCell>
+                      <TableCell><RowActions plan={plan} onAction={setAction} canPublishNow={publishOn} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -174,7 +178,7 @@ export function PlanBuilder() {
                   <PlanBadges plan={plan} />
                   <PriceCell plan={plan} />
                   <p className="text-xs text-ink-muted">Display order {plan.display_order} · Subscribers <span data-testid="plan-subscribers-mobile">{subscribersText(plan.subscribers)}</span></p>
-                  <RowActions plan={plan} onAction={setAction} />
+                  <RowActions plan={plan} onAction={setAction} canPublishNow={publishOn} />
                 </li>
               ))}
             </ul>
@@ -188,6 +192,7 @@ export function PlanBuilder() {
           open={action?.kind === 'edit'}
           onClose={close}
           onPublish={(plan) => setAction({ kind: 'publish', plan })}
+          canPublishNow={publishOn}
         />
       )}
       <PlanHistoryDialog plan={action?.kind === 'history' ? action.plan : null} catalog={catalog.data} onClose={close} />
@@ -201,7 +206,7 @@ export function PlanBuilder() {
         confirmLabel="Publish version"
         pending={mutations.publish.isPending}
         error={action?.kind === 'publish' ? error : null}
-        blockedReason={publishIssues.length ? `Fix before publishing: ${publishIssues.join(' ')}` : null}
+        blockedReason={!publishOn ? PUBLICATION_OFF_MESSAGE : publishIssues.length ? `Fix before publishing: ${publishIssues.join(' ')}` : null}
         onCancel={close}
         onConfirm={(reason) => target?.draft_version && void run(() => mutations.publish.mutateAsync({ id: target.id, versionId: target.draft_version!.id, reason }), 'Version published.')}
       >

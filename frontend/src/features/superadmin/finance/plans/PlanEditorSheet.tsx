@@ -8,7 +8,7 @@ import { PlanFeaturePicker } from './PlanFeaturePicker';
 import { PlanPricingCard } from './PlanPricingCard';
 import { usePlanMutations } from './planApi';
 import {
-  dependencyMessage, isKebabSlug, mapPlanError, minorToRupeesInput, parseLimits, rupeesToMinor, selectableLimits, toggleFeature, validateDependencies,
+  PUBLICATION_OFF_MESSAGE, dependencyMessage, isKebabSlug, mapPlanError, minorToRupeesInput, parseLimits, rupeesToMinor, selectableLimits, toggleFeature, validateDependencies,
   type PlanErrorInfo,
 } from './planLogic';
 import type { Plan, PlanCatalog, PlanVersion, PlanVisibility } from './planTypes';
@@ -20,6 +20,7 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onPublish: (plan: Plan) => void;
+  canPublishNow: boolean;
 }
 
 const FIELD = 'mt-1 w-full rounded-lg border border-line-strong bg-paper px-3 py-2 text-base text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 sm:text-sm';
@@ -32,7 +33,7 @@ function sourceVersion(plan: Plan | null): PlanVersion | null {
  * Create a plan, or edit the plan's single open draft (starting from the published version when there is no draft yet).
  * Editing never touches the published version. Left: the form. Right (stacked below on phones): the live pricing-card preview.
  */
-export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish }: Props) {
+export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish, canPublishNow }: Props) {
   const mutations = usePlanMutations();
   const version = sourceVersion(plan);
   const [slug, setSlug] = useState('');
@@ -232,7 +233,7 @@ export function PlanEditorSheet({ catalog, plan, open, onClose, onPublish }: Pro
         <SheetFooter className="gap-2 sm:space-x-0">
           <Button type="button" variant="outline" onClick={onClose} disabled={pending}>Cancel</Button>
           {plan?.draft_version && !dirty && (
-            <Button type="button" variant="outline" onClick={() => onPublish(plan)} data-testid="editor-publish">Publish this draft…</Button>
+            <Button type="button" variant="outline" onClick={() => onPublish(plan)} disabled={!canPublishNow} title={canPublishNow ? undefined : PUBLICATION_OFF_MESSAGE} data-testid="editor-publish">Publish this draft…</Button>
           )}
           <Button type="button" onClick={() => void save()} disabled={pending} data-testid="editor-save">
             {pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}{isCreate ? 'Create plan' : 'Save draft'}

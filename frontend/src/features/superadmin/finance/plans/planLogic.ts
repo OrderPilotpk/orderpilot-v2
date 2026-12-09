@@ -232,6 +232,7 @@ export function mapPlanError(error: unknown, catalog?: PlanCatalog): PlanErrorIn
     case 'PLAN_LIMIT_INVALID':
       return { message: 'A limit is not allowed or is out of range.', items: asKeys(details.limits).map((k) => `${limitLabel(catalog, k)} is not a selectable limit or its value is out of range.`) };
     case 'PLAN_VERSION_NOT_DRAFT': return { message: 'This draft is no longer open, possibly because someone else just published it. The list has been refreshed.', items: [] };
+    case 'PLAN_PUBLICATION_DISABLED': return { message: PUBLICATION_OFF_MESSAGE, items: [] };
     case 'PLAN_ARCHIVED': return { message: 'This plan is archived. Restore it first.', items: [] };
     case 'PLAN_ALREADY_PUBLISHED': return { message: 'This plan has been published before, so it cannot be deleted. Archive it instead.', items: [] };
     default:
@@ -246,5 +247,9 @@ export function mapPlanError(error: unknown, catalog?: PlanCatalog): PlanErrorIn
       return { message: 'The change could not be saved. Nothing was changed; try again.', items: [] };
   }
 }
+
+/** Publishing is allowed only when the catalog says so (rollout control); a missing flag is treated as off (fail closed). */
+export const publicationEnabled = (catalog: PlanCatalog | undefined): boolean => catalog?.publication_enabled === true;
+export const PUBLICATION_OFF_MESSAGE = 'Publishing is switched off on this server. Drafts can still be created and edited.';
 
 export const isKebabSlug = (slug: string): boolean => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
