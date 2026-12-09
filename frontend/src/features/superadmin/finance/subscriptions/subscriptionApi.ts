@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, apiBlob, apiClient } from '../../../../api/http';
 import { servicingStore } from './servicingStore';
-import type { ExceptionKind, FeatureGrant, Paged, PaymentException, PaymentStatus, SubscriptionInvoice, SubscriptionPayment, SubscriptionRefund } from './subscriptionTypes';
+import type { CommandResult, ExceptionKind, FeatureGrant, Paged, PaymentException, PaymentStatus, PlanChangePreview, SubscriptionAdminDetail, SubscriptionInvoice, SubscriptionPayment, SubscriptionRefund } from './subscriptionTypes';
 
 const BASE = '/superadmin/subscription-billing';
 const post = (payload?: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(payload ?? {}) });
@@ -11,6 +11,10 @@ const qs = (params: Record<string, string | number | undefined>): string => {
   const text = out.toString();
   return text ? `?${text}` : '';
 };
+
+const ctl = (businessId: string, path = '') => `${BASE}/businesses/${encodeURIComponent(businessId)}/subscription${path}`;
+const command = async (url: string, method: 'POST' | 'DELETE', payload: unknown, key: string): Promise<CommandResult> =>
+  (await apiClient<{ data: CommandResult }>(url, { method, body: JSON.stringify(payload), headers: { 'Idempotency-Key': key } })).data;
 
 export interface PaymentFilters { status?: PaymentStatus; business_id?: string; search?: string; page?: number; per_page?: number }
 
@@ -36,6 +40,18 @@ export const subscriptionApi = {
   confirmRefund: async (id: string) => (await apiClient<{ data: SubscriptionRefund }>(`${BASE}/exceptions/${encodeURIComponent(id)}/confirm-refund`, post())).data,
   refunds: (f: { business_id?: string; per_page?: number } = {}) => apiClient<Paged<SubscriptionRefund>>(`${BASE}/refunds${qs(f)}`),
 
+  // SuperAdmin subscription controls (docs/billing/SUBSCRIPTION_ADMIN_API.md). Every mutation carries an Idempotency-Key so a retry never repeats it.
+  detail: async (businessId: string) => (await apiClient<{ data: SubscriptionAdminDetail }>(ctl(businessId))).data,
+  assign: (businessId: string, p: { plan_version_id: string; reason: string }, key: string) => command(ctl(businessId), 'POST', p, key),
+  cancelSubscription: (businessId: string, p: { mode: 'period_end' | 'immediate'; reason: string; lock_version: number; confirm_immediate?: boolean }, key: string) => command(ctl(businessId, '/cancel'), 'POST', p, key),
+  uncancel: (businessId: string, p: { reason: string; lock_version: number }, key: string) => command(ctl(businessId, '/uncancel'), 'POST', p, key),
+  complimentary: (businessId: string, p: { months: number; reason: string; lock_version: number }, key: string) => command(ctl(businessId, '/complimentary'), 'POST', p, key),
+  planChangePreview: async (businessId: string, versionId: string, consent: boolean) =>
+    (await apiClient<{ data: PlanChangePreview }>(ctl(businessId, `/plan-change/preview${qs({ plan_version_id: versionId, customer_consent: consent ? 1 : undefined })}`))).data,
+  schedulePlanChange: (businessId: string, p: { plan_version_id: string; effective_start: string; reason: string; lock_version: number; confirm_price_delta_minor: number; consent_reference?: string }, key: string) =>
+    command(ctl(businessId, '/plan-change'), 'POST', p, key),
+  cancelPlanChange: (businessId: string, p: { reason: string; lock_version: number }, key: string) => command(ctl(businessId, '/plan-change'), 'DELETE', p, key),
+
   grants: async (businessId: string) => (await apiClient<{ data: FeatureGrant[] }>(`${BASE}/businesses/${encodeURIComponent(businessId)}/feature-grants`)).data,
   createGrant: async (businessId: string, payload: { feature_key: string; reason: string; expires_at: string }) =>
     (await apiClient<{ data: FeatureGrant }>(`${BASE}/businesses/${encodeURIComponent(businessId)}/feature-grants`, post(payload))).data,
@@ -45,7 +61,7 @@ export const subscriptionApi = {
 
 export const SUB_KEYS = {
   payments: ['sub-payments'], payment: ['sub-payment'], invoices: ['sub-invoices'], invoice: ['sub-invoice'],
-  exceptions: ['sub-exceptions'], refunds: ['sub-refunds'], grants: ['sub-grants'], business: ['superadmin-business-detail'],
+  exceptions: ['sub-exceptions'], refunds: ['sub-refunds'], grants: ['sub-grants'], detail: ['sub-detail'], business: ['superadmin-business-detail'],
 } as const;
 
 /** Wraps a mutation so a refused rollout control (409 SUBSCRIPTION_SERVICING_DISABLED) switches every mutating control off. */
@@ -70,6 +86,7 @@ export const useInvoice = (id: string | null | undefined) => useQuery({ queryKey
 export const useBusinessInvoices = (businessId: string) => useQuery({ queryKey: [...SUB_KEYS.invoices, businessId], queryFn: () => subscriptionApi.invoices({ business_id: businessId, per_page: 25 }) });
 export const useExceptions = (status: 'open' | 'resolved') => useQuery({ queryKey: [...SUB_KEYS.exceptions, status], queryFn: () => subscriptionApi.exceptions({ status, per_page: 50 }) });
 export const useRefunds = () => useQuery({ queryKey: SUB_KEYS.refunds, queryFn: () => subscriptionApi.refunds({ per_page: 50 }) });
+export const useSubscriptionDetail = (businessId: string) => useQuery({ queryKey: [...SUB_KEYS.detail, businessId], queryFn: () => subscriptionApi.detail(businessId), refetchOnWindowFocus: false });
 export const useGrants = (businessId: string) => useQuery({ queryKey: [...SUB_KEYS.grants, businessId], queryFn: () => subscriptionApi.grants(businessId) });
 
 /** Every mutation refreshes the queue, details, invoices, exceptions and the open business so the screen never shows stale money state. */
@@ -85,6 +102,12 @@ export function useSubscriptionMutations() {
     openException: useMutation({ mutationFn: guarded(subscriptionApi.openException), ...opts }),
     resolveException: useMutation({ mutationFn: guarded(({ id, ...payload }: { id: string; resolution: 'link' | 'refund' | 'dismiss'; reason?: string; invoice_id?: string; payment_method?: string; reference?: string }) => subscriptionApi.resolveException(id, payload)), ...opts }),
     confirmRefund: useMutation({ mutationFn: guarded((id: string) => subscriptionApi.confirmRefund(id)), ...opts }),
+    assign: useMutation({ mutationFn: guarded(({ businessId, key, ...p }: { businessId: string; key: string; plan_version_id: string; reason: string }) => subscriptionApi.assign(businessId, p, key)), ...opts }),
+    cancelSubscription: useMutation({ mutationFn: guarded(({ businessId, key, ...p }: { businessId: string; key: string; mode: 'period_end' | 'immediate'; reason: string; lock_version: number; confirm_immediate?: boolean }) => subscriptionApi.cancelSubscription(businessId, p, key)), ...opts }),
+    uncancel: useMutation({ mutationFn: guarded(({ businessId, key, ...p }: { businessId: string; key: string; reason: string; lock_version: number }) => subscriptionApi.uncancel(businessId, p, key)), ...opts }),
+    complimentary: useMutation({ mutationFn: guarded(({ businessId, key, ...p }: { businessId: string; key: string; months: number; reason: string; lock_version: number }) => subscriptionApi.complimentary(businessId, p, key)), ...opts }),
+    schedulePlanChange: useMutation({ mutationFn: guarded(({ businessId, key, ...p }: { businessId: string; key: string; plan_version_id: string; effective_start: string; reason: string; lock_version: number; confirm_price_delta_minor: number; consent_reference?: string }) => subscriptionApi.schedulePlanChange(businessId, p, key)), ...opts }),
+    cancelPlanChange: useMutation({ mutationFn: guarded(({ businessId, key, ...p }: { businessId: string; key: string; reason: string; lock_version: number }) => subscriptionApi.cancelPlanChange(businessId, p, key)), ...opts }),
     createGrant: useMutation({ mutationFn: guarded(({ businessId, ...payload }: { businessId: string; feature_key: string; reason: string; expires_at: string }) => subscriptionApi.createGrant(businessId, payload)), ...opts }),
     revokeGrant: useMutation({ mutationFn: guarded(({ businessId, grantId, reason }: { businessId: string; grantId: string; reason: string }) => subscriptionApi.revokeGrant(businessId, grantId, reason)), ...opts }),
   };

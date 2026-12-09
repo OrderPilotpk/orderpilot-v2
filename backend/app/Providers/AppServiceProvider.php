@@ -37,6 +37,9 @@ class AppServiceProvider extends ServiceProvider
         // Monthly payments (W3): the invoice reversal seam. bindIf: the invoice workstream's own binding (if registered first) wins.
         $this->app->singleton(\App\Domain\CommercialBilling\Subscriptions\Payments\InvoiceReversalPort::class, \App\Domain\CommercialBilling\Subscriptions\Payments\InvoiceServiceReversal::class);
 
+        // Monthly SuperAdmin controls (Phase 4): the pending billing-model transition seam. bindIf: the transitions workstream may bind its own.
+        $this->app->bindIf(\App\Domain\CommercialBilling\Subscriptions\Admin\PendingTransitionGuard::class, \App\Domain\CommercialBilling\Subscriptions\Admin\TableBackedPendingTransitionGuard::class);
+
         // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).
         $this->app->bind('db.connector.pgsql', fn () => new \App\Support\Testing\GuardedPostgresConnector);
         // Every other driver: in a test environment only in-memory SQLite may be used. Enforced when the connection object is created

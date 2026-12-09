@@ -1315,8 +1315,9 @@ export function Business360DetailPage() {
             </div>
           </div>
 
-          {apiDetail?.plan_access?.monthly_subscription && business?.id && (
-            <BusinessSubscriptionCard businessId={business.id} subscription={apiDetail.plan_access.monthly_subscription} />
+          {/* Monthly restaurants only (the card asks the controls API and renders nothing for PAYG and legacy restaurants). */}
+          {apiDetail && business?.id && (
+            <BusinessSubscriptionCard businessId={business.id} subscription={apiDetail.plan_access?.monthly_subscription ?? null} />
           )}
 
           {/* Which WhatsApp assistant answers this restaurant (the 'ai_kernel' switch) */}

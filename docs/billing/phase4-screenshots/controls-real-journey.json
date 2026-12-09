@@ -1,0 +1,30 @@
+{
+  "backend": "real Laravel + disposable SQLite, no interception",
+  "steps": [
+    {
+      "step": "assign",
+      "result": "pass",
+      "detail": "Assign needs a plan version and a reason; after it the card shows a subscription and the initial invoice, the assign button is gone."
+    },
+    {
+      "step": "cancel-uncancel",
+      "result": "pass",
+      "detail": "Cancel at period end then withdraw: the pending notice appears and disappears; the subscription stays Active."
+    },
+    {
+      "step": "immediate-cancel",
+      "result": "pass",
+      "detail": "Immediate cancel needs an explicit confirmation; afterwards the state is Cancelled, every control is disabled and only \"Assign subscription\" is offered."
+    },
+    {
+      "step": "plan-change",
+      "result": "pass",
+      "detail": "Complimentary month added a second timeline row; the Pro upgrade preview showed +Rs. 3,000 per month and needed confirmation; it was scheduled, shown, then cancelled."
+    },
+    {
+      "step": "keyboard-and-payg",
+      "result": "pass",
+      "detail": "PAYG restaurant has no controls card; the dialog opens with Enter and Escape returns focus to its button."
+    }
+  ]
+}
