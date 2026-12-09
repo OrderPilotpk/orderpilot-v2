@@ -54,9 +54,16 @@ class DevSeedBillingModelTransitionsCommand extends Command
             'features' => ['order_placement', 'analytics'], 'limits' => [], 'status' => 'published', 'published_at' => now(),
         ]);
 
+        $admin = User::query()->where('is_superadmin', true)->orderBy('created_at')->first();
+        if ($admin === null) {
+            $this->error('Refused: no SuperAdmin exists. Run dev:seed-superadmin first.');
+
+            return self::FAILURE;
+        }
+
         $made = [];
         foreach (['Ready Payg' => 'payg', 'Addon Payg' => 'payg', 'Monthly Cover' => 'monthly_subscription'] as $label => $model) {
-            $made[$label] = DB::transaction(function () use ($tag, $label, $model, $version, $subscriptions, $addons): array {
+            $made[$label] = DB::transaction(function () use ($tag, $label, $model, $version, $subscriptions, $addons, $admin): array {
                 $slug = Str::slug($tag.' '.$label).'-'.Str::lower(Str::random(4));
                 $business = Business::query()->create([
                     'name' => $tag.' '.$label, 'slug' => $slug, 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'timezone' => 'Asia/Karachi',
@@ -74,7 +81,7 @@ class DevSeedBillingModelTransitionsCommand extends Command
                     ]);
                 }
                 if ($label === 'Addon Payg') {
-                    $sku = $addons->recordVersion('table_qr', 'Table QR', ['table_ordering'], 100000, 30, 'approved', now()->subDays(40), 'LOCAL-SEED', null, (string) $owner->id);
+                    $sku = $addons->recordVersion('table_qr', 'Table QR', ['table_ordering'], 100000, 30, 'approved', now()->subDays(40), 'LOCAL-SEED', null, (string) $admin->id);
                     BusinessAddonPurchase::query()->create(['business_id' => $business->id, 'sku' => 'table_qr', 'catalog_version_id' => $sku->id, 'kind' => 'purchase', 'amount_minor' => 100000, 'currency' => 'PKR',
                         'period_starts_at' => now()->subDays(10), 'period_ends_at' => now()->addDays(20), 'idempotency_key' => 'seed-'.Str::uuid(), 'created_at' => now()]);
                 }
