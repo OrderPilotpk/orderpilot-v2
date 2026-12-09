@@ -39,7 +39,7 @@ final class AiOrderStatusResolver
         $payg = $this->access->isPrepaid($business);
         $entitlement = $this->entitlements->resolve($business, 'ai_bot');
         if (! $entitlement->allowed()) {
-            $reason = $payg
+            $reason = $payg || $this->access->isMonthly($business)
                 ? ($entitlement->reasonCode ?? 'FEATURE_NOT_ENTITLED')
                 : (empty($business->plan) ? 'PLAN_NOT_CONFIGURED' : 'FEATURE_NOT_ENTITLED');
 

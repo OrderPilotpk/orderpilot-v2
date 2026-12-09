@@ -19,6 +19,9 @@ final class FeatureRefusal
 
     public const OWNER_SETTING_OFF = 'OWNER_SETTING_OFF';
 
+    /** A monthly subscription that expired or was cancelled (spec §7.1): the plan no longer applies. */
+    public const SUBSCRIPTION_INACTIVE = 'SUBSCRIPTION_INACTIVE';
+
     /** Null when the feature is allowed; otherwise the stable code of the layer that refused. */
     public static function codeFor(Entitlement $entitlement): ?string
     {
@@ -29,6 +32,7 @@ final class FeatureRefusal
         return match ($entitlement->reasonCode) {
             EntitlementResolver::REASON_NOT_OPERATIONAL => self::NOT_OPERATIONAL,
             EntitlementResolver::REASON_NOT_IN_PLAN => self::NOT_IN_PLAN,
+            EntitlementResolver::REASON_SUBSCRIPTION_INACTIVE => self::SUBSCRIPTION_INACTIVE,
             EntitlementResolver::REASON_NOT_PURCHASED => EntitlementResolver::REASON_NOT_PURCHASED,
             default => self::NOT_AVAILABLE,   // unavailable in the catalog, or switched off by the platform team
         };

@@ -375,6 +375,13 @@ class Business extends Model
 
     public function isAiEnabled(): bool
     {
+        // A monthly restaurant (spec §10.2): the bot runs while the subscription is entitled (trialing, active, grace) and `ai_bot` is in the
+        // plan, and stops when it is expired or cancelled. No wallet admission and no legacy subscription row is consulted. A monthly
+        // restaurant without a subscription keeps the Phase 1 compatibility behaviour through hasFeature().
+        if ($this->exists && app(BillingModeService::class)->isMonthly((string) $this->id)) {
+            return $this->hasFeature('ai_bot') && $this->aiRequestedActive();
+        }
+
         // A prepaid restaurant whose trial ended keeps the bot while its verified wallet funds cover an order. That is the one
         // case in which an old expired-subscription record or the expired trial does not pause it; weekly restaurants never get it.
         $trialExpired = $this->isTrialExpired();

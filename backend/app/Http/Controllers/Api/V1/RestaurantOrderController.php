@@ -696,6 +696,8 @@ class RestaurantOrderController extends Controller
             $order = $orderService->createManualOrder($business->id, $validated, $authContext);
 
             return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])), [], 201);
+        } catch (\App\Domain\CommercialBilling\Subscriptions\SubscriptionException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
         } catch (\InvalidArgumentException $e) {
             $msg = $e->getMessage();
             $code = 'DOMAIN_VALIDATION_ERROR';

@@ -169,3 +169,12 @@ Schedule::command('website:purge-banners')
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('website-purge-abandoned-banners');
+
+// Monthly billing Phase 3: record subscription state changes (grace, expired, reactivated, cancelled) once each. The state is derived
+// from coverage periods and the clock, so this job never decides access; it is a no-op while COMMERCIAL_MONTHLY_SERVICING_ENABLED is off.
+Schedule::command('subscriptions:reconcile')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('subscriptions-reconcile');

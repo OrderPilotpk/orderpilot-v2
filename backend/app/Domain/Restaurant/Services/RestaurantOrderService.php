@@ -449,6 +449,11 @@ class RestaurantOrderService
                 }
             }
 
+            // A monthly subscription that is expired or cancelled takes no NEW manual orders (spec §10.3); accepted orders are untouched.
+            if (app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->monthlyNewOrdersStopped($business)) {
+                throw new \App\Domain\CommercialBilling\Subscriptions\SubscriptionException('SUBSCRIPTION_INACTIVE', 'The subscription is not active, so new orders cannot be created. Existing orders can still be completed.', 403);
+            }
+
             $context = $authContext ?? OrderAuthorizationContext::unauthorized();
 
             // 1. Operating Hours Check

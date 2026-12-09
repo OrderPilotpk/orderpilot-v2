@@ -569,6 +569,9 @@ Route::prefix('v1')->group(function () {
 
         });
     });
+
+    // Monthly billing Phase 3 (lifecycle and entitlements): owner subscription read and SuperAdmin feature grants.
+    require __DIR__.'/subscription_lifecycle.php';
 });
 
 /*

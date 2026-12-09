@@ -43,6 +43,11 @@ class BusinessAccessPolicy
 
     public const REASON_ACTIVE = 'ACTIVE';
 
+    /** Monthly subscription states that change what the restaurant may do (spec §10.3). Login, billing and inbox stay open in both. */
+    public const REASON_SUBSCRIPTION_GRACE = 'SUBSCRIPTION_GRACE';
+
+    public const REASON_SUBSCRIPTION_INACTIVE = 'SUBSCRIPTION_INACTIVE';
+
     /** PAYG after the trial, but the restaurant's pricing cannot be read: topping up would not help, so it is not "top up". */
     public const REASON_PRICING_UNAVAILABLE = 'PRICING_UNAVAILABLE';
 
@@ -80,6 +85,26 @@ class BusinessAccessPolicy
     public function isPrepaid(Business $business): bool
     {
         return $this->modes->isPrepaid((string) $business->id);
+    }
+
+    public function isMonthly(Business $business): bool
+    {
+        return $business->exists && $this->modes->isMonthly((string) $business->id);
+    }
+
+    /** The derived subscription state of a monthly restaurant, or null (not monthly, or no subscription: the Phase 1 compatibility behaviour). */
+    public function subscriptionStatus(Business $business): ?\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatus
+    {
+        return $this->isMonthly($business) ? app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader::class)->statusFor($business) : null;
+    }
+
+    /**
+     * Spec §10.3: an expired or cancelled monthly subscription stops NEW orders on every channel, including manual dashboard orders.
+     * Never true for PAYG, legacy weekly, a monthly restaurant without a subscription, or any order that was already accepted.
+     */
+    public function monthlyNewOrdersStopped(Business $business): bool
+    {
+        return $this->subscriptionStatus($business)?->inactive() === true;
     }
 
     /**
@@ -274,13 +299,21 @@ class BusinessAccessPolicy
             default => self::REASON_ACTIVE,
         };
         $dashboard = $this->canUseDashboard($business);
+        $subscription = $monthly ? $this->subscriptionStatus($business) : null;
+        if ($subscription !== null && $operational && $reason !== self::REASON_PENDING) {
+            $reason = match (true) {
+                $subscription->state === \App\Domain\CommercialBilling\Subscriptions\SubscriptionState::GRACE => self::REASON_SUBSCRIPTION_GRACE,
+                $subscription->inactive() => self::REASON_SUBSCRIPTION_INACTIVE,
+                default => $reason,
+            };
+        }
 
         return [
             'billing_mode' => $prepaid ? 'prepaid' : ($monthly ? 'monthly' : 'weekly'),
             'trial_state' => $trialState,
             'wallet_state' => $walletState,
             'new_ai_orders_permitted' => $dashboard && $business->isAiEnabled(),
-            'paid_features_restricted' => ! $operational || ! $dashboard || ($prepaid && $expired && ! $funded),
+            'paid_features_restricted' => ! $operational || ! $dashboard || ($prepaid && $expired && ! $funded) || ($subscription?->inactive() === true),
             'reason_code' => $reason,
         ];
     }

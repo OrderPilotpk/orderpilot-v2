@@ -369,6 +369,12 @@ class AuthController extends Controller
         return ApiResponse::success(['recovery_codes' => $codes]);
     }
 
+    /** @return array<string, array<string, mixed>> every visible catalog feature keyed by its key (`allowed`, `state`, `reason_code`, ...) */
+    private function entitlementMap(\App\Models\Business $business): array
+    {
+        return array_map(fn (\App\Domain\CommercialBilling\Entitlements\Entitlement $e) => $e->toArray(), app(\App\Domain\CommercialBilling\Entitlements\EntitlementResolver::class)->visibleTo($business));
+    }
+
     private function sessionResponse(array $result, bool $rememberMe): JsonResponse
     {
         $response = ApiResponse::success([
@@ -395,6 +401,8 @@ class AuthController extends Controller
                     'meta_cloud_api' => $result['business']->hasFeature('meta_cloud_api'),
                     'whatsapp_gateway' => $result['business']->hasFeature('baileys_gateway') || $result['business']->hasFeature('meta_cloud_api'),
                 ],
+                // The full canonical entitlement map (every catalog feature the restaurant may see), the same decisions the API enforces.
+                'entitlements' => $this->entitlementMap($result['business']),
             ] : null,
             'token' => $result['token'],
         ]);
@@ -505,6 +513,7 @@ class AuthController extends Controller
                     'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
                     'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
                 ],
+                'entitlements' => $this->entitlementMap($b),
             ]),
         ]);
     }
