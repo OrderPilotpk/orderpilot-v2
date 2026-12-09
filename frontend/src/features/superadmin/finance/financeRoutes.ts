@@ -2,17 +2,18 @@
  * SuperAdmin Finance navigation: ONE level of destinations (no tabs inside tabs). Everything is addressed by `?section=` so existing
  * links keep working; `resolveFinanceRedirect` maps every section/deep link of the previous layout onto the new destinations.
  */
-export const FINANCE_SECTIONS = ['overview', 'restaurants', 'wallets', 'transactions', 'whatsapp', 'ai-costs', 'plans', 'settings', 'incidents'] as const;
+export const FINANCE_SECTIONS = ['overview', 'restaurants', 'wallets', 'transactions', 'subscriptions', 'whatsapp', 'ai-costs', 'plans', 'settings', 'incidents'] as const;
 export type FinanceSection = (typeof FINANCE_SECTIONS)[number];
 
 export interface FinanceDestination { id: FinanceSection; label: string; hint: string }
 
-/** The eight primary destinations, in the order an administrator works through them. */
+/** The primary destinations, in the order an administrator works through them. */
 export const PRIMARY_DESTINATIONS: FinanceDestination[] = [
   { id: 'overview', label: 'Overview', hint: 'Financial position and what needs attention' },
   { id: 'restaurants', label: 'Restaurants', hint: 'Every restaurant\'s trial, wallet and pricing' },
   { id: 'wallets', label: 'Wallets & Top-ups', hint: 'Review and verify wallet top-ups' },
   { id: 'transactions', label: 'Transactions & Audit', hint: 'Trace money movements and decisions' },
+  { id: 'subscriptions', label: 'Subscription Payments', hint: 'Verify monthly plan payments, exceptions and refunds' },
   { id: 'whatsapp', label: 'WhatsApp Billing', hint: 'Observed messaging usage and recorded Meta billing owner' },
   { id: 'ai-costs', label: 'AI Costs', hint: 'OrderPilot provider expenses and customer-key usage' },
   { id: 'plans', label: 'Plans', hint: 'Monthly plans, pricing-card preview and versions' },
@@ -20,7 +21,7 @@ export const PRIMARY_DESTINATIONS: FinanceDestination[] = [
 ];
 
 export const SECTION_TITLES: Record<FinanceSection, string> = {
-  overview: 'Overview', restaurants: 'Restaurants', wallets: 'Wallets & Top-ups', transactions: 'Transactions & Audit', whatsapp: 'WhatsApp Billing',
+  overview: 'Overview', restaurants: 'Restaurants', wallets: 'Wallets & Top-ups', transactions: 'Transactions & Audit', subscriptions: 'Subscription Payments', whatsapp: 'WhatsApp Billing',
   'ai-costs': 'AI Costs', plans: 'Plans', settings: 'Finance Settings', incidents: 'Finance incidents',
 };
 
