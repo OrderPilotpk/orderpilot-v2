@@ -33,6 +33,8 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(\App\Domain\CommercialBilling\Entitlements\PlanEntitlementSource::class, \App\Domain\CommercialBilling\Entitlements\NullPlanEntitlementSource::class);
         $this->app->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, \App\Domain\CommercialBilling\Notifications\MailPaygNoticeTransport::class);
+        // Monthly payments (W3): the invoice reversal seam. bindIf: the invoice workstream's own binding (if registered first) wins.
+        $this->app->bindIf(\App\Domain\CommercialBilling\Subscriptions\Payments\InvoiceReversalPort::class, \App\Domain\CommercialBilling\Subscriptions\Payments\DirectInvoiceReversal::class);
 
         // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).
         $this->app->bind('db.connector.pgsql', fn () => new \App\Support\Testing\GuardedPostgresConnector);

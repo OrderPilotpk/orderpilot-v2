@@ -134,6 +134,8 @@ Route::prefix('v1')->group(function () {
 
         // Super Admin Platform Routes (requires superadmin flag)
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
+            // Monthly subscription payments, exceptions and refunds (Phase 3, W3). EnsureSuperAdmin already enforces 2FA.
+            Route::prefix('subscription-billing')->group(base_path('routes/subscription_payments_admin.php'));
             Route::get('overview', [SuperAdminController::class, 'overview']);
             Route::get('notifications', [SuperAdminNotificationController::class, 'index']);
             Route::get('email-log', [\App\Http\Controllers\Api\V1\EmailLogAdminController::class, 'index']);
@@ -320,6 +322,9 @@ Route::prefix('v1')->group(function () {
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
                 Route::post('payments/{payment}/proof', [CommercialBillingController::class, 'uploadPaymentProof'])->whereUuid('payment');
                 Route::get('payments/{payment}/proof', [CommercialBillingController::class, 'paymentProof'])->whereUuid('payment');
+
+                // Monthly subscription payments (Phase 3, W3): the owner submits, owner and manager read.
+                Route::prefix('subscription')->group(base_path('routes/subscription_payments_owner.php'));
 
                 // Prepaid wallet: owners and managers can look; only the owner can submit a manual top-up claim.
                 // Wallet top-ups are a separate flow from the statement payments above.
