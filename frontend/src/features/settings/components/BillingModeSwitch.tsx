@@ -3,6 +3,7 @@ import { useAccessStatus } from '../../../hooks/useAccessStatus';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { WalletBillingSettings } from './WalletBillingSettings';
+import { MonthlyBilling } from '../../billing/subscription/MonthlyBilling';
 
 /**
  * Shows the wallet for a restaurant whose verified billing mode is prepaid (pay-as-you-go), which is every restaurant now: weekly
@@ -40,6 +41,9 @@ export function BillingModeSwitch() {
       </Card>
     );
   }
+
+  // A restaurant on a monthly subscription gets the subscription billing page; nothing else about the two branches below changes.
+  if (access.billing_mode === 'monthly') return <MonthlyBilling />;
 
   if (access.billing_mode !== 'prepaid') {
     return (

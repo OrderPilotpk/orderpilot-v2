@@ -5,6 +5,7 @@ namespace App\Domain\CommercialBilling\Subscriptions\Payments;
 use App\Models\Business;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
+use App\Models\SubscriptionPeriod;
 use App\Models\SubscriptionPaymentException;
 use App\Models\SubscriptionRefund;
 use App\Models\User;
@@ -28,6 +29,7 @@ final class PaymentPresenter
             'reversed_at' => $p->reversed_at?->toIso8601String(), 'reverse_reason' => $p->reverse_reason,
             'proof' => $p->proof_mime === null ? null : ['mime_type' => $p->proof_mime, 'size_bytes' => (int) $p->proof_size],
             'created_at' => $p->created_at?->toIso8601String(),
+            'activated_period' => $this->activatedPeriod($p),
         ];
         if ($admin) {
             $row += [
@@ -43,6 +45,17 @@ final class PaymentPresenter
         }
 
         return $row;
+    }
+
+    /** The coverage a verified payment actually activated (null until verified, and after a reversal voids it). Additive, read-only. */
+    private function activatedPeriod(SubscriptionPayment $p): ?array
+    {
+        if ($p->status !== SubscriptionPayment::VERIFIED) {
+            return null;
+        }
+        $period = SubscriptionPeriod::query()->where('subscription_payment_id', $p->id)->whereNull('voided_at')->first();
+
+        return $period === null ? null : ['starts_at' => $period->starts_at->toIso8601String(), 'ends_at' => $period->ends_at->toIso8601String()];
     }
 
     /** @return array<string, mixed> */
