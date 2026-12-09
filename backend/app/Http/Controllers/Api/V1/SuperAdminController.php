@@ -1,6 +1,8 @@
 <?php
 
 namespace App\Http\Controllers\Api\V1;
+
+use App\Domain\Business\TenantRetentionService;
 use App\Support\LikeSearch;
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\Entitlements\FeatureOverridePolicy;
@@ -861,6 +863,27 @@ class SuperAdminController extends Controller
         $name = $business->name;
         $force = $request->boolean('force');
 
+        // P4d: a purge needs a recorded reason, and a business with retained financial records can never be hard-deleted by code.
+        $data = $request->validate(['reason' => 'required|string|min:10|max:500', 'dry_run' => 'sometimes|boolean']);
+        $retention = app(TenantRetentionService::class);
+        $actorId = (string) $request->user()?->id;
+        $retained = $retention->retainedRecords((string) $business->id);
+        if ($retained !== []) {
+            $retention->event((string) $business->id, (string) $name, 'purge_refused', 'refused', $actorId, $data['reason'], ['retained' => $retained]);
+
+            return ApiResponse::error(
+                'BUSINESS_PURGE_RETAINED_FINANCIAL_RECORDS',
+                "Business '{$name}' has retained financial records and cannot be hard-deleted. Close and anonymise it instead (POST /superadmin/businesses/{id}/anonymise).",
+                409,
+                ['retained_records' => $retained],
+            );
+        }
+        if ($request->boolean('dry_run')) {
+            $retention->event((string) $business->id, (string) $name, 'dry_run_purge', 'dry_run', $actorId, $data['reason'], ['retained' => []]);
+
+            return ApiResponse::success(['dry_run' => true, 'would_purge' => true, 'retained_records' => []]);
+        }
+
         // DB-005: money must not vanish silently. A wallet with a balance or an active hold needs an explicit force.
         $wallet = Schema::hasTable('business_wallets')
             ? BusinessWallet::withoutGlobalScopes()->where('business_id', $business->id)->first()
@@ -1072,6 +1095,7 @@ class SuperAdminController extends Controller
 
             // CommercialAuditService rows reference the business and are cascade-deleted with it, so the trail of a purge
             // lives in the application log (who, what was left in the wallet, forced or not).
+            $retention->event((string) $id, (string) $name, 'purge', 'completed', $actorId, $data['reason'], ['forced' => $force, 'wallet_balance_minor' => $balanceMinor]);
             Log::warning('Business purged by SuperAdmin', [
                 'business_id' => $id,
                 'business_name' => $name,
@@ -1099,6 +1123,38 @@ class SuperAdminController extends Controller
                 500,
             );
         }
+    }
+
+    /**
+     * Close and anonymise a business (P4d): deactivate, archive, remove or scrub personal and operational data, and keep the
+     * immutable financial ledger and invoice/receipt snapshots. This is the only supported way to end a tenant that has
+     * retained financial records. `dry_run` lists what would happen without changing anything.
+     */
+    public function anonymiseBusiness(Request $request, string $id): JsonResponse
+    {
+        $business = Business::withTrashed()->findOrFail($id);
+        $data = $request->validate([
+            'reason' => 'required|string|min:10|max:500',
+            'dry_run' => 'sometimes|boolean',
+            'confirm_name' => 'required_unless:dry_run,true,1|nullable|string|max:255',
+        ]);
+        $dryRun = $request->boolean('dry_run');
+        $retention = app(TenantRetentionService::class);
+
+        if (! $dryRun && ! $retention->isAnonymised($business) && trim(mb_strtolower((string) $data['confirm_name'])) !== trim(mb_strtolower((string) $business->name))) {
+            return ApiResponse::error('CONFIRMATION_MISMATCH', 'Type the exact business name to confirm.', 422);
+        }
+
+        try {
+            $result = $retention->anonymise($business, (string) $request->user()?->id, $data['reason'], $dryRun);
+        } catch (\Throwable $e) {
+            Log::error("Anonymise business error for business {$id}: ".$e->getMessage(), ['exception' => get_class($e)]);
+            $retention->event((string) $id, (string) $business->name, 'anonymise', 'failed', (string) $request->user()?->id, $data['reason'], []);
+
+            return ApiResponse::error('BUSINESS_ANONYMISE_FAILED', 'Failed to anonymise the business; nothing was changed.', 500);
+        }
+
+        return ApiResponse::success($result);
     }
 
     /**

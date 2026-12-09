@@ -66,12 +66,12 @@ class PurgeSafetyTest extends TestCase
         BusinessWallet::create(['business_id' => $business->id, 'currency' => 'PKR', 'balance_minor' => 500000, 'reserved_minor' => 0]);
         Log::spy();
 
-        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge")
+        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ["reason" => "test purge reason"])
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'BUSINESS_PURGE_WALLET_NOT_EMPTY');
         $this->assertNotNull(Business::withTrashed()->find($business->id));
 
-        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['force' => true])->assertOk();
+        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['force' => true, 'reason' => 'test purge reason'])->assertOk();
         $this->assertNull(Business::withTrashed()->find($business->id));
         Log::shouldHaveReceived('warning')->withArgs(fn ($m, $ctx = []) => $m === 'Business purged by SuperAdmin' && ($ctx['forced'] ?? null) === true && $ctx['wallet_balance_minor'] === 500000)->once();
     }
@@ -79,7 +79,7 @@ class PurgeSafetyTest extends TestCase
     public function test_purge_of_a_business_without_funds_works_without_force(): void
     {
         $business = $this->business();
-        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge")->assertOk();
+        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ["reason" => "test purge reason"])->assertOk();
         $this->assertNull(Business::withTrashed()->find($business->id));
     }
 
@@ -89,7 +89,7 @@ class PurgeSafetyTest extends TestCase
         // Force a failure inside the transaction.
         \App\Models\Business::deleting(fn () => throw new \RuntimeException('secret-internal-detail /var/www/app/Thing.php'));
 
-        $res = $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+        $res = $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ["reason" => "test purge reason"]);
 
         $res->assertStatus(500);
         $body = $res->getContent();
@@ -108,7 +108,7 @@ class PurgeSafetyTest extends TestCase
         file_put_contents("{$dir}/creds.json", '{}');
         \App\Models\Business::deleting(fn () => throw new \RuntimeException('boom'));
 
-        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge")->assertStatus(500);
+        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ["reason" => "test purge reason"])->assertStatus(500);
 
         $this->assertFileExists("{$dir}/creds.json", 'a rolled-back purge keeps the files');
         @unlink("{$dir}/creds.json");
