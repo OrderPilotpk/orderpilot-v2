@@ -67,6 +67,7 @@ export function resolvePageTitle(
   cleanPath: string,
   config: VerticalConfig,
   firstName: string,
+  access?: { billing_mode?: string } | null,
 ): string {
   const isDashboard = cleanPath === '/' || cleanPath === '/dashboard';
   if (isDashboard) {
@@ -75,6 +76,8 @@ export function resolvePageTitle(
   const navMatch = config.navItems.find(
     (item) => cleanPath === item.href || cleanPath.startsWith(`${item.href}/`),
   );
+  // A monthly restaurant has no wallet: its billing page is simply "Billing".
+  if (access?.billing_mode === 'monthly' && (cleanPath === '/billing' || cleanPath.startsWith('/billing/'))) return 'Billing';
   return navMatch?.label ?? FALLBACK_PAGE_TITLES[cleanPath] ?? 'Dashboard';
 }
 

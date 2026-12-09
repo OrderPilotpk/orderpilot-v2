@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { useWorkspaceStore } from '../../store/workspace.store';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
+import { isMonthlyAccess } from '../../lib/monthlyShell';
 import { paygNotificationsApi, paygNotificationsKey } from '../../features/settings/api/paygNotificationsApi';
 import { Bell, ShoppingBag, CheckCheck, MessageSquare, ShieldCheck, ArrowRight, Receipt } from 'lucide-react';
 import { useNotificationStore, AppNotification } from '../../store/notification.store';
@@ -23,12 +24,15 @@ export function NotificationPopover() {
   } = useNotificationStore();
   const workspaceId = useWorkspaceStore((st) => st.currentWorkspace.id);
   const role = String(useWorkspaceStore((st) => st.currentUser.role) || '').toLowerCase();
-  const canSeeBilling = role === 'owner' || role === 'manager';
+  // A monthly restaurant has no wallet notices: the PAYG feed is never requested for it, and any left in the bell are cleared.
+  const monthly = isMonthlyAccess(useWorkspaceStore(selectCurrentAccess));
+  const canSeeBilling = (role === 'owner' || role === 'manager') && !monthly;
   // Billing notices (wallet, trial, access) join orders in the bell; the server decides what exists, this only lists it.
   const billing = useQuery({ queryKey: paygNotificationsKey(workspaceId), queryFn: paygNotificationsApi.list, enabled: Boolean(workspaceId) && canSeeBilling, staleTime: 60_000, refetchInterval: 300_000 });
   useEffect(() => {
-    if (billing.data) syncBillingNotices(billing.data);
-  }, [billing.data, syncBillingNotices]);
+    if (monthly) syncBillingNotices([]);
+    else if (billing.data) syncBillingNotices(billing.data);
+  }, [billing.data, monthly, syncBillingNotices]);
   const { openOrderDetail } = useUIStore();
   const { orders } = useOrders({ limit: 20 });
   const { resetFilter } = useDateFilterStore();
