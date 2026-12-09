@@ -582,4 +582,63 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     expect(container.textContent).toContain('Archive business');
     expect(container.textContent).toContain('Delete permanently');
   });
+
+  describe('feature override reason (the server requires 3 to 500 characters when an override is set)', () => {
+    const click = async (el: Element) => { await act(async () => { (el as HTMLElement).click(); await new Promise((r) => setTimeout(r, 10)); }); };
+    const buttonIn = (row: Element, text: string) => Array.from(row.querySelectorAll('button')).find((b) => b.textContent === text)!;
+    const rowFor = (name: string) => Array.from(container.querySelectorAll('tr')).find((r) => r.textContent?.includes(name))!;
+    const setValue = async (el: HTMLTextAreaElement | HTMLInputElement, value: string) => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        await Promise.resolve();
+      });
+    };
+    const dialog = () => document.body.querySelector('[data-testid="override-reason-dialog"]') as HTMLElement | null;
+
+    it('setting an override asks for a reason first, blocks a too-short one, and sends the typed reason', async () => {
+      mockedSuperAdminApi.updateFeatureOverride.mockResolvedValue({} as any);
+      await renderComponent(['/admin/businesses/biz-1?tab=features']);
+      await click(buttonIn(rowFor('AI Customer Service Bot'), 'Force OFF'));
+      expect(mockedSuperAdminApi.updateFeatureOverride).not.toHaveBeenCalled();
+      const confirm = dialog()!.querySelector('[data-testid="reason-confirm"]') as HTMLButtonElement;
+      const input = dialog()!.querySelector('[data-testid="reason-input"]') as HTMLTextAreaElement;
+      expect(confirm.disabled).toBe(true);
+      await setValue(input, 'ab');
+      expect(confirm.disabled).toBe(true);
+      await setValue(input, 'Abuse of the assistant');
+      expect(confirm.disabled).toBe(false);
+      await click(confirm);
+      expect(mockedSuperAdminApi.updateFeatureOverride).toHaveBeenCalledWith({ id: 'biz-1', featureKey: 'ai_bot', adminOverride: false, reason: 'Abuse of the assistant' });
+    });
+
+    it('clearing an override needs no reason', async () => {
+      mockedSuperAdminApi.updateFeatureOverride.mockResolvedValue({} as any);
+      await renderComponent(['/admin/businesses/biz-1?tab=features']);
+      await click(buttonIn(rowFor('WhatsApp Broadcast Campaigns'), 'Plan Default'));
+      expect(dialog()).toBeNull();
+      expect(mockedSuperAdminApi.updateFeatureOverride).toHaveBeenCalledWith({ id: 'biz-1', featureKey: 'broadcast', adminOverride: null });
+    });
+
+    it('shows the server rejection of the reason in the dialog and keeps it open', async () => {
+      const { ApiError } = await import('../api/http');
+      mockedSuperAdminApi.updateFeatureOverride.mockRejectedValue(new ApiError('bad', 422, 'VALIDATION_ERROR', { reason: ['The reason must be at least 3 characters.'] }));
+      await renderComponent(['/admin/businesses/biz-1?tab=features']);
+      await click(buttonIn(rowFor('AI Customer Service Bot'), 'Force ON'));
+      await setValue(dialog()!.querySelector('[data-testid="reason-input"]') as HTMLTextAreaElement, 'Trial grant');
+      await click(dialog()!.querySelector('[data-testid="reason-confirm"]')!);
+      expect(dialog()!.querySelector('[data-testid="dialog-error"]')!.textContent).toContain('The reason must be at least 3 characters.');
+    });
+
+    it('editing the reason of an active override saves the non-empty reason when the field is left, not per keystroke', async () => {
+      mockedSuperAdminApi.updateFeatureOverride.mockResolvedValue({} as any);
+      await renderComponent(['/admin/businesses/biz-1?tab=features']);
+      const input = rowFor('WhatsApp Broadcast Campaigns').querySelector('input[type="text"]') as HTMLInputElement;
+      await setValue(input, 'New grant reason');
+      expect(mockedSuperAdminApi.updateFeatureOverride).not.toHaveBeenCalled();
+      await act(async () => { input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); await new Promise((r) => setTimeout(r, 10)); });
+      expect(mockedSuperAdminApi.updateFeatureOverride).toHaveBeenCalledWith({ id: 'biz-1', featureKey: 'broadcast', adminOverride: true, reason: 'New grant reason' });
+    });
+  });
 });

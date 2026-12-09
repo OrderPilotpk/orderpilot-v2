@@ -22,6 +22,9 @@ import { BusinessDetailHeader } from '../components/BusinessDetailHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { FeatureAccessRow } from '../components/FeatureAccessRow';
 import { AgentBotCard, type AgentBotInfo } from '../components/AgentBotCard';
+import { PlanReasonDialog } from '../finance/plans/PlanReasonDialog';
+import { OVERRIDE_REASON_MAX, OVERRIDE_REASON_MIN, overrideErrorInfo } from '../overrideReason';
+import type { PlanErrorInfo } from '../finance/plans/planLogic';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { WhatsAppErrorDetailsModal } from '../modals/WhatsAppErrorDetailsModal';
@@ -142,6 +145,10 @@ export function Business360DetailPage() {
   // SuperAdmin Data Queries & Mutations
   const { data: rawApiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
   const apiDetail = rawApiDetail as Business360Detail | undefined;
+
+  const [pendingOverride, setPendingOverride] = useState<{ featureKey: string; featureName: string; override: boolean } | null>(null);
+  const [overrideError, setOverrideError] = useState<PlanErrorInfo | null>(null);
+  const [overrideSaving, setOverrideSaving] = useState(false);
 
   const {
     toggleStatus,
@@ -1356,14 +1363,15 @@ export function Business360DetailPage() {
                       finalAccess={fa.finalAccess}
                       overrideReason={fa.overrideReason}
                       onToggleOverride={async (override) => {
-                        if (business?.id) {
-                          await updateFeatureOverride({
-                            id: business.id,
-                            featureKey: fa.featureKey,
-                            adminOverride: override,
-                            reason: fa.overrideReason,
-                          });
+                        if (!business?.id) return;
+                        if (override === null) {
+                          // Clearing an override needs no reason.
+                          await updateFeatureOverride({ id: business.id, featureKey: fa.featureKey, adminOverride: null });
+                          return;
                         }
+                        // Setting one does: ask for it first.
+                        setOverrideError(null);
+                        setPendingOverride({ featureKey: fa.featureKey, featureName: fa.featureName, override });
                       }}
                       onReasonChange={async (reason) => {
                         if (business?.id) {
@@ -1381,6 +1389,31 @@ export function Business360DetailPage() {
               </table>
             </div>
           </div>
+          <PlanReasonDialog
+            open={!!pendingOverride}
+            testId="override-reason-dialog"
+            title={`${pendingOverride?.override ? 'Force ON' : 'Force OFF'}: ${pendingOverride?.featureName ?? ''}`}
+            description="This overrides the restaurant's plan for this feature. The reason is recorded in the audit trail."
+            confirmLabel="Save override"
+            minLength={OVERRIDE_REASON_MIN}
+            maxLength={OVERRIDE_REASON_MAX}
+            pending={overrideSaving}
+            error={overrideError}
+            onCancel={() => { setPendingOverride(null); setOverrideError(null); }}
+            onConfirm={async (reason) => {
+              if (!pendingOverride || !business?.id) return;
+              setOverrideSaving(true);
+              setOverrideError(null);
+              try {
+                await updateFeatureOverride({ id: business.id, featureKey: pendingOverride.featureKey, adminOverride: pendingOverride.override, reason });
+                setPendingOverride(null);
+              } catch (e) {
+                setOverrideError(overrideErrorInfo(e));
+              } finally {
+                setOverrideSaving(false);
+              }
+            }}
+          />
         </div>
       )}
 
