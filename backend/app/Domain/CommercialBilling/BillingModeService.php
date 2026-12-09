@@ -172,6 +172,12 @@ final class BillingModeService
         return $this->isEligibleAsNewBusiness($business) ? $this->markNewBusinessPrepaid($business, $actorId) : null;
     }
 
+    /** Whether the restaurant has any billing-mode row (history of a past PAYG assignment), whatever its effective date. */
+    public function hasModeRow(string $businessId): bool
+    {
+        return BusinessBillingMode::query()->where('business_id', $businessId)->exists();
+    }
+
     public function hasBillingHistory(string $businessId): bool
     {
         return BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $businessId)->exists()

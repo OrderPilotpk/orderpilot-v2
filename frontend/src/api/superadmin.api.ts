@@ -368,7 +368,7 @@ export const superAdminApi = {
     return res.data;
   },
 
-  approveBusiness: async (id: string, params?: { plan_id?: string; trial_days?: number }) => {
+  approveBusiness: async (id: string, params?: { plan_id?: string; trial_days?: number; commercial_model?: 'monthly_subscription' | 'payg'; plan_version_id?: string; reason?: string; reconsent_required?: boolean }) => {
     const res = await apiClient<ApiResponse<{ id: string; name: string; approval_status: string; is_active: boolean; message: string }>>(
       `/superadmin/businesses/${id}/approve`,
       {

@@ -96,6 +96,9 @@ return [
     | each read exactly one control; turning onboarding, plan publication or transitions off must never stop servicing of existing
     | monthly customers (renewal, payment submission and verification, entitlements), which only `servicing_enabled` governs.
     */
+    // The version of the pricing-consent text an applicant accepts at sign-up. Bump it when the wording changes.
+    'monthly_pricing_terms_version' => (string) env('COMMERCIAL_MONTHLY_PRICING_TERMS_VERSION', 'monthly-pricing-2026-12'),
+
     'monthly' => [
         'onboarding_enabled' => (bool) env('COMMERCIAL_MONTHLY_ONBOARDING_ENABLED', false),
         'plan_publication_enabled' => (bool) env('COMMERCIAL_MONTHLY_PLAN_PUBLICATION_ENABLED', false),

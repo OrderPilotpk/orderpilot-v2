@@ -66,6 +66,9 @@ Route::prefix('v1')->group(function () {
     // Monthly billing Phase 2: the published public plans (read-only; revision ETag; not wired into signup or any site yet).
     Route::get('public/subscription-plans', [\App\Http\Controllers\Api\V1\PublicSubscriptionPlanController::class, 'index'])->middleware('throttle:60,1');
 
+    // Monthly onboarding (Phase 4): the public switch the sign-up page reads. false everywhere until the rollout control is turned on.
+    Route::get('public/onboarding-config', [\App\Http\Controllers\Api\V1\MonthlyOnboardingController::class, 'config'])->middleware('throttle:60,1');
+
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
@@ -142,6 +145,7 @@ Route::prefix('v1')->group(function () {
             Route::get('businesses', [SuperAdminController::class, 'businesses']);
             Route::post('businesses', [SuperAdminController::class, 'storeBusiness']);
             Route::get('businesses/{id}', [SuperAdminController::class, 'showBusiness']);
+            Route::get('businesses/{id}/approval-context', [\App\Http\Controllers\Api\V1\MonthlyOnboardingController::class, 'approvalContext'])->whereUuid('id');
             Route::post('businesses/{id}/approve', [SuperAdminController::class, 'approveBusiness']);
             Route::post('businesses/{id}/reject', [SuperAdminController::class, 'rejectBusiness']);
             Route::post('businesses/{id}/toggle-status', [SuperAdminController::class, 'toggleBusinessStatus']);

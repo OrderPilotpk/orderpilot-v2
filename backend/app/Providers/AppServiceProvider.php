@@ -33,6 +33,8 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(\App\Domain\CommercialBilling\Entitlements\PlanEntitlementSource::class, \App\Domain\CommercialBilling\Subscriptions\SubscriptionPlanEntitlementSource::class);
         $this->app->singleton(\App\Domain\CommercialBilling\Subscriptions\SubscriptionPeriodWriter::class, \App\Domain\CommercialBilling\Subscriptions\DatabaseSubscriptionPeriodWriter::class);
+        // Monthly onboarding approval starts the subscription through P4a's MonthlyEnrollmentService (the seam is an interface so tests can substitute).
+        $this->app->bind(\App\Domain\CommercialBilling\Onboarding\MonthlyEnrollment::class, \App\Domain\CommercialBilling\Onboarding\ServiceMonthlyEnrollment::class);
         $this->app->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, \App\Domain\CommercialBilling\Notifications\MailPaygNoticeTransport::class);
         // Monthly payments (W3): the invoice reversal seam. bindIf: the invoice workstream's own binding (if registered first) wins.
         $this->app->singleton(\App\Domain\CommercialBilling\Subscriptions\Payments\InvoiceReversalPort::class, \App\Domain\CommercialBilling\Subscriptions\Payments\InvoiceServiceReversal::class);

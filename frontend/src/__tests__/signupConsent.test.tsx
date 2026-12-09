@@ -11,6 +11,11 @@ vi.mock('../api/auth.api', () => ({
   },
 }));
 
+// Monthly onboarding is off by default: the sign-up asks the backend and, being off, shows exactly the form below.
+vi.mock('../api/onboarding.api', () => ({
+  onboardingApi: { getConfig: () => Promise.resolve({ monthly_onboarding_enabled: false, pricing_terms_version: null }), getPublicPlans: vi.fn() },
+}));
+
 import { SignupPage } from '../features/auth/SignupPage';
 import { useWorkspaceStore } from '../store/workspace.store';
 
