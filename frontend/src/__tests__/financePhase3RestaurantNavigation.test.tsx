@@ -301,14 +301,14 @@ describe('Finance navigation: one level, and every old link still lands somewher
     expect(location.pathname + location.search).toBe('/admin/finance');
   });
 
-  it('shows exactly seven destinations as plain links, with no tabs and no legacy link, and browser history works', async () => {
+  it('shows exactly eight destinations as plain links, with no tabs and no legacy link, and browser history works', async () => {
     wrap(<FinancePage />, '/admin/finance?section=restaurants');
     const nav = screen.getByRole('navigation', { name: 'Finance' });
-    for (const label of [/Overview/, /Restaurants/, /Wallets & Top-ups/, /Transactions & Audit/, /WhatsApp Billing/, /AI Costs/, /Finance Settings/]) {
+    for (const label of [/Overview/, /Restaurants/, /Wallets & Top-ups/, /Transactions & Audit/, /WhatsApp Billing/, /AI Costs/, /Plans/, /Finance Settings/]) {
       expect(within(nav).getByRole('link', { name: label })).toBeTruthy();
     }
     expect(screen.queryByRole('tab')).toBeNull();
-    expect(within(nav).getAllByRole('link')).toHaveLength(7);
+    expect(within(nav).getAllByRole('link')).toHaveLength(8);
     expect(within(nav).queryByRole('link', { name: /Legacy/ })).toBeNull();
     expect(within(nav).getByRole('link', { name: /Restaurants/ }).getAttribute('aria-current')).toBe('page');
 
