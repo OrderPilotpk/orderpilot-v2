@@ -117,12 +117,12 @@ class MonthlyApprovalTest extends TestCase
             $this->footprint($business)
         );
         $row = BusinessCommercialModel::where('business_id', $business->id)->firstOrFail();
-        $this->assertSame([1, 'monthly_subscription', 'onboarding_approval', (string) $this->superAdmin->id], [$row->sequence, $row->model, $row->source, $row->set_by_id]);
+        $this->assertSame([1, 'monthly_subscription', 'onboarding', (string) $this->superAdmin->id], [$row->sequence, $row->model, $row->source, $row->set_by_id]);
         $subscription = BusinessSubscription::where('business_id', $business->id)->firstOrFail();
         $this->assertSame([$version->id, $version->plan_id], [$subscription->plan_version_id, $subscription->plan_id]);
         $this->assertSame($fresh->trial_ends_at->toIso8601String(), $subscription->trial_ends_at->toIso8601String());
         $this->assertTrue(app(BillingModeService::class)->isMonthly((string) $business->id));
-        $this->assertSame('onboarding_approval', TestMonthlyEnrollment::$calls[0]['source']);
+        $this->assertSame('onboarding', TestMonthlyEnrollment::$calls[0]['source']);
 
         $consent = BusinessSignupPricingConsent::where('business_id', $business->id)->firstOrFail();
         $this->assertSame([$version->id, false], [$consent->confirmed_plan_version_id, $consent->reconsent_required]);

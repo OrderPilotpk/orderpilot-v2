@@ -1,0 +1,25 @@
+{
+  "backend": "real Laravel + disposable SQLite, no interception",
+  "steps": [
+    {
+      "step": "add-on blocker",
+      "result": "pass",
+      "detail": "PAYG restaurant with a running purchased add-on: the switch is disabled and the blocker names the feature and the end date."
+    },
+    {
+      "step": "immediate switch",
+      "result": "pass",
+      "detail": "PAYG to monthly with a reason: current model and history updated, wallet and orders untouched."
+    },
+    {
+      "step": "schedule and cancel",
+      "result": "pass",
+      "detail": "Monthly to PAYG scheduled at the paid boundary (renewal skip explained); cancelling it re-enables switching."
+    },
+    {
+      "step": "access",
+      "result": "pass",
+      "detail": "History is readable by the SuperAdmin; an anonymous caller is refused."
+    }
+  ]
+}

@@ -38,6 +38,7 @@ final class SubscriptionNoticeStaleness
             E::CANCELLED => ($subscription->cancelled_at !== null || $subscription->cancel_at_period_end) ? null : 'cancellation_withdrawn',
             E::PLAN_CHANGE_SCHEDULED => self::planChangeScheduled($subscription, $entityId, $facts),
             E::PLAN_CHANGE_CANCELLED => (string) $subscription->scheduled_plan_version_id === $entityId ? 'rescheduled' : null,
+            E::MODEL_TRANSITION_BLOCKED => \App\Models\BusinessCommercialModelTransition::query()->whereKey($entityId)->where('business_id', $businessId)->whereIn('status', [\App\Models\BusinessCommercialModelTransition::STATUS_BLOCKED, \App\Models\BusinessCommercialModelTransition::STATUS_FAILED])->exists() ? null : 'transition_resolved',
             default => 'unknown_kind',
         };
     }

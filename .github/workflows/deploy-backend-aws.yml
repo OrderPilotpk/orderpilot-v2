@@ -30,7 +30,7 @@ name: Deploy Backend to AWS ECS Fargate
 #   - PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE       : off | observe | enforce  (default off)
 #   - PROD_COMMERCIAL_MONTHLY_ONBOARDING_ENABLED  : true | false  (default false; monthly billing, five independent controls, none read yet by Phase 1)
 #   - PROD_COMMERCIAL_MONTHLY_PLAN_PUBLICATION_ENABLED : true | false  (default false)
-#   - PROD_COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED : true | false  (default false)
+#   - PROD_COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED : true | false  (default false; Phase 4: SuperAdmin PAYG<->monthly switch/schedule/retry and the commercial:execute-transitions job, which also needs servicing)
 #   - PROD_COMMERCIAL_MONTHLY_SERVICING_ENABLED   : true | false  (default false)
 #   - PROD_COMMERCIAL_MONTHLY_NOTICES_MODE        : off | observe | on  (default off)
 #   - PROD_COMMERCIAL_ACCESS_GRACE_HOURS          : whole hours 1..720  (no default: unset)

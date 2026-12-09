@@ -94,36 +94,28 @@ class ControlGuardsTest extends TestCase
         $this->assertSame(array_fill_keys(array_keys($detail['actions']), false), $detail['actions']);
     }
 
-    public function test_the_default_guard_reads_the_transitions_table_only_when_it_exists(): void
+    public function test_the_default_guard_uses_the_transition_features_definition_of_pending(): void
     {
         $guard = app(TableBackedPendingTransitionGuard::class);
         $business = $this->monthlyBusiness();
-        $this->assertFalse(Schema::hasTable('business_commercial_model_transitions'));
-        $this->assertFalse($guard->hasPending($business->id), 'no table: nothing can be pending');
-
-        Schema::create('business_commercial_model_transitions', function ($table) {
-            $table->uuid('id')->primary();
-            $table->uuid('business_id');
-            $table->string('status');
-        });
-        try {
-            $this->assertFalse($guard->hasPending($business->id));
-            foreach (['executed', 'cancelled', 'superseded'] as $closed) {
-                DB::table('business_commercial_model_transitions')->insert(['id' => (string) Str::uuid(), 'business_id' => $business->id, 'status' => $closed]);
-            }
-            DB::table('business_commercial_model_transitions')->insert(['id' => (string) Str::uuid(), 'business_id' => (string) Str::uuid(), 'status' => 'scheduled']);
-            $this->assertFalse($guard->hasPending($business->id), 'closed rows and other restaurants do not count');
-            foreach (['scheduled', 'blocked'] as $holding) {
-                DB::table('business_commercial_model_transitions')->where('business_id', $business->id)->delete();
-                DB::table('business_commercial_model_transitions')->insert(['id' => (string) Str::uuid(), 'business_id' => $business->id, 'status' => $holding]);
-                $this->assertTrue($guard->hasPending($business->id), $holding);
-            }
-            // the real wiring: the endpoint is refused through the container's default guard
-            $this->actingAs($this->superAdmin())->postJson($this->url($business), ['plan_version_id' => $this->publishedVersion()->id, 'reason' => 'while blocked'])
-                ->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_MODEL_TRANSITION_PENDING');
-        } finally {
-            Schema::drop('business_commercial_model_transitions');
+        $this->assertFalse($guard->hasPending($business->id));
+        $row = fn (string $businessId, string $status) => DB::table('business_commercial_model_transitions')->insert([
+            'id' => (string) Str::uuid(), 'business_id' => $businessId, 'status' => $status, 'kind' => 'scheduled', 'from_model' => 'monthly_subscription',
+            'to_model' => 'prepaid_payg', 'reason' => 'x', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        foreach (['executed', 'cancelled', 'superseded'] as $closed) {
+            $row($business->id, $closed);
         }
+        $row((string) Str::uuid(), 'scheduled');
+        $this->assertFalse($guard->hasPending($business->id), 'closed rows and other restaurants do not count');
+        foreach (['scheduled', 'blocked', 'failed'] as $holding) {
+            DB::table('business_commercial_model_transitions')->where('business_id', $business->id)->delete();
+            $row($business->id, $holding);
+            $this->assertTrue($guard->hasPending($business->id), $holding);
+        }
+        // the real wiring: the endpoint is refused through the container's default guard
+        $this->actingAs($this->superAdmin())->postJson($this->url($business), ['plan_version_id' => $this->publishedVersion()->id, 'reason' => 'while failed'])
+            ->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_MODEL_TRANSITION_PENDING');
     }
 
     public function test_payg_and_legacy_restaurants_have_no_subscription_to_control_and_nothing_changes(): void

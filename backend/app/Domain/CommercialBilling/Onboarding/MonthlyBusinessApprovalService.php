@@ -107,14 +107,8 @@ final class MonthlyBusinessApprovalService
             }
             $business->save();
 
-            $sequence = (int) BusinessCommercialModel::query()->where('business_id', $business->id)->max('sequence') + 1;
-            BusinessCommercialModel::query()->create([
-                'business_id' => $business->id, 'sequence' => $sequence, 'model' => BusinessCommercialModel::MODEL_MONTHLY,
-                'effective_from' => $approvedAt, 'source' => 'onboarding_approval', 'set_by_id' => $actorId,
-                'reason' => $reason !== '' ? mb_substr($reason, 0, 500) : 'Monthly onboarding approval',
-            ]);
-
-            $subscription = $this->enrollment->enroll($business->fresh(), $version, $actorId, $reason !== '' ? $reason : 'Monthly onboarding approval', 'onboarding_approval', CarbonImmutable::instance($approvedAt));
+            // The model history row is appended by the enrollment service itself (one place writes it: MonthlyEnrollmentService).
+            $subscription = $this->enrollment->enroll($business->fresh(), $version, $actorId, $reason !== '' ? $reason : 'Monthly onboarding approval', 'onboarding', CarbonImmutable::instance($approvedAt));
 
             if ($consent !== null) {
                 $consent->forceFill(['confirmed_plan_version_id' => $version->id, 'reconsent_required' => $reconsent, 'confirmed_at' => $approvedAt])->save();

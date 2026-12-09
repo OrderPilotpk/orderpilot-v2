@@ -41,6 +41,7 @@ import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../ho
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
 import { BusinessSubscriptionCard } from '../finance/subscriptions/BusinessSubscriptionCard';
+import { BillingModePanel } from '../finance/transitions/BillingModePanel';
 import { restaurantProfilePath } from '../finance/financeRoutes';
 import { ApproveBusinessDialog, useMonthlyOnboardingEnabled } from '../onboarding/ApproveBusinessDialog';
 
@@ -1341,6 +1342,8 @@ export function Business360DetailPage() {
               </div>
             </div>
           </div>
+
+          {business?.id && <BillingModePanel businessId={business.id} />}
 
           {/* Monthly restaurants only (the card asks the controls API and renders nothing for PAYG and legacy restaurants). */}
           {apiDetail && business?.id && (

@@ -3,15 +3,14 @@
 namespace Tests\Support;
 
 use App\Domain\CommercialBilling\Onboarding\MonthlyEnrollment;
-use App\Domain\CommercialBilling\Subscriptions\SubscriptionService;
 use App\Models\Business;
 use App\Models\BusinessSubscription;
 use App\Models\SubscriptionPlanVersion;
 use Carbon\CarbonImmutable;
 
 /**
- * Test-only stand-in for P4a's MonthlyEnrollmentService (same signature, behind the MonthlyEnrollment seam). It starts the subscription
- * through the existing SubscriptionService::start, like the real enrolment does. `failWith` makes it throw, to prove the approval rolls back.
+ * Test-only decorator of the REAL MonthlyEnrollmentService (behind the MonthlyEnrollment seam): it records calls and can inject a failure,
+ * otherwise it forwards to the real service (history row, subscription, audit). `failWith` makes it throw, to prove the approval rolls back.
  */
 final class TestMonthlyEnrollment implements MonthlyEnrollment
 {
@@ -33,6 +32,6 @@ final class TestMonthlyEnrollment implements MonthlyEnrollment
             throw self::$failWith;
         }
 
-        return app(SubscriptionService::class)->start($business, $version, $now, $actorId);
+        return app(\App\Domain\CommercialBilling\Subscriptions\MonthlyEnrollmentService::class)->enroll($business, $version, $actorId, $reason, $source, $now);
     }
 }

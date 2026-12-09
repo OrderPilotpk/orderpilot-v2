@@ -48,7 +48,8 @@ class MonthlyRouteSecurityTest extends TestCase
         // Gate enforced inside the controller (refusal envelope), not as route middleware:
         ['admin_mutation', '#^superadmin/subscription-billing/(invoices/\{invoice\}/void|businesses/\{business\}/(reactivation-invoice|feature-grants))#', '#^(POST|PUT|PATCH|DELETE)$#', ['gate' => false]],
         ['admin_mutation', '#^superadmin/commercial-billing/subscription-plans#', '#^(POST|PUT|PATCH|DELETE)$#', ['gate' => false]], // plan publication has its own control
-        ['admin_mutation', '#^superadmin/(subscription-billing|billing-model)(/|$)#', '#^(POST|PUT|PATCH|DELETE)$#', []],
+        ['admin_mutation', '#^superadmin/billing-model(/|$)#', '#^(POST|PUT|PATCH|DELETE)$#', ['gate' => false]], // gated by its own control `transitions_enabled` in the service (cancel is intentionally never gated: an operator can always back out); proven in TransitionApi/ImmediateSwitch tests
+        ['admin_mutation', '#^superadmin/subscription-billing(/|$)#', '#^(POST|PUT|PATCH|DELETE)$#', []],
         ['admin_mutation', '#^superadmin/businesses/\{[a-z_]+\}/(anonymise|purge)$#', '#^(POST|PUT|PATCH|DELETE)$#', ['gate' => false]],
     ];
 
