@@ -95,7 +95,9 @@ class AiBillingController
     {
         $data = $request->validate(['date_from' => 'nullable|date', 'date_to' => 'nullable|date|after:date_from']);
         $from = isset($data['date_from']) ? Carbon::parse($data['date_from']) : now()->subDays(30);
-        $to = isset($data['date_to']) ? Carbon::parse($data['date_to']) : now();
+        // created_at is stored, and query bindings are formatted, at whole-second precision. The window end is exclusive, so a
+        // default end of now() would drop every call recorded in the current second; use the end of the current second instead.
+        $to = isset($data['date_to']) ? Carbon::parse($data['date_to']) : now()->startOfSecond()->addSecond();
         $calls = AiProviderCall::withoutGlobalScopes()->where('created_at', '>=', $from)->where('created_at', '<', $to);
         $totals = (clone $calls)->selectRaw('COUNT(*) as calls, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as successful, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as failed, COALESCE(SUM(input_tokens),0) as input_tokens, COALESCE(SUM(output_tokens),0) as output_tokens, COALESCE(SUM(thinking_tokens),0) as thinking_tokens, COALESCE(SUM(cached_input_tokens),0) as cached_tokens, COALESCE(SUM(audio_input_tokens),0) as audio_tokens, SUM(CASE WHEN attempt_index > 1 THEN 1 ELSE 0 END) as fallbacks', [AiProviderCall::STATUS_SUCCESS, AiProviderCall::STATUS_FAILED])->first();
         $costSelect = (clone $calls)
