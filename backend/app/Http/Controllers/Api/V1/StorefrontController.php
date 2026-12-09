@@ -149,6 +149,7 @@ class StorefrontController extends Controller
         // is never paused by an empty wallet. The guest only ever sees "paused", never why.
         $payg = app(BusinessAccessPolicy::class);
         $tableQrOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_TABLE_QR, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_TABLE_QR));
+        $tableQrOpen = $tableQrOpen && ! $payg->monthlyNewOrdersStopped($business);   // a lapsed monthly subscription pauses new table orders (open sessions can still settle)
         $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB))
             && $business->hasFeature('web_ordering');
         $restaurant['onlineOrdering'] = [

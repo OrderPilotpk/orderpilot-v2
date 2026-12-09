@@ -98,6 +98,24 @@ class BusinessAccessPolicy
         return $this->isMonthly($business) ? app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader::class)->statusFor($business) : null;
     }
 
+    /** Premium features whose stored history stays readable (never writable) after a monthly subscription ends (spec §10.3). */
+    public const HISTORY_READ_FEATURES = ['analytics', 'knowledge_faqs'];
+
+    /**
+     * Whether an expired or cancelled monthly restaurant may still READ the stored data of a premium feature its last plan included
+     * (analytics history, knowledge sources). Writes and every AI use of that data stay refused by the entitlement.
+     */
+    public function monthlyHistoryReadable(Business $business, string $feature): bool
+    {
+        $status = $this->subscriptionStatus($business);
+        if ($status === null || ! $status->inactive() || ! in_array($feature, self::HISTORY_READ_FEATURES, true) || ! $this->isOperational($business)) {
+            return false;
+        }
+        $features = \App\Models\SubscriptionPlanVersion::query()->whereKey($status->entitledVersionId)->value('features');
+
+        return in_array($feature, (array) (is_string($features) ? json_decode($features, true) : $features), true);
+    }
+
     /**
      * Spec §10.3: an expired or cancelled monthly subscription stops NEW orders on every channel, including manual dashboard orders.
      * Never true for PAYG, legacy weekly, a monthly restaurant without a subscription, or any order that was already accepted.
