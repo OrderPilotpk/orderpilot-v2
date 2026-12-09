@@ -41,7 +41,9 @@ import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../ho
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
 import { BusinessSubscriptionCard } from '../finance/subscriptions/BusinessSubscriptionCard';
+import { BillingModePanel } from '../finance/transitions/BillingModePanel';
 import { restaurantProfilePath } from '../finance/financeRoutes';
+import { ApproveBusinessDialog, useMonthlyOnboardingEnabled } from '../onboarding/ApproveBusinessDialog';
 
 const CANONICAL_TABS = [
   'overview',
@@ -150,10 +152,14 @@ export function Business360DetailPage() {
   const [pendingOverride, setPendingOverride] = useState<{ featureKey: string; featureName: string; override: boolean } | null>(null);
   const [overrideError, setOverrideError] = useState<PlanErrorInfo | null>(null);
   const [overrideSaving, setOverrideSaving] = useState(false);
+  const monthlyOnboardingOn = useMonthlyOnboardingEnabled();
+  const [approveDialogOpen, setApproveDialogOpen] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
 
   const {
     toggleStatus,
     approveBusiness,
+    isApprovingBusiness,
     sendPasswordReset,
     toggleAi,
     updateFeatureOverride,
@@ -348,11 +354,11 @@ export function Business360DetailPage() {
     return [];
   }, [apiDetail]);
 
-  const handleDeleteConfirm = async (id: string) => {
+  const handleDeleteConfirm = async (id: string, reason?: string) => {
     if (!deleteModalTarget) return;
     try {
       if (deleteModalTarget === 'purge') {
-        await purgeBusiness(id);
+        await purgeBusiness({ id, reason: reason ?? '' });
       } else {
         await archiveBusiness(id);
       }
@@ -527,6 +533,11 @@ export function Business360DetailPage() {
         business={business}
         onSuspendClick={() => setIsSuspendModalOpen(true)}
         onApproveClick={async () => {
+          if (business?.id && monthlyOnboardingOn) {
+            setApproveError(null);
+            setApproveDialogOpen(true);
+            return;
+          }
           if (business?.id) {
             try {
               await approveBusiness({ id: business.id });
@@ -538,6 +549,23 @@ export function Business360DetailPage() {
         }}
         onArchiveClick={() => setDeleteModalTarget('archive')}
         onPurgeClick={() => setDeleteModalTarget('purge')}
+      />
+
+      <ApproveBusinessDialog
+        business={approveDialogOpen && business?.id ? { id: business.id, name: business.name } : null}
+        pending={isApprovingBusiness}
+        error={approveError}
+        onCancel={() => { setApproveDialogOpen(false); setApproveError(null); }}
+        onConfirm={async (input) => {
+          if (!business?.id) return;
+          try {
+            await approveBusiness({ id: business.id, plan_id: 'business', ...input });
+            setApproveDialogOpen(false);
+            setApproveError(null);
+          } catch (err: any) {
+            setApproveError(err?.message || 'The business could not be approved.');
+          }
+        }}
       />
 
       {/* Trial Expired Warning Banner */}
@@ -1315,8 +1343,11 @@ export function Business360DetailPage() {
             </div>
           </div>
 
-          {apiDetail?.plan_access?.monthly_subscription && business?.id && (
-            <BusinessSubscriptionCard businessId={business.id} subscription={apiDetail.plan_access.monthly_subscription} />
+          {business?.id && <BillingModePanel businessId={business.id} />}
+
+          {/* Monthly restaurants only (the card asks the controls API and renders nothing for PAYG and legacy restaurants). */}
+          {apiDetail && business?.id && (
+            <BusinessSubscriptionCard businessId={business.id} subscription={apiDetail.plan_access?.monthly_subscription ?? null} />
           )}
 
           {/* Which WhatsApp assistant answers this restaurant (the 'ai_kernel' switch) */}

@@ -163,7 +163,7 @@ export function useSuperAdminMutations() {
   });
 
   const approveBusinessMutation = useMutation({
-    mutationFn: (params: { id: string; plan_id?: string; trial_days?: number }) =>
+    mutationFn: (params: { id: string; plan_id?: string; trial_days?: number; commercial_model?: 'monthly_subscription' | 'payg'; plan_version_id?: string; reason?: string; reconsent_required?: boolean }) =>
       superAdminApi.approveBusiness(params.id, params),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
@@ -219,7 +219,7 @@ export function useSuperAdminMutations() {
   });
 
   const purgeBusinessMutation = useMutation({
-    mutationFn: (id: string) => superAdminApi.purgeBusiness(id),
+    mutationFn: ({ id, reason }: { id: string; reason: string }) => superAdminApi.purgeBusiness(id, reason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });

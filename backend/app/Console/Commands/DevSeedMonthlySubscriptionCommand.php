@@ -6,6 +6,7 @@ use App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceServi
 use App\Domain\CommercialBilling\Subscriptions\Payments\SubscriptionPaymentService;
 use App\Domain\CommercialBilling\Subscriptions\SubscriptionService;
 use App\Models\Business;
+use App\Models\BusinessSubscription;
 use App\Models\BusinessCommercialModel;
 use App\Models\BusinessMember;
 use App\Models\CommercialReceivingAccount;
@@ -54,15 +55,23 @@ class DevSeedMonthlySubscriptionCommand extends Command
             'active' => [0, 25, true, 37],
             'grace' => [1, 1, false, 5],
             'expired' => [3, 0, false, 0],
+            // Phase 4 UI consistency: a restaurant whose subscription an operator cancelled (after one paid period).
+            'cancelled' => [0, 10, false, 0],
         ] as $scenario => [$months, $days, $rejectFirst, $aiUsed]) {
-            $this->seedScenario($scenario, $tag, $password, $version, $admin, $months, $days, $rejectFirst, $aiUsed);
+            $business = $this->seedScenario($scenario, $tag, $password, $version, $admin, $months, $days, $rejectFirst, $aiUsed);
+            if ($scenario === 'cancelled') {
+                $current = BusinessSubscription::query()->where('business_id', $business->id)->firstOrFail();
+                app(SubscriptionService::class)->cancelImmediately((string) $current->id, 'Seeded cancelled restaurant for the shell journey.', (string) $admin->id);
+            }
         }
+        $this->seedTrial($tag, $password, $version);
+        $this->seedPayg($tag, $password);
         Carbon::setTestNow();
 
         return self::SUCCESS;
     }
 
-    private function seedScenario(string $scenario, string $tag, string $password, SubscriptionPlanVersion $version, User $admin, int $months, int $days, bool $rejectFirst, int $aiUsed): void
+    private function seedScenario(string $scenario, string $tag, string $password, SubscriptionPlanVersion $version, User $admin, int $months, int $days, bool $rejectFirst, int $aiUsed): Business
     {
         $now = CarbonImmutable::now('UTC');
         $startedAt = $now->subMonthsNoOverflow($months)->subDays($days);
@@ -113,6 +122,39 @@ class DevSeedMonthlySubscriptionCommand extends Command
             DB::table('ai_daily_usage_counters')->updateOrInsert(['business_id' => $business->id, 'local_date' => $localDate], ['runs' => $aiUsed, 'created_at' => now(), 'updated_at' => now()]);
         }
         $this->info("Seeded {$scenario}: owner-{$scenario}-{$tag}@example.test / manager-{$scenario}-{$tag}@example.test (business {$business->id})");
+
+        return $business;
+    }
+
+    /** A monthly restaurant inside its free trial: the subscription exists, nothing is paid yet, the trial ends in ten days. */
+    private function seedTrial(string $tag, string $password, SubscriptionPlanVersion $version): void
+    {
+        $now = CarbonImmutable::now('UTC');
+        $business = Business::create([
+            'name' => 'E2E Trial Kitchen', 'slug' => "e2e-{$tag}-trial-".Str::lower(Str::random(5)), 'type' => 'restaurant', 'phone' => '+923001234567',
+            'currency' => 'PKR', 'timezone' => 'Asia/Karachi', 'is_active' => true, 'approval_status' => 'approved',
+            'trial_started_at' => $now->subDays(4), 'trial_ends_at' => $now->addDays(10),
+        ]);
+        BusinessCommercialModel::query()->create(['business_id' => $business->id, 'sequence' => 1, 'model' => BusinessCommercialModel::MODEL_MONTHLY, 'effective_from' => $now->subDays(4), 'source' => 'dev_seed']);
+        $owner = $this->makeUser('Owner trial', "owner-trial-{$tag}@example.test", $password);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        app(SubscriptionService::class)->start($business->fresh(), $version, CarbonImmutable::now());
+        $this->info("Seeded trial: owner-trial-{$tag}@example.test (business {$business->id})");
+    }
+
+    /** A pay-as-you-go restaurant (no subscription), to prove the PAYG shell is unchanged next to the monthly ones. */
+    private function seedPayg(string $tag, string $password): void
+    {
+        $now = CarbonImmutable::now('UTC');
+        $business = Business::create([
+            'name' => 'E2E Payg Kitchen', 'slug' => "e2e-{$tag}-payg-".Str::lower(Str::random(5)), 'type' => 'restaurant', 'phone' => '+923001234567',
+            'currency' => 'PKR', 'timezone' => 'Asia/Karachi', 'is_active' => true, 'approval_status' => 'approved',
+            'trial_started_at' => $now->subDays(40), 'trial_ends_at' => $now->subDays(26),
+        ]);
+        BusinessCommercialModel::query()->create(['business_id' => $business->id, 'sequence' => 1, 'model' => BusinessCommercialModel::MODEL_PAYG, 'effective_from' => $now->subYears(1), 'source' => 'dev_seed']);
+        $owner = $this->makeUser('Owner payg', "owner-payg-{$tag}@example.test", $password);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $this->info("Seeded payg: owner-payg-{$tag}@example.test (business {$business->id})");
     }
 
     private function makeUser(string $name, string $email, string $password, bool $superadmin = false): User

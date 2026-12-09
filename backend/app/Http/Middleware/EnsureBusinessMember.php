@@ -39,6 +39,15 @@ class EnsureBusinessMember
             ->where('is_active', true)
             ->first();
 
+        // A SuperAdmin acts inside any tenant (support); that power needs the same second factor as the SuperAdmin area (P4d).
+        if (! $member && $user->superAdminNeedsTwoFactorSetup()) {
+            return ApiResponse::error(
+                'TWO_FACTOR_SETUP_REQUIRED',
+                'Set up two-factor sign-in (authenticator app) to act inside a restaurant workspace.',
+                403
+            );
+        }
+
         if (! $member && ! $user->isSuperAdmin()) {
             return ApiResponse::error(
                 'FORBIDDEN_WORKSPACE',

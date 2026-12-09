@@ -66,6 +66,9 @@ Route::prefix('v1')->group(function () {
     // Monthly billing Phase 2: the published public plans (read-only; revision ETag; not wired into signup or any site yet).
     Route::get('public/subscription-plans', [\App\Http\Controllers\Api\V1\PublicSubscriptionPlanController::class, 'index'])->middleware('throttle:60,1');
 
+    // Monthly onboarding (Phase 4): the public switch the sign-up page reads. false everywhere until the rollout control is turned on.
+    Route::get('public/onboarding-config', [\App\Http\Controllers\Api\V1\MonthlyOnboardingController::class, 'config'])->middleware('throttle:60,1');
+
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
@@ -142,13 +145,15 @@ Route::prefix('v1')->group(function () {
             Route::get('businesses', [SuperAdminController::class, 'businesses']);
             Route::post('businesses', [SuperAdminController::class, 'storeBusiness']);
             Route::get('businesses/{id}', [SuperAdminController::class, 'showBusiness']);
+            Route::get('businesses/{id}/approval-context', [\App\Http\Controllers\Api\V1\MonthlyOnboardingController::class, 'approvalContext'])->whereUuid('id');
             Route::post('businesses/{id}/approve', [SuperAdminController::class, 'approveBusiness']);
             Route::post('businesses/{id}/reject', [SuperAdminController::class, 'rejectBusiness']);
             Route::post('businesses/{id}/toggle-status', [SuperAdminController::class, 'toggleBusinessStatus']);
             Route::post('businesses/{id}/toggle-ai', [SuperAdminController::class, 'toggleBusinessAi']);
             Route::delete('businesses/{id}', [SuperAdminController::class, 'destroyBusiness']);
             Route::post('businesses/{id}/restore', [SuperAdminController::class, 'restoreBusiness']);
-            Route::delete('businesses/{id}/purge', [SuperAdminController::class, 'purgeBusiness']);
+            Route::delete('businesses/{id}/purge', [SuperAdminController::class, 'purgeBusiness'])->middleware('throttle:10,1');
+            Route::post('businesses/{id}/anonymise', [SuperAdminController::class, 'anonymiseBusiness'])->middleware('throttle:10,1');
             Route::post('businesses/{id}/impersonate', [SuperAdminController::class, 'impersonateToken']);
             Route::post('businesses/{id}/whatsapp/disconnect', [SuperAdminController::class, 'disconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);
@@ -177,6 +182,19 @@ Route::prefix('v1')->group(function () {
                 Route::get('invoices/{invoice}/pdf', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'pdf'])->whereUuid('invoice');
                 Route::post('invoices/{invoice}/void', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'void'])->whereUuid('invoice')->middleware('throttle:30,1');
                 Route::post('businesses/{business}/reactivation-invoice', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'reactivation'])->whereUuid('business')->middleware('throttle:30,1');
+            });
+
+            // Monthly billing Phase 4: billing-model transitions PAYG <-> monthly (SuperAdmin only; mutations need COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED, reads always work).
+            Route::prefix('billing-model')->group(function () {
+                $c = \App\Http\Controllers\Api\V1\SuperAdminBillingModelController::class;
+                Route::get('transitions', [$c, 'index']);
+                Route::get('businesses/{business}/readiness', [$c, 'readiness'])->whereUuid('business');
+                Route::get('businesses/{business}/history', [$c, 'history'])->whereUuid('business');
+                Route::post('businesses/{business}/switch', [$c, 'switch'])->whereUuid('business')->middleware('throttle:20,1');
+                Route::post('businesses/{business}/transitions', [$c, 'schedule'])->whereUuid('business')->middleware('throttle:20,1');
+                Route::post('transitions/{transition}/cancel', [$c, 'cancel'])->whereUuid('transition')->middleware('throttle:30,1');
+                Route::post('transitions/{transition}/reschedule', [$c, 'reschedule'])->whereUuid('transition')->middleware('throttle:20,1');
+                Route::post('transitions/{transition}/retry', [$c, 'retry'])->whereUuid('transition')->middleware('throttle:20,1');
             });
 
             // Commercial Billing is separate from internal AI & Platform Costs.

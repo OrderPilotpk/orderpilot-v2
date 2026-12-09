@@ -181,6 +181,12 @@ final class BillingModeService
         return $this->isEligibleAsNewBusiness($business) ? $this->markNewBusinessPrepaid($business, $actorId) : null;
     }
 
+    /** Whether the restaurant has any billing-mode row (history of a past PAYG assignment), whatever its effective date. */
+    public function hasModeRow(string $businessId): bool
+    {
+        return BusinessBillingMode::query()->where('business_id', $businessId)->exists();
+    }
+
     public function hasBillingHistory(string $businessId): bool
     {
         return BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $businessId)->exists()
@@ -283,7 +289,7 @@ final class BillingModeService
     }
 
     /** Starts the restaurant's PAYG pricing now (superseding its weekly version, or creating one when it has none). */
-    private function establishPaygPricing(Business $business, string $choice, string $actorId): BusinessBillingPricingVersion
+    public function establishPaygPricing(Business $business, string $choice, string $actorId): BusinessBillingPricingVersion
     {
         $pricing = app(CommercialPricingVersionService::class);
         $resolver = app(PaygPricingResolver::class);

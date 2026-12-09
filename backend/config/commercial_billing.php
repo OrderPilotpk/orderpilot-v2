@@ -96,12 +96,23 @@ return [
     | each read exactly one control; turning onboarding, plan publication or transitions off must never stop servicing of existing
     | monthly customers (renewal, payment submission and verification, entitlements), which only `servicing_enabled` governs.
     */
+    // The version of the pricing-consent text an applicant accepts at sign-up. Bump it when the wording changes.
+    'monthly_pricing_terms_version' => (string) env('COMMERCIAL_MONTHLY_PRICING_TERMS_VERSION', 'monthly-pricing-2026-12'),
+
     'monthly' => [
         'onboarding_enabled' => (bool) env('COMMERCIAL_MONTHLY_ONBOARDING_ENABLED', false),
         'plan_publication_enabled' => (bool) env('COMMERCIAL_MONTHLY_PLAN_PUBLICATION_ENABLED', false),
         'transitions_enabled' => (bool) env('COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED', false),
         'servicing_enabled' => (bool) env('COMMERCIAL_MONTHLY_SERVICING_ENABLED', false),
         'notices_mode' => in_array(env('COMMERCIAL_MONTHLY_NOTICES_MODE', 'off'), ['off', 'observe', 'on'], true) ? env('COMMERCIAL_MONTHLY_NOTICES_MODE', 'off') : 'off',
+    ],
+
+    /*
+    | Billing-model transitions (monthly billing Phase 4). Only read when `monthly.transitions_enabled` is on. An order completed
+    | less than this many seconds ago that has no settled fee record yet blocks a switch (the billing job has not processed it).
+    */
+    'transitions' => [
+        'recent_completion_seconds' => (int) env('COMMERCIAL_TRANSITION_RECENT_COMPLETION_SECONDS', 900),
     ],
 
     /*

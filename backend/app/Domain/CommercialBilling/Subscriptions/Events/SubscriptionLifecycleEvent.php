@@ -35,6 +35,9 @@ final class SubscriptionLifecycleEvent
 
     public const PLAN_CHANGE_CANCELLED = 'subscription_plan_change_cancelled';
 
+    /** SuperAdmin notice (Phase 4): a scheduled billing-model transition could not run and needs a decision. Entity id = the transition. */
+    public const MODEL_TRANSITION_BLOCKED = 'billing_model_transition_blocked';
+
     /** @param array<string, mixed> $facts ids and amounts only; never proof paths or secrets */
     public function __construct(
         public readonly string $kind,

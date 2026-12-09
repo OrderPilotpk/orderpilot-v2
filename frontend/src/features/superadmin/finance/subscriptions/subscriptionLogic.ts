@@ -78,6 +78,23 @@ const MESSAGES: Record<string, string> = {
   SUBSCRIPTION_NOT_MONTHLY: 'Feature grants apply to monthly restaurants only.',
   SUBSCRIPTION_PAYMENT_PROOF_UNAVAILABLE: 'Payment proof file is unavailable.',
   GRANT_NOT_FOUND: 'This grant no longer exists.',
+  COMMERCIAL_MODEL_TRANSITION_PENDING: 'A billing-model switch is pending for this restaurant. Subscription controls are unavailable until it has run or been cancelled.',
+  SUBSCRIPTION_VERSION_CONFLICT: 'This subscription changed while you were working. The screen has been refreshed; review it and try again.',
+  SUBSCRIPTION_CLOSED: 'The subscription is closed. A closed subscription is never reopened: assign a new subscription instead.',
+  SUBSCRIPTION_ALREADY_CURRENT: 'This restaurant already has a current subscription.',
+  BUSINESS_NOT_APPROVED: 'Only an approved restaurant can be given a subscription.',
+  PLAN_VERSION_NOT_AVAILABLE: 'That plan version is not available (it must be published and its plan not archived).',
+  IDEMPOTENCY_KEY_REUSED: 'This request was already sent with different details. Close the dialog and start again.',
+  IMMEDIATE_CANCELLATION_NOT_CONFIRMED: 'Confirm that coverage will end now.',
+  CANCELLATION_NOT_WITHDRAWABLE: 'Only a cancellation at the end of the period can be withdrawn.',
+  PLAN_CHANGE_ALREADY_SCHEDULED: 'A plan change is already scheduled. Cancel it first.',
+  PLAN_CHANGE_NOT_SCHEDULED: 'No plan change is scheduled.',
+  PLAN_CHANGE_ALREADY_APPLIED: 'An invoice for the new plan version was already issued, so the change can no longer be cancelled.',
+  PLAN_CHANGE_NOTICE_TOO_SHORT: 'The change must take effect at least 30 days from now, unless the customer\'s consent is recorded.',
+  PLAN_CHANGE_TOO_EARLY: 'The change must take effect after the start of every invoice already issued and every period already paid.',
+  PLAN_CHANGE_SAME_VERSION: 'The subscription is already on this plan version.',
+  PLAN_CHANGE_PRICE_CONFIRMATION_MISMATCH: 'The price difference changed since you reviewed it. Review the new prices and confirm again.',
+  SUBSCRIPTION_CANCELLING: 'A cancelling subscription cannot be moved to another plan. Withdraw the cancellation first.',
 };
 
 /** Readable wording for every documented error code. Unknown server text is shown only when no code matches. */
@@ -93,3 +110,16 @@ export function mapSubscriptionError(error: unknown): SubscriptionErrorInfo {
 }
 
 export const exceptionAwaiting = (e: PaymentException): boolean => e.status === 'open' && e.awaiting_second_administrator;
+
+/** "+Rs. 3,000 per month", "-Rs. 3,000 per month" or "no change" for a plan-change price difference. */
+export function priceDeltaLabel(deltaMinor: number): string {
+  if (deltaMinor === 0) return 'no change in price';
+  return `${deltaMinor > 0 ? '+' : '-'}${money(Math.abs(deltaMinor))} per month`;
+}
+
+/** The ISO instant for a date typed in a date field: the start of that day in UTC, so the same text always means the same instant. */
+export const dayToIso = (day: string): string => new Date(`${day}T00:00:00.000Z`).toISOString();
+export const isoToDay = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : '');
+
+/** One Idempotency-Key per opened dialog: a retry of the same submission reuses it, a new dialog gets a new one. */
+export const newIdempotencyKey = (): string => `ui-${(globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`)}`;

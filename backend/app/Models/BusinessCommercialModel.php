@@ -19,11 +19,11 @@ class BusinessCommercialModel extends Model
 
     public const MODELS = [self::MODEL_PAYG, self::MODEL_MONTHLY, self::MODEL_LEGACY_WEEKLY];
 
-    protected $fillable = ['business_id', 'sequence', 'model', 'effective_from', 'source', 'set_by_id', 'reason'];
+    protected $fillable = ['business_id', 'sequence', 'model', 'effective_from', 'source', 'set_by_id', 'reason', 'previous_model', 'readiness_snapshot', 'source_transition_id', 'grace_granted'];
 
     protected function casts(): array
     {
-        return ['effective_from' => 'datetime', 'sequence' => 'integer'];
+        return ['effective_from' => 'datetime', 'sequence' => 'integer', 'readiness_snapshot' => 'array', 'grace_granted' => 'boolean'];
     }
 
     protected static function booted(): void

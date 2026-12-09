@@ -1,0 +1,21 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "owner-off",
+      "result": "pass",
+      "detail": "Pay disabled, \"temporarily unavailable\" notice shown, invoice PDF download still works."
+    },
+    {
+      "step": "admin-off",
+      "result": "pass",
+      "detail": "status.servicing_enabled=false; banner shown; verify/reject/open-exception/cancel/complimentary/schedule/void disabled with the explanation; proof view and invoice list still readable."
+    },
+    {
+      "step": "on-again",
+      "result": "pass",
+      "detail": "After restarting the server with the flag on: Pay, verify, reject, open-exception, cancel, complimentary and void are enabled."
+    }
+  ]
+}

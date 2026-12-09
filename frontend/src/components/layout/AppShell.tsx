@@ -9,6 +9,8 @@ import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
 import { OrderAlertCenter } from '../../features/alerts/OrderAlertCenter';
 import { WhatsAppReconnectBanner } from './WhatsAppReconnectBanner';
 import { MetaPaymentBanner } from './MetaPaymentBanner';
+import { MonthlySubscriptionBanner } from './MonthlySubscriptionShell';
+import { isMonthlyAccess } from '../../lib/monthlyShell';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useUIStore } from '../../store/ui.store';
 import { getVerticalConfig } from '../../verticals/registry';
@@ -60,6 +62,8 @@ export function AppShell() {
   const { subscription } = useSubscription();
   const { access } = useAccessStatus();
   const isPrepaid = access?.billing_mode === 'prepaid';
+  // A monthly restaurant gets the subscription banner below and never the legacy plan banner or any wallet banner.
+  const isMonthly = isMonthlyAccess(access);
   // A prepaid restaurant whose trial ended and whose wallet cannot cover an order: the bot is paused until funds are added.
   // Not shown when the owner switched AI off, or the plan has no AI, because a top-up alone would not turn it on.
   // Phase 8: ANY reported reason other than the wallet (owner switch, OrderPilot switch-off, unreadable pricing, plan) means a
@@ -90,7 +94,7 @@ export function AppShell() {
   const cleanPath = normalizeAppPath(location.pathname);
   const config = getVerticalConfig(currentWorkspace.vertical);
   const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
-  const mobileTitle = resolvePageTitle(cleanPath, config, firstName);
+  const mobileTitle = resolvePageTitle(cleanPath, config, firstName, access);
   const isPrimaryMobileTab = isPrimaryMobileTabPath(cleanPath, config.navItems, currentUser?.role);
 
   const showMobileDateFilter =
@@ -196,7 +200,8 @@ export function AppShell() {
             )}
           </div>
         )}
-        {subscription && !isPrepaid && (subscription.status === 'grace_period' || subscription.status === 'expired') && !isImpersonating && (
+        {isMonthly && !isImpersonating && <MonthlySubscriptionBanner />}
+        {subscription && !isPrepaid && !isMonthly && (subscription.status === 'grace_period' || subscription.status === 'expired') && !isImpersonating && (
           <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-sm text-ink ${
             subscription.status === 'expired' ? 'border-danger/30 bg-danger-soft' : 'border-warning/30 bg-warning-soft'
           }`}>

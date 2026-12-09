@@ -22,7 +22,7 @@ final class SubscriptionNoticeAudience
 
     public static function forKind(string $kind): string
     {
-        return $kind === E::PAYMENT_SUBMITTED ? self::SUPERADMIN : self::CUSTOMER;
+        return in_array($kind, [E::PAYMENT_SUBMITTED, E::MODEL_TRANSITION_BLOCKED], true) ? self::SUPERADMIN : self::CUSTOMER;
     }
 
     /** @return array{version: int, resolved_at: string, recipients: list<array<string, mixed>>} */

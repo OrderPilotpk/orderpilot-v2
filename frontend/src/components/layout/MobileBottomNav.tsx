@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutGrid, Lock, LogOut, Store, X } from 'lucide-react';
-import { useWorkspaceStore } from '../../store/workspace.store';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
+import { billingNavLabel } from '../../lib/monthlyShell';
 import { useNotificationStore } from '../../store/notification.store';
 import { getVerticalConfig } from '../../verticals/registry';
 import { PREMIUM_FEATURE_BY_PATH, premiumLockFor } from '../../lib/premiumAccess';
@@ -33,6 +34,8 @@ export function MobileBottomNav() {
   );
 
   const config = getVerticalConfig(currentWorkspace.vertical);
+  const access = useWorkspaceStore(selectCurrentAccess);
+  const navLabel = (item: { label: string; href: string }) => billingNavLabel(item.label, item.href, access);
   const accessibleItems = getAccessibleNavItems(config.navItems, currentUser?.role);
   const primaryTabs = getMobilePrimaryTabs(accessibleItems);
   const primaryHrefs = new Set(primaryTabs.map((item) => item.href));
@@ -68,7 +71,7 @@ export function MobileBottomNav() {
         <div className="grid h-16 grid-cols-5 items-stretch px-1">
           {primaryTabs.map((item) => {
             const Icon = navIconMap[item.icon] || Store;
-            const tabLabel = item.href === '/dashboard' ? 'Home' : item.label;
+            const tabLabel = item.href === '/dashboard' ? 'Home' : navLabel(item);
             return (
               <NavLink
                 key={item.href}
@@ -231,7 +234,7 @@ export function MobileBottomNav() {
                         />
                       )}
                     </span>
-                    <span className="text-xs leading-tight">{item.label}</span>
+                    <span className="text-xs leading-tight">{navLabel(item)}</span>
                   </NavLink>
                 );
               })}

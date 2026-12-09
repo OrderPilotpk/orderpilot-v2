@@ -6,6 +6,8 @@ use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\ReferenceClaimLock;
 use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent;
+use App\Domain\CommercialBilling\Transitions\PendingTransitionGuard;
+use App\Domain\CommercialBilling\Transitions\TransitionException;
 use App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService;
 use App\Domain\CommercialBilling\Subscriptions\Payments\ActivationBlocker;
 use App\Domain\CommercialBilling\Subscriptions\Payments\SubscriptionReconciliationService;
@@ -89,6 +91,7 @@ class SubscriptionService
             if ($subscription->cancel_at_period_end || $subscription->cancelled_at !== null) {
                 return $subscription;                                                   // already cancelling or cancelled
             }
+            $this->assertNoPendingTransition((string) $subscription->business_id, 'a cancellation change');
             $covered = $this->appender->coveredUntil($subscription);
             $effective = $covered !== null && $covered->greaterThan($now) ? $covered : $now;       // nothing left to wait for: effective at once
             $attributes = ['cancel_at_period_end' => true, 'cancelled_at' => $effective, 'cancel_reason' => mb_substr($reason, 0, 500)];
@@ -119,6 +122,7 @@ class SubscriptionService
             if ($subscription->cancelled_at !== null && CarbonImmutable::instance($subscription->cancelled_at)->lessThanOrEqualTo($now)) {
                 return $subscription;                                                   // already ended
             }
+            $this->assertNoPendingTransition((string) $subscription->business_id, 'an immediate cancellation');
             $attributes = ['cancel_at_period_end' => false, 'cancelled_at' => $now, 'cancel_reason' => mb_substr($reason, 0, 500)];
             $droppedPlanChange = $this->clearScheduledChange($subscription, $attributes);
             $updated = SubscriptionLocks::mutate($subscription, $attributes);
@@ -136,8 +140,44 @@ class SubscriptionService
     }
 
     /**
+     * Withdraws a cancellation that is still pending (spec A-3). Allowed only while `cancel_at_period_end` is set and the cancellation has not
+     * taken effect: after the effective instant the subscription is closed and a deliberate cancellation is never resurrected (a new
+     * subscription is the answer). An immediate cancellation is final the same way. It restores only what the cancellation took (the three
+     * cancellation columns); a scheduled plan change the cancellation dropped is NOT restored: it must be scheduled again, with its notice.
+     * Idempotent: a subscription that is not cancelling is returned unchanged.
+     */
+    public function uncancel(string $subscriptionId, string $reason, string $actorId, ?int $expectedLockVersion = null, ?CarbonImmutable $now = null): BusinessSubscription
+    {
+        $now ??= CarbonImmutable::now();
+        $this->requireReason($reason);
+
+        return DB::transaction(function () use ($subscriptionId, $reason, $actorId, $expectedLockVersion, $now): BusinessSubscription {
+            [, $subscription] = SubscriptionLocks::lock($subscriptionId);
+            SubscriptionLocks::assertVersion($subscription, $expectedLockVersion);
+            $effective = $subscription->cancelled_at ? CarbonImmutable::instance($subscription->cancelled_at) : null;
+            if ($subscription->current_guard !== BusinessSubscription::GUARD_CURRENT || ($effective !== null && $effective->lessThanOrEqualTo($now))) {
+                throw new SubscriptionException('SUBSCRIPTION_CLOSED', 'The cancellation already took effect and the subscription is closed. A closed subscription is not resurrected: start a new subscription instead.', 409);
+            }
+            if (! $subscription->cancel_at_period_end) {
+                if ($effective !== null) {
+                    throw new SubscriptionException('CANCELLATION_NOT_WITHDRAWABLE', 'Only a cancellation at period end can be withdrawn.', 409);
+                }
+
+                return $subscription;                                                   // not cancelling: nothing to withdraw
+            }
+            $updated = SubscriptionLocks::mutate($subscription, ['cancel_at_period_end' => false, 'cancelled_at' => null, 'cancel_reason' => null]);
+            $this->audit->record((string) $updated->business_id, 'subscription.cancellation_withdrawn', $updated, 'user', $actorId, $reason, null, [
+                'cancel_at_period_end' => true, 'effective_at' => $effective?->toIso8601String(), 'cancel_reason' => $subscription->cancel_reason,
+            ], ['cancel_at_period_end' => false, 'scheduled_plan_change_restored' => false]);
+            $this->recorder->record($updated, $now, 'cancellation_withdrawn');
+
+            return $updated;
+        });
+    }
+
+    /**
      * The cancellation lock chain: business -> reference advisory locks of every pending payment of the subscription -> subscription. The
-     * payment paths take the reference lock between the business and the subscription row (spec §17), so a cancellation that may have to
+     * payment paths take the reference lock between the business and the subscription row (spec section 17), so a cancellation that may have to
      * move pending payments to exceptions must take those locks first, in key order. The pending set is stable here: submit, verify and
      * reject all need the business lock this transaction already holds.
      *
@@ -192,6 +232,7 @@ class SubscriptionService
         return DB::transaction(function () use ($subscriptionId, $months, $reason, $actorId, $expectedLockVersion, $now): SubscriptionPeriod {
             [, $subscription] = SubscriptionLocks::lock($subscriptionId);
             SubscriptionLocks::assertVersion($subscription, $expectedLockVersion);
+            $this->assertNoPendingTransition((string) $subscription->business_id, 'a complimentary period');
             [$period, $updated] = $this->appender->append($subscription, $now, (string) $subscription->plan_version_id, SubscriptionPeriod::SOURCE_COMPLIMENTARY, null, mb_substr($reason, 0, 500), $actorId, $months);
             $this->audit->record((string) $updated->business_id, 'subscription.complimentary_period_granted', $period, 'user', $actorId, $reason, null, null, [
                 'subscription_id' => $updated->id, 'starts_at' => $period->starts_at->toIso8601String(), 'ends_at' => $period->ends_at->toIso8601String(), 'months' => $months,
@@ -215,6 +256,7 @@ class SubscriptionService
         return DB::transaction(function () use ($subscriptionId, $versionId, $effectiveStart, $reason, $actorId, $consentReference, $expectedLockVersion, $now): BusinessSubscription {
             [, $subscription] = SubscriptionLocks::lock($subscriptionId);
             SubscriptionLocks::assertVersion($subscription, $expectedLockVersion);
+            $this->assertNoPendingTransition((string) $subscription->business_id, 'a plan assignment');
             if ($subscription->cancel_at_period_end || $subscription->cancelled_at !== null) {
                 throw new SubscriptionException('SUBSCRIPTION_CANCELLING', 'A cancelled or cancelling subscription cannot be moved to another plan.', 409);
             }
@@ -306,6 +348,16 @@ class SubscriptionService
         $businessId = (string) $subscription->business_id;
         $id = (string) $subscription->id;
         DB::afterCommit(fn () => event(new SubscriptionLifecycleEvent($kind, $businessId, $id, $id, $dedupeKey, $at, $facts)));
+    }
+
+    /** MT-5: a pending billing-model transition freezes the subscription's future (the caller holds the business lock). */
+    private function assertNoPendingTransition(string $businessId, string $doing): void
+    {
+        try {
+            PendingTransitionGuard::assertNone($businessId, $doing);
+        } catch (TransitionException $e) {
+            throw new SubscriptionException($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
     }
 
     private function requireReason(string $reason): void

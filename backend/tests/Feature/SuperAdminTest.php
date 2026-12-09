@@ -356,7 +356,7 @@ class SuperAdminTest extends TestCase
         $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}");
 
         $purgeRes = $this->actingAs($admin)
-            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ["reason" => "test purge reason"]);
 
         $purgeRes->assertStatus(200);
 
@@ -461,7 +461,7 @@ class SuperAdminTest extends TestCase
 
         // Purge business
         $response = $this->actingAs($admin)
-            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ["reason" => "test purge reason"]);
 
         $response->assertStatus(200);
 
@@ -519,7 +519,7 @@ class SuperAdminTest extends TestCase
         ]);
 
         $response = $this->actingAs($admin)
-            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ["reason" => "test purge reason"]);
 
         $response->assertStatus(200);
 

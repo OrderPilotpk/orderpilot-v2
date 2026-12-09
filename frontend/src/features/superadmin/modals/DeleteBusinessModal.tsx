@@ -6,7 +6,7 @@ interface DeleteBusinessModalProps {
   mode: 'archive' | 'purge';
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (businessId: string) => Promise<void>;
+  onConfirm: (businessId: string, reason?: string) => Promise<void>;
   isLoading?: boolean;
 }
 
@@ -20,6 +20,7 @@ export function DeleteBusinessModal({
 }: DeleteBusinessModalProps) {
   const [typedName, setTypedName] = useState('');
   const [typedPhrase, setTypedPhrase] = useState('');
+  const [reason, setReason] = useState('');
 
   const requiredPhrase = mode === 'purge' ? 'delete permanently' : 'archive';
 
@@ -27,6 +28,7 @@ export function DeleteBusinessModal({
     if (isOpen) {
       setTypedName('');
       setTypedPhrase('');
+      setReason('');
     }
   }, [isOpen]);
 
@@ -34,12 +36,14 @@ export function DeleteBusinessModal({
 
   const isNameValid = typedName.trim().toLowerCase() === business.name.trim().toLowerCase();
   const isPhraseValid = typedPhrase.trim().toLowerCase() === requiredPhrase.toLowerCase();
-  const canSubmit = isNameValid && isPhraseValid && !isLoading;
+  // A purge is audited: the reason is required (the server refuses fewer than 10 characters).
+  const isReasonValid = mode !== 'purge' || reason.trim().length >= 10;
+  const canSubmit = isNameValid && isPhraseValid && isReasonValid && !isLoading;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
-    await onConfirm(business.id);
+    await onConfirm(business.id, mode === 'purge' ? reason.trim() : undefined);
     onClose();
   };
 
@@ -129,6 +133,23 @@ export function DeleteBusinessModal({
               )}
             </div>
           </div>
+
+          {mode === 'purge' && (
+            <div>
+              <label className="block text-xs font-semibold text-ink mb-1">3. Reason (recorded in the audit trail, at least 10 characters)</label>
+              <textarea
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                rows={2}
+                maxLength={500}
+                placeholder="Why is this business being purged?"
+                className="w-full px-3 py-2 text-xs border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-danger/20 text-ink"
+              />
+              <p className="text-[11px] text-ink-muted mt-1">
+                A business that has subscription invoices or payments cannot be purged. Close and anonymise it instead.
+              </p>
+            </div>
+          )}
 
           {/* Action Footer */}
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-line/60">

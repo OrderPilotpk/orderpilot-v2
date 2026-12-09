@@ -8,6 +8,7 @@ use App\Domain\CommercialBilling\Entitlements\FeatureCatalog;
 use App\Domain\CommercialBilling\Plans\LimitCatalog;
 use App\Domain\CommercialBilling\Subscriptions\PinnedVersionDeriver;
 use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent;
+use App\Domain\CommercialBilling\Transitions\PendingTransitionGuard;
 use App\Models\BusinessSubscription;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
@@ -111,6 +112,9 @@ class SubscriptionInvoiceService
     {
         if ($subscription->current_guard !== BusinessSubscription::GUARD_CURRENT || $subscription->cancel_at_period_end || $subscription->cancelled_at !== null) {
             return null;                                                       // closed, or cancelling: no further invoices (spec §8.4, A-3)
+        }
+        if (PendingTransitionGuard::suppressesInvoicing((string) $subscription->business_id)) {
+            return null;                                                       // a monthly -> PAYG transition is pending: no invoice for its boundary (MT-6)
         }
         if (SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('status', SubscriptionInvoice::STATUS_OPEN)->exists()) {
             return null;                                                       // one open invoice per subscription

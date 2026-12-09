@@ -132,3 +132,51 @@ export interface MonthlySubscriptionSummary {
   subscription_id: string;
   plan_version_id: string;
 }
+
+/** SuperAdmin subscription controls (docs/billing/SUBSCRIPTION_ADMIN_API.md). Money is integer minor units. */
+export interface AdminPlanVersion { id: string; plan_id: string; name: string; version: number; price_minor: number; currency: string }
+
+export interface CoveragePeriod {
+  id: string; starts_at: string; ends_at: string; source: 'payment' | 'complimentary'; reason: string | null;
+  plan_version: AdminPlanVersion | null; voided: boolean; voided_at: string | null; void_reason: string | null;
+}
+
+export interface AdminSubscription {
+  id: string;
+  lock_version: number;
+  is_current: boolean;
+  state: MonthlyState;
+  status: { state: MonthlyState; since: string | null; covered_until: string | null; grace_ends_at: string | null; cancel_at_period_end: boolean; cancel_effective_at: string | null };
+  started_at: string | null;
+  trial_ends_at: string | null;
+  grace_allowed: boolean;
+  timezone: string;
+  plan_version: AdminPlanVersion | null;
+  cancellation: { at_period_end: boolean; effective_at: string | null; reason: string | null; closed: boolean };
+  scheduled_change: { plan_version: AdminPlanVersion | null; effective_period_start: string | null; notice_at: string | null; price_delta_minor: number } | null;
+  coverage_timeline: CoveragePeriod[];
+  invoices_summary: { total: number; open: number; paid: number; void: number; open_amount_minor: number; latest: { id: string; invoice_number: string; status: string; kind: string; amount_minor: number; due_at: string | null } | null };
+  plan_version_history: AdminPlanVersion[];
+  transitions: Array<{ sequence: number; from_state: string | null; to_state: string; cause: string; at: string | null }>;
+}
+
+export interface AdminActions {
+  cancel_at_period_end: boolean; cancel_immediately: boolean; uncancel: boolean; complimentary: boolean; schedule_plan_change: boolean; cancel_plan_change: boolean;
+}
+
+export interface SubscriptionAdminDetail {
+  business_id: string;
+  billing_model: 'payg' | 'monthly_subscription' | 'legacy_weekly' | null;
+  servicing_enabled: boolean;
+  transition_pending: boolean;
+  can_assign: boolean;
+  subscription: AdminSubscription | null;
+  actions: AdminActions;
+}
+
+export interface PlanChangePreview {
+  from: AdminPlanVersion; to: AdminPlanVersion; price_delta_minor: number; direction: 'upgrade' | 'downgrade' | 'same_price';
+  notice_days: number; earliest_effective_start: string; suggested_effective_start: string | null;
+}
+
+export interface CommandResult { result: Record<string, unknown>; replayed: boolean; detail: SubscriptionAdminDetail }

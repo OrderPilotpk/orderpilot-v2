@@ -15,7 +15,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
-import { useWorkspaceStore } from '../../store/workspace.store';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
+import { billingNavLabel } from '../../lib/monthlyShell';
 import { useUIStore } from '../../store/ui.store';
 import { useNotificationStore } from '../../store/notification.store';
 import { getVerticalConfig } from '../../verticals/registry';
@@ -44,6 +45,8 @@ export function Sidebar() {
   const { conversations } = useInbox({ polling: true, perPage: 50, pollInBackground: true });
   const repliedChats = (conversations as any[]).filter(customerReplied).length;
   const config = getVerticalConfig(currentWorkspace.vertical);
+  const access = useWorkspaceStore(selectCurrentAccess);
+  const navLabel = (item: { label: string; href: string }) => billingNavLabel(item.label, item.href, access);
   const waConnected = Boolean(currentWorkspace.whatsappConnected);
   const waDotClass = waConnected ? 'bg-success' : 'bg-danger';
   const waStatusTitle = waConnected ? 'WhatsApp connected' : 'WhatsApp disconnected';
@@ -138,7 +141,7 @@ export function Sidebar() {
                           key={item.href}
                           to={item.href}
                           end={item.href === '/dashboard'}
-                          title={sidebarCollapsed ? item.label : undefined}
+                          title={sidebarCollapsed ? navLabel(item) : undefined}
                           onClick={() => setSidebarOpen(false)}
                           className={({ isActive }) =>
                             cn(
@@ -167,7 +170,7 @@ export function Sidebar() {
                                     <span className={cn('hidden lg:block absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-paper', waDotClass)} aria-hidden="true" />
                                   )}
                                 </span>
-                                <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{item.label}</span>
+                                <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
                               </div>
                               {item.href === '/orders' && unreadOrderCount > 0 && (
                                 <span
@@ -202,7 +205,7 @@ export function Sidebar() {
                         <NavLink
                           key={item.href}
                           to={item.href}
-                          title={sidebarCollapsed ? item.label : undefined}
+                          title={sidebarCollapsed ? navLabel(item) : undefined}
                           onClick={() => setSidebarOpen(false)}
                           className={({ isActive }) =>
                             cn(
@@ -228,7 +231,7 @@ export function Sidebar() {
                                     <span className={cn('hidden lg:block absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-paper', waDotClass)} aria-hidden="true" />
                                   )}
                                 </span>
-                                <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{item.label}</span>
+                                <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
                               </div>
                               {item.href === '/inbox' && repliedChats > 0 && (
                                 <span
@@ -279,7 +282,7 @@ export function Sidebar() {
                         <NavLink
                           key={item.href}
                           to={item.href}
-                          title={sidebarCollapsed ? item.label : undefined}
+                          title={sidebarCollapsed ? navLabel(item) : undefined}
                           onClick={() => setSidebarOpen(false)}
                           className={({ isActive }) =>
                             cn(
@@ -299,7 +302,7 @@ export function Sidebar() {
                                   isActive ? 'text-accent' : 'text-ink-subtle group-hover:text-ink-muted'
                                 )}
                               />
-                              <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{item.label}</span>
+                              <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
                               {locked && <Lock aria-label="Locked" data-testid={`lock-${item.href.slice(1)}`} className={cn('w-3.5 h-3.5 shrink-0 stroke-[1.75]', sidebarCollapsed && 'lg:hidden', isActive ? 'text-ink-muted' : 'text-ink-subtle')} />}
                             </div>
                           )}
@@ -323,7 +326,7 @@ export function Sidebar() {
                         <NavLink
                           key={item.href}
                           to={item.href}
-                          title={sidebarCollapsed ? item.label : undefined}
+                          title={sidebarCollapsed ? navLabel(item) : undefined}
                           onClick={() => setSidebarOpen(false)}
                           className={({ isActive }) =>
                             cn(
@@ -343,7 +346,7 @@ export function Sidebar() {
                                   isActive ? 'text-accent' : 'text-ink-subtle group-hover:text-ink-muted'
                                 )}
                               />
-                              <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{item.label}</span>
+                              <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
                             </div>
                           )}
                         </NavLink>
