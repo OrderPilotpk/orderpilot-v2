@@ -124,6 +124,26 @@ class PlanManagementTest extends TestCase
         $this->actingAs($this->admin)->postJson(self::BASE.'/subscription-plans', ['slug' => 'Bad Slug', 'internal_name' => 'x'])->assertStatus(422)->assertJsonPath('error.code', 'PLAN_SLUG_INVALID');
     }
 
+    public function test_dependencies_are_validated_at_publish_and_a_complete_plan_publishes_and_is_listed(): void
+    {
+        $r = $this->publish($this->makePlan('deps', ['features' => ['knowledge_faqs', 'order_placement']]))->assertStatus(422);
+        $r->assertJsonPath('error.code', 'PLAN_FEATURE_DEPENDENCY_MISSING');
+        $this->assertEqualsCanonicalizing(
+            [['feature' => 'knowledge_faqs', 'requires' => ['ai_bot']], ['feature' => 'order_placement', 'requires' => ['ai_bot']]],
+            $r->json('error.details.missing'),
+        );
+
+        $ok = $this->makePlan('deps-ok', ['features' => ['order_placement', 'knowledge_faqs', 'ai_bot', 'web_ordering']]);
+        $this->publish($ok)->assertOk();
+        $listed = collect($this->getJson('/api/v1/public/subscription-plans')->json('data.plans.0.features'))->pluck('key')->all();
+        foreach (['ai_bot', 'knowledge_faqs', 'order_placement', 'web_ordering', 'catalog_sync', 'meta_cloud_api'] as $key) {
+            $this->assertContains($key, $listed);
+        }
+        foreach (['voice_ordering', 'baileys_gateway', 'broadcast', 'table_ordering', 'analytics'] as $key) {
+            $this->assertNotContains($key, $listed, "{$key} is not advertised for this plan");
+        }
+    }
+
     public function test_always_included_features_are_normalised_out_of_the_stored_draft(): void
     {
         $plan = $this->makePlan('norm', ['features' => ['catalog_sync', 'whatsapp_gateway', 'voice_ordering']]);

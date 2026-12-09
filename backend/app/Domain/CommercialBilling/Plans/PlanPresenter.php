@@ -67,7 +67,7 @@ final class PlanPresenter
     {
         $included = array_values(array_filter(FeatureCatalog::keys(), fn (string $key) => FeatureCatalog::isImplemented($key)
             && (FeatureCatalog::isAlwaysIncluded($key) || in_array($key, (array) $v->features, true))
-            && FeatureCatalog::featureClass($key) !== FeatureCatalog::CLASS_OPT_IN));
+            && ! in_array(FeatureCatalog::featureClass($key), [FeatureCatalog::CLASS_OPT_IN, FeatureCatalog::CLASS_INCLUDED], true)));   // 'included' (voice) is never advertised until it works
         $limits = [];
         foreach ((array) $v->limits as $key => $value) {
             if (LimitCatalog::known($key)) {
