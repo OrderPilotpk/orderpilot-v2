@@ -17,6 +17,16 @@ final class PlanCatalogRevision
         return (int) (DB::table('subscription_catalog_revisions')->where('id', 1)->value('revision') ?? 1);
     }
 
+    /**
+     * Serialises every change that can alter the public catalog (publish, archive, restore, presentation, recommendation). Taken FIRST,
+     * before the plan row, in every such mutation, so two of them can never deadlock and "at most one recommended plan" holds even when
+     * different plans are changed at the same moment. Call inside the writing transaction.
+     */
+    public function lockCatalog(): void
+    {
+        DB::table('subscription_catalog_revisions')->where('id', 1)->lockForUpdate()->first();
+    }
+
     /** Call inside the writing transaction. */
     public function bump(): int
     {

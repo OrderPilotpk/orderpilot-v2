@@ -72,6 +72,7 @@ final class SubscriptionPlanService
     public function updatePresentation(string $planId, array $data, string $reason, ?string $actorId): SubscriptionPlan
     {
         return DB::transaction(function () use ($planId, $data, $reason, $actorId) {
+            $this->revision->lockCatalog();
             $plan = $this->lock($planId);
             $old = $plan->only(['internal_name', 'visibility', 'display_order', 'is_recommended']);
 
@@ -110,6 +111,7 @@ final class SubscriptionPlanService
         }
 
         return DB::transaction(function () use ($planId, $versionId, $reason, $actorId) {
+            $this->revision->lockCatalog();
             $plan = $this->lock($planId);
             if ($plan->status === SubscriptionPlan::STATUS_ARCHIVED) {
                 throw new PlanException('PLAN_ARCHIVED', 'Restore the plan before publishing.', 409);
@@ -138,6 +140,7 @@ final class SubscriptionPlanService
     public function archive(string $planId, string $reason, ?string $actorId): SubscriptionPlan
     {
         return DB::transaction(function () use ($planId, $reason, $actorId) {
+            $this->revision->lockCatalog();
             $plan = $this->lock($planId);
             if ($plan->status === SubscriptionPlan::STATUS_ARCHIVED) {
                 return $plan;
@@ -153,6 +156,7 @@ final class SubscriptionPlanService
     public function restore(string $planId, string $reason, ?string $actorId): SubscriptionPlan
     {
         return DB::transaction(function () use ($planId, $reason, $actorId) {
+            $this->revision->lockCatalog();
             $plan = $this->lock($planId);
             if ($plan->status !== SubscriptionPlan::STATUS_ARCHIVED) {
                 return $plan;
