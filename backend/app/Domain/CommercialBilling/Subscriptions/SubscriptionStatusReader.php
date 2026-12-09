@@ -22,10 +22,13 @@ class SubscriptionStatusReader
     public function subscriptionFor(Business|string $business): ?BusinessSubscription
     {
         $id = $business instanceof Business ? (string) $business->id : $business;
-        $base = BusinessSubscription::query()->where('business_id', $id);
 
-        return (clone $base)->where('current_guard', BusinessSubscription::GUARD_CURRENT)->first()
-            ?? $base->orderByDesc('started_at')->orderByDesc('created_at')->first();
+        return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::remember('subscription:'.$id, function () use ($id) {
+            $base = BusinessSubscription::query()->where('business_id', $id);
+
+            return (clone $base)->where('current_guard', BusinessSubscription::GUARD_CURRENT)->first()
+                ?? $base->orderByDesc('started_at')->orderByDesc('created_at')->first();
+        });
     }
 
     public function statusOf(BusinessSubscription $subscription, ?CarbonInterface $at = null): SubscriptionStatus
@@ -43,6 +46,7 @@ class SubscriptionStatusReader
     /** @return \Illuminate\Support\Collection<int, SubscriptionPeriod> live periods, oldest first */
     public function periodsOf(BusinessSubscription $subscription): \Illuminate\Support\Collection
     {
-        return SubscriptionPeriod::query()->where('subscription_id', $subscription->id)->whereNull('voided_at')->orderBy('starts_at')->get();
+        return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::remember('periods:'.$subscription->id,
+            fn () => SubscriptionPeriod::query()->where('subscription_id', $subscription->id)->whereNull('voided_at')->orderBy('starts_at')->get());
     }
 }

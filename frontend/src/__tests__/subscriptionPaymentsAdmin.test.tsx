@@ -56,6 +56,7 @@ beforeEach(() => {
   (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => 'blob:proof';
   (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
   servicingStore.reset();
+  vi.spyOn(subscriptionApi, 'status').mockResolvedValue({ servicing_enabled: true, notices_mode: 'off', onboarding_enabled: false, plan_publication_enabled: false });
   vi.spyOn(subscriptionApi, 'payments').mockResolvedValue(page([payment()]) as never);
   vi.spyOn(subscriptionApi, 'payment').mockResolvedValue(payment());
   vi.spyOn(subscriptionApi, 'invoice').mockResolvedValue(invoice());
@@ -233,7 +234,8 @@ describe('reject and reverse', () => {
     await click(within(d).getByTestId('action-reverse'));
     const dlg = await screen.findByTestId('reverse-dialog');
     expect(dlg.textContent).toMatch(/voids the coverage/);
-    expect(dlg.textContent).toMatch(/reopens the invoice|replacement/);
+    expect(dlg.textContent).toMatch(/reopens the same invoice/);
+    expect(dlg.textContent).not.toMatch(/stands in as the replacement/);
     const confirm = within(dlg).getByTestId('reason-confirm') as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     await type(within(dlg).getByTestId('reason-input'), 'Bank reversed the transfer');
@@ -241,15 +243,15 @@ describe('reject and reverse', () => {
     await waitFor(() => expect(reverse).toHaveBeenCalledWith('pay-1', 'Bank reversed the transfer'));
   });
 
-  it('SUBSCRIPTION_REVERSAL_NEEDS_REPLACEMENT is shown in the dialog and nothing closes', async () => {
+  it('SUBSCRIPTION_REVERSAL_BLOCKED is shown in the dialog and nothing closes', async () => {
     vi.mocked(subscriptionApi.payment).mockResolvedValue(payment({ status: 'verified' }));
-    vi.spyOn(subscriptionApi, 'reverse').mockRejectedValue(err(409, 'SUBSCRIPTION_REVERSAL_NEEDS_REPLACEMENT'));
+    vi.spyOn(subscriptionApi, 'reverse').mockRejectedValue(err(409, 'SUBSCRIPTION_REVERSAL_BLOCKED'));
     const d = await openDetail();
     await click(within(d).getByTestId('action-reverse'));
     const dlg = await screen.findByTestId('reverse-dialog');
     await type(within(dlg).getByTestId('reason-input'), 'Mistake');
     await click(within(dlg).getByTestId('reason-confirm'));
-    expect((await within(dlg).findByTestId('dialog-error')).textContent).toContain('later invoice is already open');
+    expect((await within(dlg).findByTestId('dialog-error')).textContent).toContain('already has a payment waiting for verification');
   });
 });
 
@@ -326,6 +328,7 @@ describe('exceptions and refunds', () => {
 
   it('with servicing off, exception actions are disabled but the list is readable', async () => {
     vi.mocked(subscriptionApi.exceptions).mockResolvedValue(page([exception()]) as never);
+    vi.mocked(subscriptionApi.status).mockResolvedValue({ servicing_enabled: false, notices_mode: 'off', onboarding_enabled: false, plan_publication_enabled: false });
     servicingStore.markDisabled();
     await openPanel();
     expect((await screen.findByTestId('resolve-exception') as HTMLButtonElement).disabled).toBe(true);
@@ -427,6 +430,7 @@ describe('business subscription card', () => {
   it('with servicing off, void, reactivation, grant and revoke are disabled', async () => {
     vi.mocked(subscriptionApi.grants).mockResolvedValue([{ id: 'g1', feature_key: 'knowledge', reason: 'x', expires_at: '2099-01-01T00:00:00Z', granted_by_id: 'a', revoked_at: null, revoke_reason: null, active: true }]);
     vi.mocked(subscriptionApi.invoices).mockResolvedValue(page([invoice()]) as never);
+    vi.mocked(subscriptionApi.status).mockResolvedValue({ servicing_enabled: false, notices_mode: 'off', onboarding_enabled: false, plan_publication_enabled: false });
     servicingStore.markDisabled();
     render(wrap(<BusinessSubscriptionCard businessId="biz-1" subscription={subscription} />));
     expect((await screen.findByTestId('void-invoice') as HTMLButtonElement).disabled).toBe(true);
@@ -434,6 +438,102 @@ describe('business subscription card', () => {
     expect((screen.getByTestId('grant-submit') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('grant-disabled-note')).toBeTruthy();
     expect(screen.getByTestId('servicing-disabled-banner')).toBeTruthy();
+  });
+});
+
+describe('servicing availability read up front', () => {
+  const statusOff = { servicing_enabled: false, notices_mode: 'off', onboarding_enabled: false, plan_publication_enabled: false };
+
+  it('when the status says servicing is off, the queue explains it and the actions are disabled BEFORE any mutation is attempted', async () => {
+    vi.mocked(subscriptionApi.status).mockResolvedValue(statusOff);
+    const verify = vi.spyOn(subscriptionApi, 'verify');
+    const d = await openDetail();
+    expect(await screen.findByTestId('servicing-disabled-banner')).toBeTruthy();
+    await waitFor(() => expect((within(d).getByTestId('action-verify') as HTMLButtonElement).disabled).toBe(true));
+    expect((within(d).getByTestId('action-reject') as HTMLButtonElement).disabled).toBe(true);
+    expect(within(d).getByTestId('actions-disabled-note')).toBeTruthy();
+    expect(verify).not.toHaveBeenCalled();
+    expect(subscriptionApi.status).toHaveBeenCalled();
+  });
+
+  it('when servicing is on nothing is disabled and no banner shows', async () => {
+    const d = await openDetail();
+    await waitFor(() => expect(subscriptionApi.status).toHaveBeenCalled());
+    expect(screen.queryByTestId('servicing-disabled-banner')).toBeNull();
+    expect((within(d).getByTestId('action-verify') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('Check again re-reads the status and the banner stays while the server still says off', async () => {
+    vi.mocked(subscriptionApi.status).mockResolvedValue(statusOff);
+    render(wrap(<SubscriptionPayments />));
+    await click(await screen.findByTestId('servicing-recheck'));
+    await waitFor(() => expect(vi.mocked(subscriptionApi.status).mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(await screen.findByTestId('servicing-disabled-banner')).toBeTruthy();
+    vi.mocked(subscriptionApi.status).mockResolvedValue({ ...statusOff, servicing_enabled: true });
+    await click(screen.getByTestId('servicing-recheck'));
+    await waitFor(() => expect(screen.queryByTestId('servicing-disabled-banner')).toBeNull());
+  });
+
+  it('a failed status read changes nothing: the 409 handling stays the backstop', async () => {
+    vi.mocked(subscriptionApi.status).mockRejectedValue(err(500, 'SERVER_ERROR'));
+    const d = await openDetail();
+    await waitFor(() => expect(subscriptionApi.status).toHaveBeenCalled());
+    expect(screen.queryByTestId('servicing-disabled-banner')).toBeNull();
+    expect((within(d).getByTestId('action-verify') as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('activated coverage and system exceptions', () => {
+  const activated = { starts_at: '2027-01-15T09:00:00Z', ends_at: '2027-02-15T09:00:00Z', period_id: 'per-1' };
+
+  it('the queue row and the detail show the period that was actually activated, not the invoiced start', async () => {
+    const verified = payment({ status: 'verified', verified_at: '2026-12-02T10:00:00Z', verified_amount_minor: 500000, activated_period: activated });
+    vi.mocked(subscriptionApi.payments).mockResolvedValue(page([verified]) as never);
+    vi.mocked(subscriptionApi.payment).mockResolvedValue(verified);
+    vi.mocked(subscriptionApi.invoice).mockResolvedValue(invoice({ expected_period_start: '2026-12-01T00:00:00Z', status: 'paid' }));
+    render(wrap(<SubscriptionPayments />));
+    const row = await screen.findByTestId('payment-row');
+    expect(row.querySelector('[data-testid="payment-coverage"]')?.textContent).toContain('2027');
+    expect(row.querySelector('[data-testid="payment-coverage"]')?.textContent).not.toContain('2026');
+    await click(within(row).getByTestId('review-payment'));
+    const section = await screen.findByTestId('activated-period');
+    expect(section.textContent).toContain('2027');
+    expect(section.textContent).toMatch(/actually created/);
+    expect(screen.getByTestId('invoice-snapshot').textContent).toContain('Invoiced start');
+  });
+
+  it('a payment that is not verified shows no coverage', async () => {
+    render(wrap(<SubscriptionPayments />));
+    const row = await screen.findByTestId('payment-row');
+    expect(row.querySelector('[data-testid="payment-coverage"]')?.textContent).toBe('—');
+  });
+
+  it('a payment the system rejected because the subscription cannot be activated points to its exception', async () => {
+    const held = payment({ status: 'rejected', rejected_at: '2026-12-03T10:00:00Z', reject_reason: 'cannot_activate', rejection_code: 'cannot_activate', exception: { id: 'exc-9', status: 'open', resolution: null } });
+    vi.mocked(subscriptionApi.payments).mockResolvedValue(page([held]) as never);
+    vi.mocked(subscriptionApi.payment).mockResolvedValue(held);
+    render(wrap(<SubscriptionPayments />));
+    expect((await screen.findByTestId('row-exception-note')).textContent).toContain('exception');
+    await click(screen.getByTestId('review-payment'));
+    const note = await screen.findByTestId('exception-note');
+    expect(note.textContent).toContain('can no longer be activated');
+    expect(note.textContent).toContain('open');
+    expect(screen.getByTestId('payment-history').textContent).toContain('by the system');
+    expect(screen.getByTestId('payment-history').textContent).not.toContain('cannot_activate');
+  });
+
+  it('the exceptions list shows the automatic kind, still resolvable, and the manual form does not offer it', async () => {
+    vi.mocked(subscriptionApi.exceptions).mockResolvedValue(page([exception({ kind: 'payment_not_activatable', related_payment_id: 'pay-1', related_invoice_id: 'inv-1', reason: 'Money was claimed for a subscription that can no longer be activated' })]) as never);
+    render(wrap(<SubscriptionPayments />));
+    await click(await screen.findByTestId('sub-view-exceptions'));
+    const row = await screen.findByTestId('exception-row');
+    expect(row.textContent).toContain('Payment for an inactive subscription');
+    expect(within(row).getByTestId('system-exception-badge')).toBeTruthy();
+    expect((within(row).getByTestId('resolve-exception') as HTMLButtonElement).disabled).toBe(false);
+    await click(screen.getByTestId('open-exception'));
+    const options = Array.from((await screen.findByTestId('exc-kind')).querySelectorAll('option')).map((o) => (o as HTMLOptionElement).value);
+    expect(options).not.toContain('payment_not_activatable');
+    expect(options).toContain('overpayment');
   });
 });
 
@@ -451,7 +551,7 @@ describe('helpers', () => {
     expect(ageOf('2026-12-05T00:00:00Z', now)).toBe('5 d');
   });
   it('no tax wording appears in user-facing messages', () => {
-    for (const code of ['SUBSCRIPTION_SERVICING_DISABLED', 'PAYMENT_SAME_ACTOR', 'SUBSCRIPTION_REVERSAL_NEEDS_REPLACEMENT']) {
+    for (const code of ['SUBSCRIPTION_SERVICING_DISABLED', 'PAYMENT_SAME_ACTOR', 'SUBSCRIPTION_REVERSAL_BLOCKED']) {
       expect(mapSubscriptionError(err(409, code)).message).not.toMatch(/\b(tax|vat|gst|ntn)\b/i);
     }
   });

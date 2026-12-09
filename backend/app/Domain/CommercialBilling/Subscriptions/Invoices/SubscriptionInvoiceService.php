@@ -6,6 +6,7 @@ use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\CommercialReceivingAccountService;
 use App\Domain\CommercialBilling\Entitlements\FeatureCatalog;
 use App\Domain\CommercialBilling\Plans\LimitCatalog;
+use App\Domain\CommercialBilling\Subscriptions\PinnedVersionDeriver;
 use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent;
 use App\Models\BusinessSubscription;
 use App\Models\SubscriptionInvoice;
@@ -35,6 +36,7 @@ class SubscriptionInvoiceService
         private readonly InvoiceNumberGenerator $numbers,
         private readonly CommercialReceivingAccountService $receivingAccounts,
         private readonly CommercialAuditService $audit,
+        private readonly PinnedVersionDeriver $pinned,
     ) {}
 
     // ---- issuance -------------------------------------------------------------------------------------------------------------
@@ -59,9 +61,9 @@ class SubscriptionInvoiceService
                 return null;
             }
             [$kind, $expectedStart] = $decision;
-            $issueKey = $this->issueKey($subscription->id, $expectedStart, $kind);
-            if (SubscriptionInvoice::query()->where('issue_key', $issueKey)->exists()) {
-                return null;                                                   // already issued (it may since have been paid or voided)
+            $issueKey = $this->nextAutomaticIssueKey($this->issueKey($subscription->id, $expectedStart, $kind));
+            if ($issueKey === null) {
+                return null;                                                   // already issued (it may since have been paid, or voided by an administrator)
             }
             if (SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('expected_period_start', $expectedStart)->where('status', '<>', SubscriptionInvoice::STATUS_VOID)->exists()) {
                 return null;                                                   // the period is already billed by a live invoice
@@ -231,8 +233,7 @@ class SubscriptionInvoiceService
 
     /**
      * Voids an OPEN invoice (SuperAdmin, with a reason; audited). Refused while a payment is pending or verified for it (reject the
-     * pending one first). If the voided invoice had stood in for a paid-but-reversed invoice (see the reversal rule), that original
-     * invoice is reopened so the restaurant is never left with nothing to pay.
+     * pending one first). A void invoice is terminal; the renewal job never re-issues an invoice an administrator voided.
      */
     public function voidOpenInvoice(string $invoiceId, string $actorId, string $reason): SubscriptionInvoice
     {
@@ -247,42 +248,109 @@ class SubscriptionInvoiceService
             if ($invoice->status !== SubscriptionInvoice::STATUS_OPEN) {
                 throw new SubscriptionInvoiceException('SUBSCRIPTION_INVOICE_NOT_OPEN', 'Only an open invoice can be voided.');
             }
-            if (SubscriptionPayment::query()->where('subscription_invoice_id', $invoice->id)->whereIn('status', [SubscriptionPayment::PENDING, SubscriptionPayment::VERIFIED])->exists()) {
+            if ($this->hasLivePayment($invoice)) {
                 throw new SubscriptionInvoiceException('SUBSCRIPTION_INVOICE_HAS_LIVE_PAYMENT', 'A payment is pending or verified for this invoice. Reject or reverse it first.');
             }
-            $invoice->status = SubscriptionInvoice::STATUS_VOID;
-            $invoice->void_reason = $reason;
-            $invoice->void_by = $actorId;
-            $invoice->voided_at = CarbonImmutable::now('UTC');
-            $invoice->save();
+            $this->markVoid($invoice, $reason, $actorId, CarbonImmutable::now('UTC'));
             $this->audit->record($invoice->business_id, 'subscription_invoice.voided', $invoice, 'superadmin', $actorId, $reason, $invoice->invoice_number, ['status' => 'open'], ['status' => 'void'], 'subscription-invoice-voided:'.$invoice->id);
-
-            $standsInFor = SubscriptionInvoice::query()->where('replaced_by_invoice_id', $invoice->id)->where('status', SubscriptionInvoice::STATUS_PAID)->orderBy('issued_at')->first();
-            if ($standsInFor !== null) {
-                $this->reopen($standsInFor, $standsInFor->reversed_payment_id, CarbonImmutable::now('UTC'), 'The invoice that replaced it was voided.');
-            }
 
             return $invoice->refresh();
         });
     }
 
+    /**
+     * Voids every open invoice of a subscription that carries no live payment and was never paid before, because the subscription is
+     * being cancelled (nothing can be activated by paying it). An invoice reopened by a payment reversal stays open: it records money
+     * that is still owed. The caller holds business -> (reference locks) -> subscription. System action: `void_by` stays
+     * null and the audit actor is the administrator who cancelled. Returns the voided invoices.
+     *
+     * @return list<SubscriptionInvoice>
+     */
+    public function voidOpenInvoicesForCancellation(BusinessSubscription $subscription, string $reason, ?string $actorId, CarbonImmutable $at): array
+    {
+        $voided = [];
+        foreach (SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('status', SubscriptionInvoice::STATUS_OPEN)->orderBy('id')->lockForUpdate()->get() as $invoice) {
+            if ($this->hasLivePayment($invoice) || $invoice->reversed_payment_id !== null) {
+                continue;                                                      // a pending payment is routed to an exception by the caller; a reopened invoice is a debt only an administrator closes
+            }
+            $this->markVoid($invoice, $reason, null, $at);
+            $this->audit->record($invoice->business_id, 'subscription_invoice.voided', $invoice, $actorId === null ? 'system' : 'superadmin', $actorId, $reason, $invoice->invoice_number, ['status' => 'open'], ['status' => 'void', 'cause' => 'subscription_cancelled'], 'subscription-invoice-voided:'.$invoice->id);
+            $voided[] = $invoice->refresh();
+        }
+
+        return $voided;
+    }
+
+    /**
+     * After a payment for it became an exception because the subscription can no longer be activated: voids the invoice (system) when it
+     * was never paid before (an unrequested renewal of a cancelled subscription is no obligation). An invoice that was reopened by a
+     * reversal (`reversed_payment_id` set) stays open: that money really is still owed and an administrator decides. The caller holds
+     * the locks. Returns whether it was voided.
+     */
+    public function voidWhenUnpayable(SubscriptionInvoice $invoice, string $reason, ?string $actorId, CarbonImmutable $at): bool
+    {
+        $invoice = SubscriptionInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+        if ($invoice->status !== SubscriptionInvoice::STATUS_OPEN || $invoice->reversed_payment_id !== null || $this->hasLivePayment($invoice)) {
+            return false;
+        }
+        $this->markVoid($invoice, $reason, null, $at);
+        $this->audit->record($invoice->business_id, 'subscription_invoice.voided', $invoice, $actorId === null ? 'system' : 'superadmin', $actorId, $reason, $invoice->invoice_number, ['status' => 'open'], ['status' => 'void', 'cause' => 'subscription_not_activatable'], 'subscription-invoice-voided:'.$invoice->id);
+
+        return true;
+    }
+
+    private function hasLivePayment(SubscriptionInvoice $invoice): bool
+    {
+        return SubscriptionPayment::query()->where('subscription_invoice_id', $invoice->id)->whereIn('status', [SubscriptionPayment::PENDING, SubscriptionPayment::VERIFIED])->exists();
+    }
+
+    private function markVoid(SubscriptionInvoice $invoice, string $reason, ?string $actorId, CarbonImmutable $at): void
+    {
+        $invoice->status = SubscriptionInvoice::STATUS_VOID;
+        $invoice->void_reason = mb_substr($reason, 0, 500);
+        $invoice->void_by = $actorId;                                          // null = voided by the system: only those may be re-issued automatically
+        $invoice->voided_at = $at;
+        $invoice->save();
+    }
+
     // ---- reversal seam (called by the payment stream) --------------------------------------------------------------------------
 
     /**
-     * W3 calls this INSIDE its reversal transaction, after it marked the payment `reversed` and voided the period, while it holds the
-     * lock chain business -> reference -> subscription -> invoice -> payment (this method takes no lock of its own on that path).
-     *
-     * Rule (docs/billing/SUBSCRIPTION_INVOICES.md): the paid invoice goes paid -> open ONLY if the subscription has no other open
-     * invoice. Otherwise it stays `paid`, marked reversed and linked to the open invoice, which stands in for it: the next payment
-     * creates its period from max(verification time, covered_until), so it covers the gap. A second invoice for the same expected
-     * period can never be issued while the original is not void (the partial unique index refuses it), and a paid invoice can never
-     * become void, so no "fresh invoice for the same period" exists to issue; the open invoice is the replacement. Idempotent.
+     * Whether the paid invoice of a payment that is about to be reversed can be reopened without destroying an obligation that has money
+     * attached. Refuses (`SUBSCRIPTION_REVERSAL_BLOCKED`, 409, nothing changed) when ANOTHER open invoice of the subscription already has
+     * a pending payment: that payment has to be rejected, or verified, first. Pure read: call it before the period is voided.
      */
-    public function reopenOrReplaceAfterReversal(SubscriptionPayment $payment, ?string $actorId = null, ?CarbonImmutable $at = null): InvoiceReversalOutcome
+    public function assertReopenable(SubscriptionPayment $payment): void
+    {
+        $invoice = SubscriptionInvoice::query()->findOrFail($payment->subscription_invoice_id);
+        foreach (SubscriptionInvoice::query()->where('subscription_id', $invoice->subscription_id)->where('status', SubscriptionInvoice::STATUS_OPEN)->where('id', '<>', $invoice->id)->get() as $other) {
+            if ($this->hasLivePayment($other)) {
+                throw new SubscriptionInvoiceException('SUBSCRIPTION_REVERSAL_BLOCKED', "Invoice {$other->invoice_number} already has a payment waiting for verification. Reject or verify that payment first, then reverse this one. Nothing was changed.", 409, ['blocking_invoice_id' => (string) $other->id, 'blocking_invoice_number' => $other->invoice_number]);
+            }
+        }
+    }
+
+    /**
+     * W3 calls this INSIDE its reversal transaction, after it marked the payment `reversed` and voided the period, while it holds
+     * business -> reference -> subscription -> invoices (the reversed one and every open one, by id) -> payment. docs/billing/SUBSCRIPTION_REVERSAL_SCENARIOS.md
+     * explains the design; in short:
+     *
+     *  - The invoice whose money was reversed goes paid -> open with its ORIGINAL snapshot, amount, version, expected period start and
+     *    due date (the obligation really is unpaid again, and the customer's consent to exactly those terms stays valid). It is never
+     *    replaced by another invoice.
+     *  - An open invoice of the same subscription carries no money (it would otherwise block the reopening: one open invoice per
+     *    subscription). It is voided by the system with an audited reason, and renewal issuance derives a fresh invoice from the
+     *    corrected coverage afterwards (a revision of the issue key; see {@see nextAutomaticIssueKey}). If it has a live payment the
+     *    reversal is refused instead ({@see assertReopenable}).
+     *  - The plan-version pointer is reconciled from the records, never rolled back blindly ({@see PinnedVersionDeriver}).
+     *
+     * Idempotent: a repeated call for the same reversal changes nothing.
+     */
+    public function reopenAfterReversal(SubscriptionPayment $payment, ?string $actorId = null, ?CarbonImmutable $at = null): InvoiceReversalOutcome
     {
         $at ??= CarbonImmutable::now('UTC');
         if ($payment->status !== SubscriptionPayment::REVERSED) {
-            throw new InvalidArgumentException('reopenOrReplaceAfterReversal() must be called after the payment is marked reversed.');
+            throw new InvalidArgumentException('reopenAfterReversal() must be called after the payment is marked reversed.');
         }
         $invoice = SubscriptionInvoice::query()->whereKey($payment->subscription_invoice_id)->lockForUpdate()->firstOrFail();
         if ($invoice->status !== SubscriptionInvoice::STATUS_PAID) {
@@ -292,38 +360,53 @@ class SubscriptionInvoiceService
             return new InvoiceReversalOutcome(InvoiceReversalOutcome::NOOP, $invoice);   // another verified payment still backs it
         }
 
-        $other = SubscriptionInvoice::query()->where('subscription_id', $invoice->subscription_id)->where('status', SubscriptionInvoice::STATUS_OPEN)->where('id', '<>', $invoice->id)->first();
-        if ($other === null) {
-            $this->reopen($invoice, (string) $payment->id, $at, $payment->reverse_reason, $actorId);
-
-            return new InvoiceReversalOutcome(InvoiceReversalOutcome::REOPENED, $invoice->refresh());
+        $this->assertReopenable($payment);
+        $superseded = [];
+        foreach (SubscriptionInvoice::query()->where('subscription_id', $invoice->subscription_id)->where('status', SubscriptionInvoice::STATUS_OPEN)->where('id', '<>', $invoice->id)->orderBy('id')->lockForUpdate()->get() as $other) {
+            $reason = "Superseded: invoice {$invoice->invoice_number} is unpaid again because its payment was reversed. It is open again with its original terms; a new invoice is issued from the corrected coverage once it is settled.";
+            $this->markVoid($other, $reason, null, $at);
+            $this->audit->record($other->business_id, 'subscription_invoice.voided_superseded', $other, $actorId === null ? 'system' : 'superadmin', $actorId, $reason, $other->invoice_number, ['status' => 'open'], [
+                'status' => 'void', 'reopened_invoice_id' => (string) $invoice->id, 'reversed_payment_id' => (string) $payment->id,
+            ], 'subscription-invoice-superseded:'.$other->id.':'.$payment->id);
+            $superseded[] = $other->refresh();
         }
 
-        $invoice->reversed_at = $at;
-        $invoice->reversed_payment_id = $payment->id;
-        $invoice->replaced_by_invoice_id = $other->id;
-        $invoice->save();                                                      // status stays paid; only the marker columns change
-        $this->audit->record($invoice->business_id, 'subscription_invoice.reversed_replaced', $invoice, $actorId === null ? 'system' : 'superadmin', $actorId, $payment->reverse_reason, $invoice->invoice_number, ['status' => 'paid'], [
-            'status' => 'paid', 'reversed_payment_id' => (string) $payment->id, 'replaced_by_invoice_id' => (string) $other->id, 'replaced_by_number' => $other->invoice_number,
-        ], 'subscription-invoice-reversal:'.$invoice->id.':'.$payment->id);
-
-        return new InvoiceReversalOutcome(InvoiceReversalOutcome::KEPT_PAID_REPLACED, $invoice->refresh(), $other);
-    }
-
-    /** paid -> open. The caller holds the locks and has checked that no other open invoice exists. */
-    private function reopen(SubscriptionInvoice $invoice, ?string $paymentId, CarbonImmutable $at, ?string $reason, ?string $actorId = null): void
-    {
-        if (SubscriptionInvoice::query()->where('subscription_id', $invoice->subscription_id)->where('status', SubscriptionInvoice::STATUS_OPEN)->where('id', '<>', $invoice->id)->exists()) {
-            return;                                                            // never violate the one-open-invoice rule (the DB would refuse it anyway)
-        }
         $invoice->status = SubscriptionInvoice::STATUS_OPEN;
         $invoice->paid_at = null;
-        $invoice->reversed_at ??= $at;
-        $invoice->reversed_payment_id ??= $paymentId;
-        $invoice->save();
-        $this->audit->record($invoice->business_id, 'subscription_invoice.reopened_after_reversal', $invoice, $actorId === null ? 'system' : 'superadmin', $actorId, $reason, $invoice->invoice_number, ['status' => 'paid'], [
-            'status' => 'open', 'reversed_payment_id' => $paymentId,
-        ], 'subscription-invoice-reopened:'.$invoice->id.':'.($paymentId ?? 'none'));
+        $invoice->reversed_at = $at;
+        $invoice->reversed_payment_id = $payment->id;
+        $invoice->save();                                                      // only status and the marker columns change; every financial column is guarded by the DB
+        $this->audit->record($invoice->business_id, 'subscription_invoice.reopened_after_reversal', $invoice, $actorId === null ? 'system' : 'superadmin', $actorId, $payment->reverse_reason, $invoice->invoice_number, ['status' => 'paid'], [
+            'status' => 'open', 'reversed_payment_id' => (string) $payment->id, 'superseded_invoice_ids' => array_map(fn (SubscriptionInvoice $i) => (string) $i->id, $superseded),
+        ], 'subscription-invoice-reopened:'.$invoice->id.':'.$payment->id);
+
+        $subscription = BusinessSubscription::query()->findOrFail($invoice->subscription_id);
+        $corrected = $this->pinned->reconcile($subscription);
+        if ($corrected !== null) {
+            $this->audit->record($invoice->business_id, 'subscription.plan_pointer_reconciled', $subscription, 'system', null, 'Derived from the live periods and issued invoices after a payment reversal.', null,
+                ['plan_version_id' => $corrected[0]], ['plan_version_id' => $corrected[1]], 'subscription-pointer-reconciled:'.$payment->id);
+        }
+
+        return new InvoiceReversalOutcome($superseded === [] ? InvoiceReversalOutcome::REOPENED : InvoiceReversalOutcome::REOPENED_SUPERSEDING, $invoice->refresh(), $superseded);
+    }
+
+    /**
+     * The issue key for an AUTOMATIC issuance of the invoice identified by `$base` (subscription:expected start:kind), or null when it
+     * must not be issued. A key is unique forever (void rows included), so a period whose only invoices were voided by the SYSTEM
+     * (a reversal superseded them) is issued again under a revision suffix `:rN`; a period with a live invoice, or one an administrator
+     * voided on purpose, is never issued automatically.
+     */
+    private function nextAutomaticIssueKey(string $base): ?string
+    {
+        $rows = SubscriptionInvoice::query()->where('issue_key', $base)->orWhere('issue_key', 'like', $base.':r%')->get(['status', 'void_by']);
+        if ($rows->isEmpty()) {
+            return $base;
+        }
+        if ($rows->contains(fn ($r) => $r->status !== SubscriptionInvoice::STATUS_VOID || $r->void_by !== null)) {
+            return null;
+        }
+
+        return $base.':r'.($rows->count() + 1);
     }
 
     // ---- reminders seam (W4 owns the schedule) -----------------------------------------------------------------------------------

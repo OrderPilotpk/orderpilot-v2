@@ -72,8 +72,8 @@ function CoverageResult({ payment }: { payment: SubscriptionPayment }) {
   return (
     <div className="rounded-lg border border-success/30 bg-success-soft p-3 text-sm text-success" data-testid="period-result" aria-live="polite">
       <p className="font-semibold">Coverage after this payment</p>
-      <p data-testid="period-start">Period starts: {formatDate(invoice.data?.expected_period_start)} (the invoiced start; a late payment starts at verification)</p>
-      <p data-testid="period-end">{business.isLoading ? 'Loading coverage…' : `Covered until: ${formatDate(monthly?.covered_until)}`}</p>
+      <p data-testid="period-start">Period starts: {formatDate(payment.activated_period?.starts_at ?? invoice.data?.expected_period_start)}</p>
+      <p data-testid="period-end">{payment.activated_period?.ends_at ? `Period ends: ${formatDate(payment.activated_period.ends_at)}` : business.isLoading ? 'Loading coverage…' : `Covered until: ${formatDate(monthly?.covered_until)}`}</p>
     </div>
   );
 }
@@ -139,7 +139,7 @@ export function PaymentDetailSheet({ paymentId, onClose, onCloseAutoFocus }: Pro
               {invoice.isLoading ? <Skeleton className="mt-2 h-20 w-full" /> : invoice.data ? (
                 <div className="mt-2 rounded-xl border border-line p-3 text-sm">
                   <p><span className="font-semibold">{invoice.data.invoice_number}</span> · {invoice.data.kind} · {invoice.data.status}</p>
-                  <p className="text-ink-muted">Issued {formatDate(invoice.data.issued_at)} · Due {formatDate(invoice.data.due_at)} · Period starts {formatDate(invoice.data.expected_period_start)}</p>
+                  <p className="text-ink-muted">Issued {formatDate(invoice.data.issued_at)} · Due {formatDate(invoice.data.due_at)} · Invoiced start {formatDate(invoice.data.expected_period_start)}</p>
                   {snap && (
                     <div className="mt-2" data-testid="plan-snapshot">
                       <p className="font-semibold">{snap.name} v{snap.version} · {money(snap.price_minor)} per month</p>
@@ -150,6 +150,19 @@ export function PaymentDetailSheet({ paymentId, onClose, onCloseAutoFocus }: Pro
                 </div>
               ) : <p className="mt-2 text-sm text-ink-muted">Invoice details could not be loaded.</p>}
             </section>
+
+            {p.activated_period && (
+              <section aria-labelledby="sec-activated" data-testid="activated-period">
+                <h3 id="sec-activated" className="text-sm font-semibold text-ink">Coverage this payment activated</h3>
+                <p className="mt-1 text-sm text-ink">{formatDate(p.activated_period.starts_at)} to {formatDate(p.activated_period.ends_at)}. This is the period actually created; it can start later than the invoiced start when the payment was late.</p>
+              </section>
+            )}
+            {p.rejection_code === 'cannot_activate' && (
+              <div role="status" className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning" data-testid="exception-note">
+                <p className="font-semibold">Held as an exception</p>
+                <p>This subscription can no longer be activated, so the system rejected the payment and opened an exception that keeps the amount and the bank reference.{p.exception ? ` Exception is ${p.exception.status === 'open' ? 'open' : 'resolved'}.` : ''} Refund it (two administrators), apply it to an open invoice, or dismiss it with a reason from Exceptions and refunds.</p>
+              </div>
+            )}
 
             <section aria-labelledby="sec-consent" data-testid="consent">
               <h3 id="sec-consent" className="text-sm font-semibold text-ink">Plan version accepted by the restaurant</h3>
@@ -182,7 +195,7 @@ export function PaymentDetailSheet({ paymentId, onClose, onCloseAutoFocus }: Pro
               <ul className="mt-1 space-y-1 text-sm text-ink">
                 <li>Submitted {formatDateTime(p.submitted_at)}{p.submitted_by_name ? ` by ${p.submitted_by_name}` : ''}</li>
                 {p.verified_at && <li>Verified {formatDateTime(p.verified_at)} (received {p.verified_amount_minor == null ? '—' : money(p.verified_amount_minor)})</li>}
-                {p.rejected_at && <li>Rejected {formatDateTime(p.rejected_at)}: {p.reject_reason}</li>}
+                {p.rejected_at && <li>Rejected {formatDateTime(p.rejected_at)}: {p.rejection_code === 'cannot_activate' ? 'by the system, the subscription can no longer be activated' : p.reject_reason}</li>}
                 {p.reversed_at && <li>Reversed {formatDateTime(p.reversed_at)}: {p.reverse_reason}</li>}
               </ul>
             </section>
@@ -220,7 +233,8 @@ export function PaymentDetailSheet({ paymentId, onClose, onCloseAutoFocus }: Pro
               onConfirm={(reason) => void run(() => mutations.reverse.mutateAsync({ id: p.id, reason }), 'Payment reversed. The paid coverage was voided.')}
             >
               <Explain>
-                Reversing voids the coverage this payment created and reopens the invoice for payment, or, when a later invoice is already open, that invoice stands in as the replacement.
+                Reversing voids the coverage this payment created and reopens the same invoice for payment with its original terms. A later invoice that is still unpaid is voided and replaced by a new one once this invoice is settled; a later invoice that is already paid keeps its coverage.
+                If a later invoice already has a payment waiting for verification, the reversal is refused until that payment is decided.
                 The bank reference stays used. The restaurant may lose its plan access until it pays again. Nothing is refunded here.
               </Explain>
             </PlanReasonDialog>

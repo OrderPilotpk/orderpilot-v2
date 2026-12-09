@@ -180,22 +180,69 @@ class SubscriptionPaymentVerificationTest extends TestCase
         $this->submit($owner, $business, $invoice, ['reference' => 'REV-5555'])->assertCreated();
     }
 
-    public function test_a_reversal_with_a_renewal_invoice_already_open_keeps_one_open_invoice(): void
+    /**
+     * Contract: spec 9.3 (verified -> reversed: period voided, invoice paid -> open with its due date unchanged) and 25.2 Phase 3 ("define
+     * the audited resolution" when a later invoice is already open and reopening would break one-open-invoice). Resolution under test: the
+     * REVERSED invoice is the one that comes back, with its original terms; the later invoice carries no money, so the system voids it
+     * (audited, void_by null) and it is re-derived from the corrected coverage later. It never silently replaces the reversed obligation.
+     * (Before the integration this asserted a 409 refusal; the integrated "stand-in" rewrite was rejected as unsafe.)
+     */
+    public function test_a_reversal_with_an_unpaid_renewal_invoice_reopens_the_reversed_invoice_and_voids_the_renewal(): void
     {
         [$business, $owner, $sub, $invoice] = $this->monthlyBusiness();
         $payment = $this->pending($owner, $business, $invoice);
         $admin = $this->admin();
         $this->adminPost($admin, 'payments/'.$payment->id.'/verify', ['received_amount_minor' => 250000])->assertOk();
-        // The renewal invoice is already open: reopening the paid one would break one-open-invoice (spec §25.2). The production binding
-        // (the invoice service) lets the open invoice stand in for the reversed coverage instead of refusing.
+        $columns = ['amount_minor', 'plan_version_id', 'plan_snapshot', 'expected_period_start', 'issued_at', 'due_at', 'issue_key', 'invoice_number', 'terms_changed', 'currency', 'kind', 'receiving_accounts_snapshot'];
+        $raw = fn () => (array) collect((array) \Illuminate\Support\Facades\DB::table('subscription_invoices')->where('id', $invoice->id)->first())->only($columns)->all();
+        $original = $raw();
         $renewal = $this->invoice($sub, \App\Models\SubscriptionPlanVersion::query()->firstOrFail(), 250000, ['expected_period_start' => now()->addDays(35), 'kind' => 'renewal']);
 
-        $this->adminPost($admin, 'payments/'.$payment->id.'/reverse', ['reason' => 'x'])->assertOk()->assertJsonPath('data.status', 'reversed');
+        $this->adminPost($admin, 'payments/'.$payment->id.'/reverse', ['reason' => 'Bank recalled the transfer'])->assertOk()->assertJsonPath('data.status', 'reversed');
+
         $this->assertNotNull(SubscriptionPeriod::query()->sole()->voided_at, 'the reversed coverage is void');
         $invoice->refresh();
-        $this->assertSame('paid', $invoice->status, 'a paid invoice never reopens while another is open');
-        $this->assertSame((string) $renewal->id, (string) $invoice->replaced_by_invoice_id);
+        $this->assertSame('open', $invoice->status, 'the reversed invoice is unpaid again and is the invoice to pay');
+        $this->assertNull($invoice->paid_at);
+        $this->assertSame($original, $raw(), 'every historical term of the reopened invoice is exactly as sold');
+        $this->assertSame((string) $payment->id, (string) $invoice->reversed_payment_id);
+        $this->assertNull($invoice->replaced_by_invoice_id, 'no invoice stands in for another one');
+        $renewal->refresh();
+        $this->assertSame('void', $renewal->status);
+        $this->assertNull($renewal->void_by, 'voided by the system, not an administrator');
+        $this->assertStringContainsString($invoice->invoice_number, (string) $renewal->void_reason);
         $this->assertSame(1, \App\Models\SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('status', 'open')->count());
+        $this->assertSame(0, \App\Domain\CommercialBilling\Subscriptions\Payments\CollectedPayments::totalMinor((string) $business->id), 'a reversed payment is not collected money');
+        foreach (['subscription_invoice.reopened_after_reversal', 'subscription_invoice.voided_superseded'] as $action) {
+            $this->assertSame(1, \App\Models\CommercialAuditRecord::withoutGlobalScopes()->where('action', $action)->count(), $action);
+        }
+        $this->assertSame([], \App\Domain\CommercialBilling\Subscriptions\SubscriptionLedgerInvariants::violations((string) $sub->id));
+    }
+
+    public function test_a_reversal_is_refused_and_changes_nothing_while_the_renewal_invoice_has_a_pending_payment(): void
+    {
+        [$business, $owner, $sub, $invoice] = $this->monthlyBusiness();
+        $payment = $this->pending($owner, $business, $invoice);
+        $admin = $this->admin();
+        $this->adminPost($admin, 'payments/'.$payment->id.'/verify', ['received_amount_minor' => 250000])->assertOk();
+        $renewal = $this->invoice($sub, \App\Models\SubscriptionPlanVersion::query()->firstOrFail(), 250000, ['expected_period_start' => now()->addDays(35), 'kind' => 'renewal']);
+        $renewalPayment = $this->pending($owner, $business, $renewal);
+
+        $this->adminPost($admin, 'payments/'.$payment->id.'/reverse', ['reason' => 'x'])->assertStatus(409)->assertJsonPath('error.code', 'SUBSCRIPTION_REVERSAL_BLOCKED')
+            ->assertJsonPath('error.details.blocking_invoice_id', (string) $renewal->id);
+
+        $this->assertSame('verified', $payment->refresh()->status);
+        $this->assertNull(SubscriptionPeriod::query()->sole()->voided_at, 'the period void rolled back with the refusal');
+        $this->assertSame('paid', $invoice->refresh()->status);
+        $this->assertSame('open', $renewal->refresh()->status);
+        $this->assertSame('pending_verification', $renewalPayment->refresh()->status);
+        $this->assertSame(250000, \App\Domain\CommercialBilling\Subscriptions\Payments\CollectedPayments::totalMinor((string) $business->id));
+
+        // Once that payment is rejected the reversal can proceed.
+        $this->adminPost($admin, 'payments/'.$renewalPayment->id.'/reject', ['reason' => 'not on the statement'])->assertOk();
+        $this->adminPost($admin, 'payments/'.$payment->id.'/reverse', ['reason' => 'x'])->assertOk();
+        $this->assertSame('open', $invoice->refresh()->status);
+        $this->assertSame('void', $renewal->refresh()->status);
     }
 
     public function test_every_other_transition_is_refused(): void

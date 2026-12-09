@@ -12,7 +12,7 @@ import fs from 'node:fs';
  * Run:  E2E_EMAIL=... E2E_PASSWORD=... npx playwright test e2e/subscription/admin-payments-real.spec.ts   (dashboard on :5173, Laravel on :8000)
  * Set PW_CHROMIUM to a Chromium/Chrome executable if the bundled one is not installed.
  */
-const OUT = path.resolve(process.cwd(), '../docs/billing/phase3-screenshots');
+const OUT = path.resolve(process.cwd(), process.env.E2E_SHOT_DIR ?? '../docs/billing/phase3-screenshots');
 const EMAIL = process.env.E2E_EMAIL ?? '';
 const PASSWORD = process.env.E2E_PASSWORD ?? '';
 test.skip(!EMAIL || !PASSWORD, 'E2E_EMAIL and E2E_PASSWORD (a locally seeded SuperAdmin) are required');
@@ -78,7 +78,8 @@ test.describe.serial('SuperAdmin subscription payments against the real backend'
     await dlg.getByTestId('verify-confirm').click();
     await expect(page.getByTestId('period-result')).toBeVisible();
     const start = await page.getByTestId('period-start').innerText();
-    await expect(page.getByTestId('period-end')).toContainText(/Covered until: \d{1,2}-\w{3}-20\d\d/);
+    await expect(page.getByTestId('period-end')).toContainText(/Period ends: \d{1,2}-\w{3}-20\d\d/);
+    await expect(page.getByTestId('activated-period')).toContainText('actually created');
     const end = await page.getByTestId('period-end').innerText();
     await expect(page.getByTestId('payment-status')).toHaveText('Verified');
     await shot(page, 'verified-period');

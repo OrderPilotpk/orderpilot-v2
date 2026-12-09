@@ -101,9 +101,7 @@ class Business extends Model
         }
 
         // Legacy weekly businesses only: an active paid subscription means trial expiration doesn't block access
-        $activeSub = $this->relationLoaded('activeSubscription')
-            ? $this->activeSubscription
-            : $this->activeSubscription()->with('plan')->first();
+        $activeSub = $this->resolvedActiveSubscription();
 
         if ($activeSub && $activeSub->status === 'active' && $activeSub->amount > 0) {
             return false;
@@ -157,9 +155,7 @@ class Business extends Model
             return now()->lessThan($this->trial_ends_at);
         }
 
-        $activeSub = $this->relationLoaded('activeSubscription')
-            ? $this->activeSubscription
-            : $this->activeSubscription()->with('plan')->first();
+        $activeSub = $this->resolvedActiveSubscription();
 
         if ($activeSub && $activeSub->status === 'active' && $activeSub->amount > 0) {
             return false;
@@ -307,6 +303,16 @@ class Business extends Model
         return $this->hasOne(Subscription::class)->latest('created_at');
     }
 
+    /** The legacy active subscription (with its plan): the loaded relation, else one lookup per read snapshot (EntitlementSnapshot). */
+    private function resolvedActiveSubscription(): ?Subscription
+    {
+        if ($this->relationLoaded('activeSubscription')) {
+            return $this->activeSubscription;
+        }
+
+        return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::remember('legacy-sub:'.$this->id, fn () => $this->activeSubscription()->with('plan')->first());
+    }
+
     public function activeSubscription(): HasOne
     {
         return $this->hasOne(Subscription::class)
@@ -342,9 +348,7 @@ class Business extends Model
         }
 
         // 2. Dynamic DB Active Subscription Plan check
-        $activeSub = $this->relationLoaded('activeSubscription')
-            ? $this->activeSubscription
-            : $this->activeSubscription()->with('plan')->first();
+        $activeSub = $this->resolvedActiveSubscription();
 
         if ($activeSub && $activeSub->plan) {
             return $activeSub->plan->hasFeature($featureKey);

@@ -8,6 +8,7 @@ import { FeatureGrantsPanel } from './FeatureGrantsPanel';
 import { useBusinessInvoices, useSubscriptionMutations } from './subscriptionApi';
 import { formatDate, mapSubscriptionError, money, STATE_LABEL, STATE_VARIANT, type SubscriptionErrorInfo } from './subscriptionLogic';
 import { useServicingDisabled } from './servicingStore';
+import { useServicingStatusSync } from './subscriptionApi';
 import { Explain, LiveStatus, ServicingBanner, SERVICING_OFF_HINT } from './SubscriptionUi';
 import type { MonthlySubscriptionSummary, SubscriptionInvoice } from './subscriptionTypes';
 
@@ -19,6 +20,7 @@ type Dlg = { kind: 'void'; invoice: SubscriptionInvoice } | { kind: 'reactivate'
 export function BusinessSubscriptionCard({ businessId, subscription }: { businessId: string; subscription: MonthlySubscriptionSummary }) {
   const invoices = useBusinessInvoices(businessId);
   const { voidInvoice, reactivation } = useSubscriptionMutations();
+  useServicingStatusSync();
   const servicingOff = useServicingDisabled();
   const focus = useRestoreFocus('[data-testid="business-subscription"]');
   const [dialog, setDialog] = useState<Dlg>(null);

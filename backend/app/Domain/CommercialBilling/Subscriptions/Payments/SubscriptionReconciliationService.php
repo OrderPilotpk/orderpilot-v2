@@ -4,6 +4,8 @@ namespace App\Domain\CommercialBilling\Subscriptions\Payments;
 
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\ReferenceClaimLock;
+use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent;
+use App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService;
 use App\Models\Business;
 use App\Models\CommercialReceivingAccount;
 use App\Models\SubscriptionInvoice;
@@ -26,13 +28,61 @@ use Illuminate\Support\Facades\DB;
  */
 final class SubscriptionReconciliationService
 {
+    /** Kinds an administrator may open by hand. */
     public const KINDS = ['duplicate_transfer', 'incorrect_amount', 'overpayment', 'underpayment', 'unmatched_receipt'];
+
+    /** Opened by the system when a payment arrives for (or is pending on) a subscription that can no longer be activated. Never opened by hand. */
+    public const KIND_NOT_ACTIVATABLE = 'payment_not_activatable';
+
+    /** The stable system reason stored as the payment's reject_reason when it moves to an exception. */
+    public const SYSTEM_REJECT_REASON = 'cannot_activate';
 
     public function __construct(
         private readonly CommercialAuditService $audit,
         private readonly ReferenceClaimLock $locks,
         private readonly ReferenceClaims $claims,
+        private readonly SubscriptionInvoiceService $invoices,
     ) {}
+
+    /**
+     * Moves a PENDING payment that can no longer be activated to its terminal state and opens the audited exception that carries its
+     * money and its bank reference, in the caller's transaction (spec §9.5; docs/billing/SUBSCRIPTION_REVERSAL_SCENARIOS.md R7):
+     *
+     *  - payment pending -> rejected (system reason `cannot_activate`, no rejecting administrator). That is the only terminal state the
+     *    payment matrix allows from pending without coverage, and a rejected payment frees its reference claim ...
+     *  - ... which the new open exception takes over in the same transaction (the claim index of the exception is unique among open rows
+     *    and the claim query counts every exception, open or resolved), so a consumed transfer can never be reused;
+     *  - the amount, the reference key, the invoice and the payment are copied onto the exception; manual reconciliation (link, refund by
+     *    TWO administrators, dismiss) works exactly as for any other exception.
+     * The invoice is left as it is (the caller voids it or has already voided it). No period is created and no money moves.
+     *
+     * The caller holds business -> reference (of this payment) -> subscription -> invoice -> payment and has re-read the payment as pending.
+     */
+    public function openForUnactivatablePayment(SubscriptionPayment $payment, string $blocker, string $createdById, ?string $actorId, CarbonImmutable $at): SubscriptionPaymentException
+    {
+        if ($payment->status !== SubscriptionPayment::PENDING) {
+            throw new PaymentRefusal('SUBSCRIPTION_PAYMENT_INVALID_TRANSITION', 'Only a payment waiting for verification can be moved to an exception.', 409);
+        }
+        $payment->update(['status' => SubscriptionPayment::REJECTED, 'rejected_by_id' => null, 'rejected_at' => $at, 'reject_reason' => self::SYSTEM_REJECT_REASON]);
+        $reason = "Money was claimed for a subscription that can no longer be activated ({$blocker}). It is held here for reconciliation: refund it (two administrators), apply it to an open invoice, or close it with a reason.";
+        $exception = SubscriptionPaymentException::query()->create([
+            'business_id' => $payment->business_id, 'kind' => self::KIND_NOT_ACTIVATABLE, 'amount_minor' => (int) $payment->amount_minor, 'reference_key' => $payment->reference_key,
+            'related_invoice_id' => $payment->subscription_invoice_id, 'related_payment_id' => $payment->id, 'status' => 'open', 'reason' => $reason, 'created_by_id' => $createdById,
+        ]);
+        $actorType = $actorId === null ? 'system' : 'user';
+        $this->audit->record((string) $payment->business_id, 'subscription_payment_rejected', $payment, $actorType, $actorId, self::SYSTEM_REJECT_REASON, $payment->external_reference,
+            ['status' => SubscriptionPayment::PENDING], ['status' => SubscriptionPayment::REJECTED, 'system_reason' => self::SYSTEM_REJECT_REASON, 'exception_id' => (string) $exception->id]);
+        $this->audit->record((string) $payment->business_id, 'subscription_exception_opened', $exception, $actorType, $actorId, $reason, $payment->external_reference, null,
+            ['kind' => self::KIND_NOT_ACTIVATABLE, 'amount_minor' => (int) $payment->amount_minor, 'related_invoice_id' => (string) $payment->subscription_invoice_id, 'related_payment_id' => (string) $payment->id, 'blocker' => $blocker]);
+
+        $invoice = SubscriptionInvoice::query()->findOrFail($payment->subscription_invoice_id);
+        $this->invoices->voidWhenUnpayable($invoice, 'Subscription can no longer be activated; the invoice cannot be paid ('.$blocker.').', $actorId, $at);
+        $subscriptionId = (string) $invoice->subscription_id;
+        $facts = ['payment_id' => (string) $payment->id, 'invoice_id' => (string) $payment->subscription_invoice_id, 'amount_minor' => (int) $payment->amount_minor, 'system_reason' => self::SYSTEM_REJECT_REASON, 'exception_id' => (string) $exception->id];
+        DB::afterCommit(static fn () => event(new SubscriptionLifecycleEvent(SubscriptionLifecycleEvent::PAYMENT_REJECTED, (string) $payment->business_id, $subscriptionId, (string) $payment->id, 'payment-rejected:'.$payment->id, $at, $facts)));
+
+        return $exception;
+    }
 
     /**
      * @param  array{business_id: string, kind: string, amount_minor: int, reason: string, payment_method?: ?string, reference?: ?string, related_invoice_id?: ?string, related_payment_id?: ?string}  $in
@@ -113,6 +163,14 @@ final class SubscriptionReconciliationService
             Business::query()->whereKey($head->business_id)->lockForUpdate()->firstOrFail();
             if ($refundKey !== null) {
                 $this->locks->acquire((string) $in['payment_method'], (string) $in['reference']);
+            }
+            if ($resolution === 'link') {
+                // Lock order (spec §17): the invoice is locked BEFORE the exception row (invoice -> payment -> exception), so a link can never
+                // wait on an invoice while holding the exception that a payment path is about to insert against.
+                $linkInvoiceId = (string) ($in['invoice_id'] ?? $head->related_invoice_id ?? '');
+                if ($linkInvoiceId !== '') {
+                    SubscriptionInvoice::query()->where('business_id', $head->business_id)->whereKey($linkInvoiceId)->lockForUpdate()->first();
+                }
             }
             $exception = SubscriptionPaymentException::query()->whereKey($head->id)->lockForUpdate()->firstOrFail();
             if ($exception->status !== 'open') {

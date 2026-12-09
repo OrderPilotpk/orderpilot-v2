@@ -226,6 +226,7 @@ export function MonthlyBilling() {
   }
 
   const sub = overview.data.subscription;
+  const servicingOff = overview.data.servicing?.enabled === false;
   const openInvoice = (invoices.data ?? []).find((i) => i.status === 'open') ?? null;
   const pendingPayment = openInvoice?.payment?.status === 'pending_verification' ? openInvoice.payment : null;
   const history = invoices.data ?? [];
@@ -269,10 +270,16 @@ export function MonthlyBilling() {
             ) : (
               !isOwner && <p className="text-sm text-ink-muted" data-testid="manager-readonly">Only the restaurant owner can pay this invoice.</p>
             )}
+            {servicingOff && !pendingPayment && (
+              <p role="status" className="text-sm rounded-xl border border-warning/30 bg-warning-soft p-3 text-ink" data-testid="servicing-off-notice">
+                Submitting a payment is temporarily unavailable. You can still read and download your invoices. Please try again later or contact OrderPilot support.
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {isOwner && !pendingPayment && (
                 <Button
-                  type="button" className="min-h-11" data-testid="pay-invoice"
+                  type="button" className="min-h-11" data-testid="pay-invoice" disabled={servicingOff}
+                  title={servicingOff ? 'Submitting a payment is temporarily unavailable.' : undefined}
                   onClick={() => { remember(); setPayOpen(true); }}
                 >
                   Pay this invoice

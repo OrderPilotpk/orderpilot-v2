@@ -19,7 +19,10 @@ export const STATE_VARIANT: Record<string, 'warning' | 'success' | 'danger' | 'n
 
 export const KIND_LABEL: Record<string, string> = {
   duplicate_transfer: 'Duplicate transfer', incorrect_amount: 'Incorrect amount', overpayment: 'Overpayment', underpayment: 'Underpayment', unmatched_receipt: 'Unmatched receipt',
+  payment_not_activatable: 'Payment for an inactive subscription',
 };
+/** The kinds an administrator may open by hand; `payment_not_activatable` is created by the system only. */
+export const MANUAL_KINDS = ['duplicate_transfer', 'incorrect_amount', 'overpayment', 'underpayment', 'unmatched_receipt'] as const;
 export const METHOD_LABEL: Record<string, string> = { bank_transfer: 'Bank transfer', raast: 'Raast', easypaisa: 'Easypaisa', jazzcash: 'JazzCash' };
 export const METHODS = ['bank_transfer', 'raast', 'easypaisa', 'jazzcash'] as const;
 export const RESOLUTION_LABEL: Record<string, string> = { applied_to_pending_invoice: 'Linked to an invoice', refunded_off_platform: 'Refunded outside OrderPilot', closed_no_action: 'Dismissed' };
@@ -51,7 +54,7 @@ const MESSAGES: Record<string, string> = {
   PAYMENT_SAME_ACTOR: 'A different administrator must do this. The person who submitted a payment cannot verify it, and the person who requested a refund cannot confirm it. There is no override: ask another SuperAdmin.',
   SUBSCRIPTION_PAYMENT_AMOUNT_MISMATCH: 'The amount does not match the invoice. Enter exactly what the bank shows; the invoice amount is fixed and a different amount cannot be verified.',
   SUBSCRIPTION_PAYMENT_INVALID_TRANSITION: 'This payment is no longer in a state where that action is allowed (someone may have just changed it). The list has been refreshed.',
-  SUBSCRIPTION_REVERSAL_NEEDS_REPLACEMENT: 'This payment cannot be reversed now because a later invoice is already open for this restaurant. Nothing was changed. Void or settle the open invoice first.',
+  SUBSCRIPTION_REVERSAL_BLOCKED: 'This payment cannot be reversed yet because another open invoice of this restaurant already has a payment waiting for verification. Nothing was changed. Reject or verify that payment first, then reverse this one.',
   SUBSCRIPTION_INVOICE_NOT_OPEN: 'This invoice is no longer open for payment.',
   SUBSCRIPTION_INVOICE_NOT_FOUND: 'This invoice no longer exists.',
   PAYMENT_REFERENCE_ALREADY_CLAIMED: 'This bank reference is already used by another payment, refund or exception.',

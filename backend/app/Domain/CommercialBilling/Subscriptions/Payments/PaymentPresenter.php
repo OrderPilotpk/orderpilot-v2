@@ -30,6 +30,8 @@ final class PaymentPresenter
             'proof' => $p->proof_mime === null ? null : ['mime_type' => $p->proof_mime, 'size_bytes' => (int) $p->proof_size],
             'created_at' => $p->created_at?->toIso8601String(),
             'activated_period' => $this->activatedPeriod($p),
+            // A payment the SYSTEM rejected because its subscription could no longer be activated: its money is held in an exception.
+            'rejection_code' => $p->status === SubscriptionPayment::REJECTED && $p->reject_reason === SubscriptionReconciliationService::SYSTEM_REJECT_REASON ? SubscriptionReconciliationService::SYSTEM_REJECT_REASON : null,
         ];
         if ($admin) {
             $row += [
@@ -42,12 +44,14 @@ final class PaymentPresenter
             if ($row['proof'] !== null) {
                 $row['proof']['sha256'] = $p->proof_sha256;
             }
+            $exception = $row['rejection_code'] === null ? null : SubscriptionPaymentException::query()->where('related_payment_id', $p->id)->where('kind', SubscriptionReconciliationService::KIND_NOT_ACTIVATABLE)->first();
+            $row['exception'] = $exception === null ? null : ['id' => (string) $exception->id, 'status' => $exception->status, 'resolution' => $exception->resolution];
         }
 
         return $row;
     }
 
-    /** The coverage a verified payment actually activated (null until verified, and after a reversal voids it). Additive, read-only. */
+    /** The coverage a verified payment actually activated: `{period_id, starts_at, ends_at}`; null until verified, and after a reversal voids it. */
     private function activatedPeriod(SubscriptionPayment $p): ?array
     {
         if ($p->status !== SubscriptionPayment::VERIFIED) {
@@ -55,7 +59,7 @@ final class PaymentPresenter
         }
         $period = SubscriptionPeriod::query()->where('subscription_payment_id', $p->id)->whereNull('voided_at')->first();
 
-        return $period === null ? null : ['starts_at' => $period->starts_at->toIso8601String(), 'ends_at' => $period->ends_at->toIso8601String()];
+        return $period === null ? null : ['period_id' => (string) $period->id, 'starts_at' => $period->starts_at->toIso8601String(), 'ends_at' => $period->ends_at->toIso8601String()];
     }
 
     /** @return array<string, mixed> */
