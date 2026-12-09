@@ -2,6 +2,7 @@
 
 namespace App\Domain\Agent\Restaurant;
 
+use App\Domain\CommercialBilling\Entitlements\EnforcementGate;
 use App\Domain\Restaurant\Services\CatalogSearchService;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Models\Business;
@@ -38,6 +39,11 @@ class MenuDeliveryService
     /** The newest usable flyer of this business (ties broken by id), re-verified in storage. */
     public function usableFlyer(Business $business, ?string $flyerId = null): ?MenuFlyer
     {
+        // Flyer sending is a plan feature (menu_flyer_processing): without it the customer gets the text menu. Files are kept.
+        if (! app(EnforcementGate::class)->allows($business, 'menu_flyer_processing')) {
+            return null;
+        }
+
         $usable = $this->flyers->getUsableFlyers((string) $business->id)
             ->sortBy([['created_at', 'desc'], ['id', 'desc']])
             ->values();

@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Domain\CommercialBilling\Entitlements\EnforcementGate;
 use App\Domain\Knowledge\Contracts\KnowledgeIndexer;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
@@ -32,6 +33,14 @@ class IndexKnowledgeSource implements ShouldQueue
         $source = KnowledgeSource::withoutGlobalScopes()->find($this->sourceId);
         if (! $source) {
             Log::warning("IndexKnowledgeSource: Source {$this->sourceId} not found.");
+
+            return;
+        }
+
+        // Not entitled (monthly plan without knowledge_faqs, or switched off): skip and keep every document, FAQ and chunk as is.
+        // Re-indexing resumes by itself the next time the source is saved while the feature is allowed.
+        if (! app(EnforcementGate::class)->allowsId((string) $source->business_id, 'knowledge_faqs')) {
+            Log::info("IndexKnowledgeSource: skipped source {$this->sourceId}: knowledge_faqs not entitled.");
 
             return;
         }

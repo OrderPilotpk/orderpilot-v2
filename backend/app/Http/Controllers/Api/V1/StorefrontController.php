@@ -135,7 +135,7 @@ class StorefrontController extends Controller
             'paymentInstructions' => $payments['instructions'],
             'bankDetails' => $bankDetails,
             'webOnlinePayments' => BusinessPaymentMethodService::webOnlinePaymentsEnabled($business),
-            'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
+            'tableOrderingEnabled' => $this->tableOrderingAvailability->isAvailable($business, $tableOrdering) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
             'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
             'deliveryZones' => $this->publicDeliveryZones($meta['delivery_zones'] ?? null),
             'takeawayEnabled' => array_key_exists('takeaway_enabled', $meta)
@@ -149,7 +149,8 @@ class StorefrontController extends Controller
         // is never paused by an empty wallet. The guest only ever sees "paused", never why.
         $payg = app(BusinessAccessPolicy::class);
         $tableQrOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_TABLE_QR, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_TABLE_QR));
-        $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB));
+        $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB))
+            && $business->hasFeature('web_ordering');
         $restaurant['onlineOrdering'] = [
             'tableQr' => $tableQrOpen,
             'web' => $webOpen,
@@ -1012,6 +1013,10 @@ class StorefrontController extends Controller
                 if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
                     $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
                 }
+                // Plan / platform entitlement for NEW web orders only (a retry of an accepted order returned above; tracking never lands here).
+                if (! $business->hasFeature('web_ordering')) {
+                    throw new CommercialAccessPausedException(CommercialAccessPolicySettings::CHANNEL_WEB);
+                }
                 $meta = $business->metadata ?? [];
                 if ($data['fulfillment_type'] === 'delivery') {
                     $enabled = array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true;
@@ -1224,6 +1229,9 @@ class StorefrontController extends Controller
 
         return ApiResponse::success([
             'enabled' => (bool) ($tableOrdering['enabled'] ?? false),
+            // Which layer makes table ordering unavailable (null while it is available): the UI says "not in your plan" only for
+            // FEATURE_NOT_IN_PLAN and never for OWNER_SETTING_OFF.
+            'unavailable_reason' => $this->tableOrderingAvailability->refusalCode($business, $tableOrdering),
             'tables' => $tables,
             'require_customer_name' => (bool) ($tableOrdering['require_customer_name'] ?? false),
             'require_customer_phone' => (bool) ($tableOrdering['require_customer_phone'] ?? false),
