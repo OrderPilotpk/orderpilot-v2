@@ -17,15 +17,15 @@ Nothing is issued for a closed subscription (`current_guard` null), `cancel_at_p
 An archived plan still renews on its pinned version.
 Boundaries are half-open and inclusive of the opening instant: `t-1s` nothing, `t` issued, `t+1s` no second invoice.
 
-- **Idempotency.** `issue_key = <subscription>:<expected start UTC>:<kind>` is unique. A repeat of the same logical issuance returns no new invoice. A paid or voided invoice for that key is never re-issued automatically.
+- **Idempotency.** `issue_key = <subscription>:<expected start UTC>:<kind>` is unique. A repeat of the same logical issuance returns no new invoice. A paid invoice, a live invoice, or one an administrator voided on purpose is never re-issued automatically. An invoice voided by the SYSTEM (`void_by IS NULL`: superseded by a reversal, or voided because the subscription cannot be activated) frees its period: the next automatic issuance uses the revision key `<base>:r<N>` (the key is unique including void rows, so the base key is never reused).
 - **One open invoice** per subscription and **one non-void invoice per expected period** (partial unique indexes). The service also catches a unique violation inside a savepoint and returns the invoice that won the race.
 - **Version and price.** The scheduled version is used when `expected_period_start >= scheduled_effective_period_start` (for a reactivation the later of `expected_period_start` and now is used, because the period will start at verification). `terms_changed` is true when the invoiced version differs from the version of the latest non-voided period (else latest paid invoice, else latest invoice). It is never true for an initial invoice.
 - **Snapshots** (immutable, also guarded by DB triggers): `plan_snapshot` (name, version, price, currency, interval, features and limits with labels as sold) and `receiving_accounts_snapshot` (active accounts at issuance).
 - **Numbers**: `OPS-YYYYMM-NNNNNN`, from `subscription_invoice_counters`. YYYYMM is the platform month in Asia/Karachi (one counter serves all restaurants). The increment runs in the issuing transaction, so a rollback returns the number (gap-tolerant, never duplicate). The unique index is the last line of defence.
 - **Money** is integer minor units (PKR). No tax fields or wording anywhere; documents say "Invoice" and "Payment receipt".
 - **Lifecycle events**: `INVOICE_ISSUED` after commit, dedupe key `invoice-issued:<invoice id>`. `raiseDueReminder(invoice, '3d'|'1d')` raises `INVOICE_DUE_REMINDER` for open invoices, dedupe key `invoice-due-reminder:<invoice id>:<stage>`. W4 owns the schedule and the listener.
-- **Audit** (`CommercialAuditService`): `subscription_invoice.issued`, `.voided`, `.reopened_after_reversal`, `.reversed_replaced`.
-- **Lock order**: business row, subscription row, invoice row. The counter is a leaf lock taken last, inside the insert. The coverage reads go through `InvoiceCoverageReader` (a replaceable class that reads only `subscription_periods` and the subscription).
+- **Audit** (`CommercialAuditService`): `subscription_invoice.issued`, `.voided`, `.voided_superseded` (a reversal superseded an unpaid later invoice), `.reopened_after_reversal`, and `subscription.plan_pointer_reconciled`.
+- **Lock order**: business row, (reference lock), subscription row, invoice rows, payment row. The counter is a leaf lock taken last, inside the insert. The coverage reads go through `InvoiceCoverageReader` (a replaceable class that reads only `subscription_periods` and the subscription).
 
 ## Job
 
@@ -35,23 +35,25 @@ Boundaries are half-open and inclusive of the opening instant: `t-1s` nothing, `
 
 `voidOpenInvoice(invoiceId, actorId, reason)`: reason of 5 to 500 characters is required. Only an `open` invoice with no pending or verified payment can be voided (reject the pending payment first). It is audited. A void invoice is terminal. `issueReactivationInvoice` (SuperAdmin) issues a fresh reactivation invoice for a lapsed subscription that has no open invoice.
 
+The system also voids invoices, always with `void_by IS NULL` and an audited reason: (a) `voidOpenInvoicesForCancellation` when the subscription is cancelled immediately (open invoices without a live payment; one with a live payment is left to its payment path, which then becomes an exception), (b) `voidWhenUnpayable` when a payment cannot activate, (c) `reopenAfterReversal` for a superseded unpaid invoice (below).
+
 ## Reversal rule and decision table
 
-DB guard: an invoice may go `open -> paid`, `open -> void`, `paid -> open` only. The one-open-invoice and one-non-void-per-period indexes always apply, and a paid invoice can never become void.
+DB guard: an invoice may go `open -> paid`, `open -> void`, `paid -> open` only. The one-open-invoice and one-non-void-per-period indexes always apply, and a paid invoice can never become void. Full rules and the scenario matrix (R1 to R8): `SUBSCRIPTION_REVERSAL_SCENARIOS.md`.
 
-W3 calls `SubscriptionInvoiceService::reopenOrReplaceAfterReversal(payment, actorId, at)` inside its reversal transaction, after marking the payment `reversed` and voiding the period, while it holds the lock chain. It takes no extra lock of its own on that path.
+The payment stream calls `SubscriptionInvoiceService::assertReopenable(payment)` (a pure read, before the period is voided) and then `reopenAfterReversal(payment, actorId, at)` inside its reversal transaction, after marking the payment `reversed` and voiding the period, while it holds business, reference, subscription, every open invoice (by id) and the payment. **The invoice whose money was reversed is the one that comes back.** It is never replaced by another invoice, and its snapshot, amount, plan version, expected start and due date never change (consent stays valid).
 
 | State when a verified payment is reversed | Result | Marker and audit |
 |---|---|---|
-| The invoice is `paid` and the subscription has **no other open invoice** | invoice `paid -> open`, `paid_at` cleared; amount, version and `due_at` are unchanged, so it shows overdue | `reversed_at`, `reversed_payment_id` set; audit `reopened_after_reversal`; outcome `reopened` |
-| The invoice is `paid` and **another invoice is open** (for example the next renewal issued early) | the original **stays `paid`**; the open invoice stands in as the replacement | `reversed_at`, `reversed_payment_id`, `replaced_by_invoice_id = open invoice`; audit `reversed_replaced`; outcome `kept_paid_replaced` |
+| The invoice is `paid`, no other open invoice | `paid -> open`, `paid_at` cleared; terms unchanged, so it shows overdue | `reversed_at`, `reversed_payment_id`; audit `reopened_after_reversal`; outcome `reopened` |
+| The invoice is `paid` and a **later invoice is open and unpaid** (no live payment) | the later invoice is **voided by the system** (`void_by` null, audit `voided_superseded`), then the original `paid -> open`. Renewal issuance derives a new invoice from the corrected coverage once the original is settled | outcome `reopened_superseding`; `superseded_invoice_ids` in the audit |
+| The invoice is `paid` and another open invoice has a **pending or verified payment** | **refused**, `409 SUBSCRIPTION_REVERSAL_BLOCKED` (`details.blocking_invoice_id`, `blocking_invoice_number`); nothing changes. Reject or verify that payment first | none |
+| A later invoice is already **paid** | it stays paid with its period; only the reversed invoice reopens (the coverage gap is not credited) | outcome `reopened` |
 | The invoice is already `open` (repeat call), `void`, or another verified payment backs it | nothing | outcome `noop` (idempotent) |
 
-Why no second "fresh invoice for the same expected period" exists: while the original is `paid`, the per-period unique index refuses another non-void invoice for that period, and a paid invoice cannot be voided. The open invoice that already exists is the replacement. It is sound because a period starts at `max(verification time, covered_until)` (spec §8.3) and `covered_until` fell back when the period was voided, so paying the open invoice covers the gap. Later renewal issuance follows the new `covered_until`.
+The plan-version pointer (`plan_version_id`, "the version of the NEXT invoice") is **derived** from the live periods and non-void invoices by `PinnedVersionDeriver`, never rolled back from an earlier value. A pending scheduled change is not evidence for the pointer. A correction is written to the audit trail as `subscription.plan_pointer_reconciled`.
 
-If the replacement is later voided by SuperAdmin, `voidOpenInvoice` reopens the original that it replaced (`paid -> open`), so the restaurant always has exactly one invoice to pay. If the replacement is paid, the original stays `paid` with its reversal marker (no receipt, since its payment is not verified).
-
-The payment must already be `reversed` when the method is called; otherwise `InvalidArgumentException`.
+The payment must already be `reversed` when the method is called; otherwise `InvalidArgumentException`. `replaced_by_invoice_id` stays in the schema (nullable, legacy, never written by the new flow) because the guard triggers list it as mutable; the migration is unchanged.
 
 ## Documents and endpoints
 

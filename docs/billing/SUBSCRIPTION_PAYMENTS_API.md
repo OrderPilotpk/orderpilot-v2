@@ -7,6 +7,9 @@ Money is integer minor units (PKR). Success is `{data, meta?}`; errors are `{err
 ## Rollout control
 Every mutation answers **409 `SUBSCRIPTION_SERVICING_DISABLED`** while `commercial_billing.monthly.servicing_enabled` is off (default off). Reads always work. The gate is route middleware `EnsureSubscriptionServicingEnabled`; it runs after authentication, tenant and role checks (so a manager still gets 403, not 409).
 
+### Knowing up front whether servicing is on
+The screens read availability instead of trying a mutation and failing: the owner read `GET /api/v1/billing/subscription` carries `servicing: {enabled}`, and SuperAdmin has `GET /api/v1/superadmin/subscription-billing/status` returning `{servicing_enabled, notices_mode, onboarding_enabled, plan_publication_enabled}` (the config the middleware enforces; a read, never gated; `EnsureSuperAdmin` + 2FA). When servicing is off the owner page disables Pay and Cancel with an explanation and the SuperAdmin queue disables verify, reject, reverse, exception and refund actions with the same explanation. The 409 `SUBSCRIPTION_SERVICING_DISABLED` answer stays the backstop.
+
 ## Restaurant (owner / manager)
 Base `/api/v1/billing/subscription`, middleware tenant + member + `role:owner,manager`; the POST is owner only. Send `X-Business-Id`.
 
@@ -27,6 +30,7 @@ Base `/api/v1/superadmin/subscription-billing`.
 |---|---|
 | `GET /payments` | queue: pending first, then oldest; filters `status`, `business_id`, `search` (reference), `per_page`; shows business, submitter, checksum |
 | `GET /payments/{payment}`, `GET /payments/{payment}/proof` | detail and streamed proof |
+| `GET /status` | rollout controls (see above); never gated |
 | `POST /payments/{payment}/verify` | body `received_amount_minor` (what the bank shows; must equal the invoice); gated |
 | `POST /payments/{payment}/reject` | body `reason` (required); gated |
 | `POST /payments/{payment}/reverse` | body `reason` (required); gated |
@@ -46,8 +50,11 @@ Base `/api/v1/superadmin/subscription-billing`.
 ```
 Anything else is refused (`SUBSCRIPTION_PAYMENT_INVALID_TRANSITION`, also by DB trigger). Verify, reject and reverse are idempotent on their target state (verifying a verified payment returns it and creates nothing). Pending, rejected and reversed payments never extend coverage; only verification calls `SubscriptionPeriodWriter::activateForPayment`.
 
+**Activated coverage:** `activated_period {starts_at, ends_at, period_id}` appears on a verified payment in BOTH the owner and SuperAdmin payment APIs (one presenter, `PaymentPresenter`); it is `null` for any other state, including reversed. It is the period actually created, which can start later than the invoice's expected start (late payment, early renewal). The SuperAdmin queue and payment detail show it instead of the invoice's expected start.
+
 **Verification (one transaction):** lock chain, re-check payment pending, verifier is not the submitter, invoice open, received amount = payment amount = invoice amount, reference not claimed elsewhere; then payment `verified` with `verified_amount_minor = amount_minor`, invoice `paid`, `activateForPayment`, audit (`subscription_payment_verified`), and after commit `SubscriptionLifecycleEvent` `PAYMENT_VERIFIED`. Submit raises `PAYMENT_SUBMITTED`, reject `PAYMENT_REJECTED`, reverse `PAYMENT_REVERSED` (also after commit; facts are ids and amounts only).
-**Reversal:** `SubscriptionPeriodWriter::voidForPayment`, then payment `reversed`, then `InvoiceReversalPort::reopenOrReplaceAfterReversal` (the invoice workstream's seam; spec §25.2). The default `DirectInvoiceReversal` reopens the paid invoice unless another invoice of the subscription is already open, in which case the whole reversal is refused (`SUBSCRIPTION_REVERSAL_NEEDS_REPLACEMENT`) and nothing changes. A reversed payment keeps its reference claimed.
+**Reversal:** `InvoiceReversalPort::assertReopenable` first (pure read), then `SubscriptionPeriodWriter::voidForPayment`, payment `reversed`, then `InvoiceReversalPort::reopenAfterReversal` (implemented by `SubscriptionInvoiceService` through `InvoiceServiceReversal`; spec §25.2). **The invoice that was paid reopens with its original terms**; an unpaid later open invoice is voided by the system (audited `subscription_invoice.voided_superseded`) and a fresh one is derived from the corrected coverage later. If another open invoice already has a pending or verified payment the whole reversal is refused (`409 SUBSCRIPTION_REVERSAL_BLOCKED`, `details.blocking_invoice_id`) and nothing changes. The plan-version pointer is derived from the records (`PinnedVersionDeriver`), never rolled back. A reversed payment keeps its reference claimed and is not collected money (`CollectedPayments`). All rules and the R1 to R8 scenario matrix: `SUBSCRIPTION_REVERSAL_SCENARIOS.md`.
+**Collected money:** `status = verified AND reversed_at IS NULL` (`CollectedPayments`); no other definition exists.
 **Separation of duties:** the verifier is never the submitter, including payments a SuperAdmin entered on a restaurant's behalf (service `PAYMENT_SAME_ACTOR`, and the trigger `SUBSCRIPTION_PAYMENT_SEPARATION_OF_DUTIES`). There is no override.
 
 ## Exceptions and refunds
@@ -55,6 +62,7 @@ Anything else is refused (`SUBSCRIPTION_PAYMENT_INVALID_TRANSITION`, also by DB 
 - **link** (`applied_to_pending_invoice`): the exception amount equals an OPEN invoice of the same restaurant that has no live payment; the exception's transfer reference is not already consumed (`PAYMENT_REFERENCE_ALREADY_CLAIMED`); a duplicate transfer can never be linked. It only releases the reference for the one submission that pays that invoice; the normal submit and verify path then runs, so activation happens exactly once.
 - **refund** (`refunded_off_platform`): two steps by two different administrators. Step 1 (`resolve`) records the requester, the refund method and bank reference (stored as `refund_reference` = `method:reference`); the exception stays open (`awaiting_second_administrator`). Step 2 (`confirm-refund`, a different SuperAdmin, else `PAYMENT_SAME_ACTOR`) appends the `subscription_refunds` row (`requested_by_id` is the step 1 admin, `approved_by_id` the confirmer; also enforced by trigger `SUBSCRIPTION_REFUND_SAME_ACTOR`) and closes the exception. The refund reference must differ from the received money's reference and claims its `reference_key` across all paths. Refunds are append-only and never alter a payment or coverage.
 - **dismiss** (`closed_no_action`): reason required (kept in the audit record).
+- **Automatic exception `payment_not_activatable`:** money that arrives for a subscription that can no longer be activated (closed, or cancelled with the cancellation in effect; `ActivationBlocker`) is never left waiting. Submission (the restaurant or a SuperAdmin on its behalf), verification and an immediate cancellation with pending payments each turn the payment into a rejected payment (`reject_reason = cannot_activate`, `rejected_by_id` null, `rejection_code` in the API) plus an OPEN exception that keeps the amount and the reference claim (`reference_key`), links the payment and invoice, is audited (`subscription_payment_rejected`, `subscription_exception_opened`) and raises `PAYMENT_REJECTED` after commit. The invoice that cannot be paid is voided by the system (`void_by` null). Resolution is the same manual flow as any exception: link, refund (two administrators), dismiss. A cancellation at period end does not block (coverage still extends until the end). The SuperAdmin payment shows `exception` on the rejected payment; the exceptions panel lists the kind.
 An exception that carries a `reference_key` holds it permanently (open or resolved): a consumed bank transfer is never reusable. The only release is the `link` case above.
 
 ## Reference protection (all financial paths)
@@ -75,16 +83,16 @@ An exception that carries a `reference_key` holds it permanently (open or resolv
 | 403 | `PAYMENT_SAME_ACTOR` | verifier = submitter, or refund confirmer = requester |
 | 403 | `FORBIDDEN_SUPERADMIN`, `TWO_FACTOR_SETUP_REQUIRED` | not a SuperAdmin / 2FA not set up |
 | 409 | `SUBSCRIPTION_PAYMENT_INVALID_TRANSITION` | transition not in the matrix |
-| 409 | `SUBSCRIPTION_REVERSAL_NEEDS_REPLACEMENT` | a later invoice is open; reversal refused, nothing changed |
+| 409 | `SUBSCRIPTION_REVERSAL_BLOCKED` | another open invoice has a pending or verified payment; reject or verify it first, nothing changed (`details.blocking_invoice_id`, `blocking_invoice_number`) |
 | 409 | `SUBSCRIPTION_EXCEPTION_NOT_OPEN`, `SUBSCRIPTION_EXCEPTION_NOT_PENDING_REFUND`, `SUBSCRIPTION_EXCEPTION_CHANGED` | exception state |
 
 ## Lock order (spec §17; never reversed)
-`business row -> advisory reference lock -> subscription row -> invoice row -> payment row`. Verify, reject and reverse read the chain ids without a lock, then lock in that order and re-read and re-validate under the locks. Exceptions: `business -> reference lock -> exception row`. Payment paths never touch order or wallet rows. The business row lock serialises everything of one restaurant; the advisory lock serialises one reference across restaurants and across wallet, statement and subscription paths. `lockForUpdate` is a no-op on SQLite: concurrency is proven on PostgreSQL (`tests/PostgresConcurrency/PostgresMonthlyPaymentRaceTest.php`).
+`business row -> advisory reference lock -> subscription row -> invoice row -> payment row`. Verify, reject and reverse read the chain ids without a lock, then lock in that order and re-read and re-validate under the locks. Reversal additionally locks every open invoice of the subscription (by id) before the payment. Exceptions: `business -> reference lock -> (invoice for link) -> exception row`; cancellation: `business -> reference locks of its pending payments (by key) -> subscription -> open invoices -> pending payments`. The order is verified by a recorder on PostgreSQL: `LOCK_ORDER_VERIFICATION.md`. Payment paths never touch order or wallet rows. The business row lock serialises everything of one restaurant; the advisory lock serialises one reference across restaurants and across wallet, statement and subscription paths. `lockForUpdate` is a no-op on SQLite: concurrency is proven on PostgreSQL (`tests/PostgresConcurrency/PostgresMonthlyPaymentRaceTest.php`).
 
 ## Seams other workstreams bind
 - `SubscriptionPeriodWriter` (W1): called inside verify/reverse; tests use a double.
-- `InvoiceReversalPort` (W2): the invoice service should bind its own implementation (`bindIf` in `AppServiceProvider` leaves an earlier binding in place).
+- `InvoiceReversalPort` (W2): bound to `InvoiceServiceReversal`, which delegates to `SubscriptionInvoiceService` and maps its refusal to `PaymentRefusal` (the former `DirectInvoiceReversal` stand-in was removed).
 - `SubscriptionLifecycleEvent` (W4 listens).
 
 ## Audit
-`CommercialAuditService` records (business scoped, immutable): `subscription_payment_submitted|verified|rejected|reversed`, `subscription_exception_opened|linked|dismissed`, `subscription_refund_requested|recorded`. Proof paths and secrets are never written to audit or events.
+`CommercialAuditService` records (business scoped, immutable): `subscription_payment_submitted|verified|rejected|reversed`, `subscription_exception_opened|linked|dismissed`, `subscription_refund_requested|recorded`; invoice side `subscription_invoice.voided_superseded|reopened_after_reversal`, `subscription.plan_pointer_reconciled`. Proof paths and secrets are never written to audit or events.
