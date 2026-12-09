@@ -31,6 +31,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(\App\Domain\CommercialBilling\Entitlements\PlanEntitlementSource::class, \App\Domain\CommercialBilling\Entitlements\NullPlanEntitlementSource::class);
         $this->app->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, \App\Domain\CommercialBilling\Notifications\MailPaygNoticeTransport::class);
 
         // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).

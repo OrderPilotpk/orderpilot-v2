@@ -336,6 +336,11 @@ class Business extends Model
             return $override;
         }
 
+        // The online ordering page was never plan-gated for weekly restaurants: it stays open to them (Phase 2 adds the key).
+        if ($featureKey === 'web_ordering') {
+            return true;
+        }
+
         // 2. Dynamic DB Active Subscription Plan check
         $activeSub = $this->relationLoaded('activeSubscription')
             ? $this->activeSubscription
