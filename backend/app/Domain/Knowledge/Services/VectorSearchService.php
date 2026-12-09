@@ -84,6 +84,9 @@ class VectorSearchService
         ?string $queryModel = null,
         ?int $queryDimension = null
     ): array {
+        if (! app(\App\Domain\CommercialBilling\Entitlements\EnforcementGate::class)->allowsId($businessId, 'knowledge_faqs')) {
+            return [];
+        }
         $minSimilarity ??= (float) config('knowledge.retrieval.vector_min_similarity');
         $boundedQuery = mb_substr(trim($query), 0, self::MAX_QUERY_CHARS, 'UTF-8');
         if (empty($boundedQuery)) {

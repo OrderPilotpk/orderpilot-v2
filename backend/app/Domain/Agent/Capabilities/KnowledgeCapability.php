@@ -3,6 +3,7 @@
 namespace App\Domain\Agent\Capabilities;
 
 use App\Domain\Agent\Tools\SearchKnowledgeTool;
+use App\Domain\CommercialBilling\Entitlements\EnforcementGate;
 use App\Models\Business;
 
 class KnowledgeCapability implements Capability
@@ -16,7 +17,8 @@ class KnowledgeCapability implements Capability
 
     public function appliesTo(Business $business): bool
     {
-        return $business->hasCapability('knowledge');
+        return $business->hasCapability('knowledge')
+            && app(EnforcementGate::class)->allows($business, 'knowledge_faqs');
     }
 
     public function tools(Business $business): array
