@@ -196,3 +196,13 @@ Schedule::command('subscriptions:reconcile')
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('subscriptions-reconcile');
+
+// Monthly billing Phase 4: executes the scheduled monthly -> PAYG transitions whose paid period has ended. A no-op unless BOTH
+// COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED and COMMERCIAL_MONTHLY_SERVICING_ENABLED are on (rows then simply stay scheduled). Every minute so
+// the gap between the end of the paid period and the switch stays short. A transition that cannot run becomes `blocked`: never retried here.
+Schedule::command('commercial:execute-transitions')
+    ->everyMinute()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-execute-transitions');

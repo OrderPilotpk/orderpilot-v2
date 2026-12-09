@@ -274,7 +274,7 @@ final class BillingModeService
     }
 
     /** Starts the restaurant's PAYG pricing now (superseding its weekly version, or creating one when it has none). */
-    private function establishPaygPricing(Business $business, string $choice, string $actorId): BusinessBillingPricingVersion
+    public function establishPaygPricing(Business $business, string $choice, string $actorId): BusinessBillingPricingVersion
     {
         $pricing = app(CommercialPricingVersionService::class);
         $resolver = app(PaygPricingResolver::class);

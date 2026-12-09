@@ -179,6 +179,19 @@ Route::prefix('v1')->group(function () {
                 Route::post('businesses/{business}/reactivation-invoice', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'reactivation'])->whereUuid('business')->middleware('throttle:30,1');
             });
 
+            // Monthly billing Phase 4: billing-model transitions PAYG <-> monthly (SuperAdmin only; mutations need COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED, reads always work).
+            Route::prefix('billing-model')->group(function () {
+                $c = \App\Http\Controllers\Api\V1\SuperAdminBillingModelController::class;
+                Route::get('transitions', [$c, 'index']);
+                Route::get('businesses/{business}/readiness', [$c, 'readiness'])->whereUuid('business');
+                Route::get('businesses/{business}/history', [$c, 'history'])->whereUuid('business');
+                Route::post('businesses/{business}/switch', [$c, 'switch'])->whereUuid('business')->middleware('throttle:20,1');
+                Route::post('businesses/{business}/transitions', [$c, 'schedule'])->whereUuid('business')->middleware('throttle:20,1');
+                Route::post('transitions/{transition}/cancel', [$c, 'cancel'])->whereUuid('transition')->middleware('throttle:30,1');
+                Route::post('transitions/{transition}/reschedule', [$c, 'reschedule'])->whereUuid('transition')->middleware('throttle:20,1');
+                Route::post('transitions/{transition}/retry', [$c, 'retry'])->whereUuid('transition')->middleware('throttle:20,1');
+            });
+
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
                 // Monthly billing Phase 2: plan catalog, plans and immutable versions (SuperAdmin; no subscriptions, payments or invoices).

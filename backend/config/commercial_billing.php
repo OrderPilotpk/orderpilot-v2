@@ -105,6 +105,14 @@ return [
     ],
 
     /*
+    | Billing-model transitions (monthly billing Phase 4). Only read when `monthly.transitions_enabled` is on. An order completed
+    | less than this many seconds ago that has no settled fee record yet blocks a switch (the billing job has not processed it).
+    */
+    'transitions' => [
+        'recent_completion_seconds' => (int) env('COMMERCIAL_TRANSITION_RECENT_COMPLETION_SECONDS', 900),
+    ],
+
+    /*
     | Subscription lifecycle parameters (monthly billing Phase 3). They only matter once a monthly restaurant has a subscription, which
     | needs the rollout controls above; the approved defaults are a three-day grace (A-1) and invoices issued seven days before the end.
     */

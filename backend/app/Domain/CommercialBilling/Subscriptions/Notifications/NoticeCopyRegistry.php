@@ -64,6 +64,7 @@ final class NoticeCopyRegistry
             E::CANCELLED => ['Your subscription was cancelled', 'Your subscription cancellation was recorded.'],
             E::PLAN_CHANGE_SCHEDULED => ['A plan change is scheduled', 'A plan change was scheduled for your next period.'],
             E::PLAN_CHANGE_CANCELLED => ['A plan change was cancelled', 'The scheduled plan change was cancelled. Your plan stays as it is.'],
+            E::MODEL_TRANSITION_BLOCKED => ['A billing model change needs attention', 'A scheduled billing model change could not run. Open the restaurant billing page to retry, reschedule or cancel it.'],
         ];
         $ur = [
             E::INVOICE_ISSUED => ['آپ کی سبسکرپشن انوائس تیار ہے', '{amount} {currency} کی انوائس جاری کی گئی ہے۔ ادائیگی کی آخری تاریخ {due_date} ہے۔'],
@@ -78,6 +79,7 @@ final class NoticeCopyRegistry
             E::CANCELLED => ['آپ کی سبسکرپشن منسوخ کر دی گئی', 'آپ کی سبسکرپشن کی منسوخی درج کر لی گئی ہے۔'],
             E::PLAN_CHANGE_SCHEDULED => ['پلان کی تبدیلی طے کی گئی ہے', 'آپ کی اگلی مدت کے لیے پلان کی تبدیلی طے کی گئی ہے۔'],
             E::PLAN_CHANGE_CANCELLED => ['پلان کی تبدیلی منسوخ کر دی گئی', 'طے شدہ پلان کی تبدیلی منسوخ کر دی گئی۔ آپ کا پلان وہی رہے گا۔'],
+            E::MODEL_TRANSITION_BLOCKED => ['بلنگ ماڈل کی تبدیلی پر توجہ درکار ہے', 'طے شدہ بلنگ ماڈل کی تبدیلی نہیں چل سکی۔ دوبارہ کوشش، نئی تاریخ یا منسوخی کے لیے ریسٹورنٹ کا بلنگ صفحہ کھولیں۔'],
         ];
         $out = [];
         foreach (['en' => $en, 'ur' => $ur] as $locale => $set) {
