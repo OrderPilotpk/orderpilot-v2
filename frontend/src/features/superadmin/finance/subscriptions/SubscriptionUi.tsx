@@ -2,23 +2,26 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../../components/ui/dialog';
+import { useQueryClient } from '@tanstack/react-query';
 import { servicingStore, useServicingDisabled } from './servicingStore';
+import { STATUS_KEY } from './subscriptionApi';
 import { mapSubscriptionError, money, rupeesToMinor, type SubscriptionErrorInfo } from './subscriptionLogic';
 
 export const SERVICING_OFF_HINT = 'Monthly servicing is switched off on this server, so changes are disabled.';
 
-/** Shown on every screen that changes subscription money state once the server has refused a change with SUBSCRIPTION_SERVICING_DISABLED. */
+/** Shown on every screen that changes subscription money state when the server reports servicing off (status read) or has refused a change with SUBSCRIPTION_SERVICING_DISABLED. */
 export function ServicingBanner() {
   const disabled = useServicingDisabled();
+  const client = useQueryClient();
   if (!disabled) return null;
   return (
     <div role="status" aria-live="polite" className="flex flex-wrap items-start gap-3 rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-warning" data-testid="servicing-disabled-banner">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="font-semibold">Monthly servicing is switched off</p>
-        <p>The server refused the last change (SUBSCRIPTION_SERVICING_DISABLED). You can still read payments, invoices and exceptions, but verifying, rejecting, reversing, resolving, voiding and granting are disabled until servicing is switched on.</p>
+        <p>The server reports that monthly servicing is off (SUBSCRIPTION_SERVICING_DISABLED). You can still read payments, invoices and exceptions, but verifying, rejecting, reversing, resolving, voiding and granting are disabled until servicing is switched on.</p>
       </div>
-      <Button size="sm" variant="outline" onClick={() => servicingStore.reset()} data-testid="servicing-recheck">Check again</Button>
+      <Button size="sm" variant="outline" onClick={() => { servicingStore.reset(); void client.invalidateQueries({ queryKey: STATUS_KEY }); }} data-testid="servicing-recheck">Check again</Button>
     </div>
   );
 }

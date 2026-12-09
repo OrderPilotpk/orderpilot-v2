@@ -169,6 +169,12 @@ final class EntitlementResolver
      */
     private function monthlyContext(Business $business): array
     {
+        return EntitlementSnapshot::remember('monthly-context:'.$business->id, fn () => $this->loadMonthlyContext($business));
+    }
+
+    /** @return array{features: list<string>|null, status: SubscriptionStatus|null, grants: array<string, string>} */
+    private function loadMonthlyContext(Business $business): array
+    {
         $features = $this->plans->featuresFor($business);
         $status = $features === null ? null : ($this->subscriptions ?? app(SubscriptionStatusReader::class))->statusFor($business);
         $grants = [];
@@ -283,12 +289,13 @@ final class EntitlementResolver
     private function purchasedPeriodCovering(Business $business, string $feature): ?BusinessAddonPurchase
     {
         $now = now();
-
-        return BusinessAddonPurchase::query()->where('business_addon_purchases.business_id', $business->id)
+        // One read of the restaurant's active paid periods (with the catalog version each was purchased under); the feature is matched in memory.
+        $active = EntitlementSnapshot::remember('addon-purchases:'.$business->id, fn () => BusinessAddonPurchase::query()->where('business_addon_purchases.business_id', $business->id)
             ->where('period_starts_at', '<=', $now)->where('period_ends_at', '>', $now)
             ->join('addon_catalog_versions as v', 'v.id', '=', 'business_addon_purchases.catalog_version_id')
-            ->orderByDesc('period_ends_at')->orderBy('business_addon_purchases.sku')->get(['business_addon_purchases.*', 'v.features as covered'])
-            ->first(fn ($p) => in_array($feature, (array) json_decode((string) $p->covered, true), true));
+            ->orderByDesc('period_ends_at')->orderBy('business_addon_purchases.sku')->get(['business_addon_purchases.*', 'v.features as covered']));
+
+        return $active->first(fn ($p) => in_array($feature, (array) json_decode((string) $p->covered, true), true));
     }
 
     /** An opt-in feature with no explicit SuperAdmin switch-ON. */

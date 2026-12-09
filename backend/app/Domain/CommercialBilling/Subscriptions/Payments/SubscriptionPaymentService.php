@@ -40,6 +40,7 @@ final class SubscriptionPaymentService
         private readonly SubscriptionPeriodWriter $periods,
         private readonly InvoiceReversalPort $invoices,
         private readonly CommercialReceivingAccountService $accounts,
+        private readonly SubscriptionReconciliationService $exceptions,
     ) {}
 
     /**
@@ -83,7 +84,7 @@ final class SubscriptionPaymentService
                     return [$this->sameIntentOrFail($existing, $intent), true];
                 }
                 $this->locks->acquire($method, $reference);
-                BusinessSubscription::query()->whereKey($invoice->subscription_id)->lockForUpdate()->firstOrFail();
+                $subscription = BusinessSubscription::query()->whereKey($invoice->subscription_id)->lockForUpdate()->firstOrFail();
                 $locked = SubscriptionInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
 
                 if ($locked->status !== SubscriptionInvoice::STATUS_OPEN) {
@@ -117,6 +118,11 @@ final class SubscriptionPaymentService
                     'accepted_plan_version_id' => $in['accepted_plan_version_id'], 'terms_changed' => (bool) $locked->terms_changed, 'proof_sha256' => $prepared['sha256'], 'status' => $payment->status,
                 ], $key);
                 $this->raise(SubscriptionLifecycleEvent::PAYMENT_SUBMITTED, $payment, (string) $locked->subscription_id, $now);
+                if (($blocker = ActivationBlocker::reason($subscription, $now)) !== null) {
+                    // Money was claimed for a subscription that can no longer be activated: it must not wait for verification forever.
+                    $this->exceptions->openForUnactivatablePayment($payment, $blocker, $actorId, null, $now);
+                    $payment->refresh();
+                }
 
                 return [$payment, false];
             });
@@ -163,6 +169,13 @@ final class SubscriptionPaymentService
                 throw $this->referenceTaken();
             }
 
+            $subscription = BusinessSubscription::query()->findOrFail($invoice->subscription_id);
+            if (($blocker = ActivationBlocker::reason($subscription, $at)) !== null) {
+                // The money may well have arrived, but nothing can be activated: the payment becomes an audited exception (refund, link or dismiss).
+                $this->exceptions->openForUnactivatablePayment($payment, $blocker, $actorId, $actorId, $at);
+
+                return $payment->refresh();
+            }
             $payment->update(['status' => SubscriptionPayment::VERIFIED, 'verified_by_id' => $actorId, 'verified_at' => $at, 'verified_amount_minor' => $payment->amount_minor]);
             $invoice->update(['status' => SubscriptionInvoice::STATUS_PAID, 'paid_at' => $at]);
             $period = $this->periods->activateForPayment($payment->refresh(), $at);
@@ -201,7 +214,10 @@ final class SubscriptionPaymentService
         });
     }
 
-    /** Money not received or entered in error: voids the period, reopens (or replaces) the invoice, re-derives access. */
+    /**
+     * Money not received or entered in error: voids the period, reopens THE SAME invoice with its original terms (a later unpaid open
+     * invoice is voided by the system; one with a pending payment refuses the reversal), re-derives access and the plan pointer.
+     */
     public function reverse(string $paymentId, string $reason, string $actorId): SubscriptionPayment
     {
         $this->assertSuperAdmin($actorId);
@@ -210,7 +226,7 @@ final class SubscriptionPaymentService
         $at = CarbonImmutable::now();
 
         return DB::transaction(function () use ($ids, $reason, $actorId, $at): SubscriptionPayment {
-            $payment = $this->lockChain($ids, true);
+            $payment = $this->lockChain($ids, true, allOpenInvoices: true);
             if ($payment->status === SubscriptionPayment::REVERSED) {
                 return $payment;
             }
@@ -218,9 +234,10 @@ final class SubscriptionPaymentService
                 throw new PaymentRefusal('SUBSCRIPTION_PAYMENT_INVALID_TRANSITION', 'Only a verified payment can be reversed.', 409);
             }
             $invoice = SubscriptionInvoice::query()->findOrFail($payment->subscription_invoice_id);
+            $this->invoices->assertReopenable($payment);                       // refuses (nothing changed) while a later open invoice has a pending payment
             $period = $this->periods->voidForPayment($payment, $reason, $actorId, $at);
             $payment->update(['status' => SubscriptionPayment::REVERSED, 'reversed_by_id' => $actorId, 'reversed_at' => $at, 'reverse_reason' => $reason]);
-            $open = $this->invoices->reopenOrReplaceAfterReversal($invoice->refresh(), $payment->refresh(), $reason, $actorId, $at);
+            $open = $this->invoices->reopenAfterReversal($invoice->refresh(), $payment->refresh(), $reason, $actorId, $at);
             $this->audit->record((string) $payment->business_id, 'subscription_payment_reversed', $payment, 'user', $actorId, $reason, $payment->external_reference,
                 ['status' => SubscriptionPayment::VERIFIED, 'invoice_status' => SubscriptionInvoice::STATUS_PAID],
                 ['status' => SubscriptionPayment::REVERSED, 'open_invoice_id' => (string) $open->id, 'open_invoice_status' => $open->status, 'voided_period_id' => $period?->id]);
@@ -237,14 +254,20 @@ final class SubscriptionPaymentService
      *
      * @param  array{business_id: string, subscription_id: string, invoice_id: string, payment_id: string, method: string, reference: string}  $ids
      */
-    private function lockChain(array $ids, bool $withReference): SubscriptionPayment
+    private function lockChain(array $ids, bool $withReference, bool $allOpenInvoices = false): SubscriptionPayment
     {
         Business::query()->whereKey($ids['business_id'])->lockForUpdate()->firstOrFail();
         if ($withReference) {
             $this->locks->acquire($ids['method'], $ids['reference']);
         }
         BusinessSubscription::query()->whereKey($ids['subscription_id'])->lockForUpdate()->firstOrFail();
-        SubscriptionInvoice::query()->whereKey($ids['invoice_id'])->lockForUpdate()->firstOrFail();
+        if ($allOpenInvoices) {
+            // A reversal may void a later open invoice: take every invoice it can touch, by id, BEFORE any payment row (invoice -> payment).
+            SubscriptionInvoice::query()->where('subscription_id', $ids['subscription_id'])->where(fn ($q) => $q->where('id', $ids['invoice_id'])->orWhere('status', SubscriptionInvoice::STATUS_OPEN))
+                ->orderBy('id')->lockForUpdate()->get();
+        } else {
+            SubscriptionInvoice::query()->whereKey($ids['invoice_id'])->lockForUpdate()->firstOrFail();
+        }
 
         return SubscriptionPayment::query()->whereKey($ids['payment_id'])->lockForUpdate()->firstOrFail();
     }

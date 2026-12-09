@@ -80,6 +80,26 @@ class InvoiceDocumentsTest extends TestCase
         $this->assertStringNotContainsString('This invoice is void', $this->text($documents->renderInvoice($invoice, $business)));
     }
 
+    /** Found by visual inspection of the generated PDFs: a void or paid invoice must not invite payment. */
+    public function test_a_void_or_paid_invoice_offers_no_payment_instructions_and_no_total_due(): void
+    {
+        $invoice = $this->invoice();
+        $documents = app(SubscriptionDocumentService::class);
+        $business = Business::find($invoice->business_id);
+
+        $open = $this->text($documents->renderInvoice($invoice->forceFill(['terms_changed' => true]), $business));
+        $this->assertStringContainsStringIgnoringCase('How to pay', $open);
+        $this->assertStringContainsString('Total due', $open);
+
+        foreach (['void', 'paid'] as $status) {
+            $text = $this->text($documents->renderInvoice($invoice->replicate()->forceFill(['status' => $status, 'terms_changed' => true]), $business));
+            $this->assertStringNotContainsStringIgnoringCase('How to pay', $text, $status);
+            $this->assertStringNotContainsString('Total due', $text, $status);
+            $this->assertStringNotContainsString('Review them before you pay', $text, $status);
+            $this->assertStringNotContainsString('activated once the payment has been verified', $text, $status);
+        }
+    }
+
     public function test_the_receipt_shows_the_actual_activated_period_reference_and_verification_date(): void
     {
         $invoice = $this->invoice();

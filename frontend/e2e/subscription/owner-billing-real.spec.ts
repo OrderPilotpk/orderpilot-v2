@@ -13,7 +13,7 @@ import fs from 'node:fs';
  * Run:  E2E_PASSWORD=... npx playwright test e2e/subscription/owner-billing-real.spec.ts   (dashboard on :5173, Laravel on :8000)
  * E2E_BASE_URL overrides the dashboard origin (default http://localhost:5173). Set PW_CHROMIUM to a Chromium/Chrome executable if the bundled one is not installed. E2E_TAG defaults to "e2e".
  */
-const OUT = path.resolve(process.cwd(), '../docs/billing/phase3-screenshots');
+const OUT = path.resolve(process.cwd(), process.env.E2E_SHOT_DIR ?? '../docs/billing/phase3-screenshots');
 const PASSWORD = process.env.E2E_PASSWORD ?? '';
 const TAG = process.env.E2E_TAG ?? 'e2e';
 test.skip(!PASSWORD, 'E2E_PASSWORD (the password given to dev:seed-monthly-subscription) is required');

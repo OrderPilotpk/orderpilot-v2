@@ -4,18 +4,22 @@ namespace App\Domain\CommercialBilling\Subscriptions\Invoices;
 
 use App\Models\SubscriptionInvoice;
 
-/** What `reopenOrReplaceAfterReversal` did. `replacement` is the open invoice that now stands in for a paid invoice that stayed paid. */
+/**
+ * What `reopenAfterReversal` did. The reversed invoice is always the one that comes back (`invoice`); `superseded` lists the later,
+ * unpaid invoices the system voided to make room for it (the one-open-invoice rule).
+ */
 final class InvoiceReversalOutcome
 {
     public const REOPENED = 'reopened';
 
-    public const KEPT_PAID_REPLACED = 'kept_paid_replaced';
+    public const REOPENED_SUPERSEDING = 'reopened_superseding';
 
     public const NOOP = 'noop';
 
+    /** @param list<SubscriptionInvoice> $superseded */
     public function __construct(
         public readonly string $action,
         public readonly SubscriptionInvoice $invoice,
-        public readonly ?SubscriptionInvoice $replacement = null,
+        public readonly array $superseded = [],
     ) {}
 }

@@ -50,6 +50,7 @@ try {
             return ['payment_id' => $payment->id, 'replayed' => $replayed];
         })(),
         'verify' => ['status' => app(SubscriptionPaymentService::class)->verify($payload['payment_id'], $payload['actor_id'], (int) $payload['amount'])->status],
+        'reverse' => ['status' => app(SubscriptionPaymentService::class)->reverse($payload['payment_id'], 'race reversal', $payload['actor_id'])->status],
         'topup' => (function () use ($payload, $proof) {
             $business = Business::query()->findOrFail($payload['business_id']);
             $topUp = app(WalletTopUpService::class)->submit($business, ['amount_minor' => 50000, 'payment_method' => 'bank_transfer', 'reference' => $payload['reference'], 'idempotency_key' => 'w-'.Str::uuid()], $proof, $payload['actor_id']);

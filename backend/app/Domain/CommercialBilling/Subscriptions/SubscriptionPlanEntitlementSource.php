@@ -37,6 +37,6 @@ final class SubscriptionPlanEntitlementSource implements PlanEntitlementSource
     {
         $status = $this->reader->statusFor($business);
 
-        return $status === null ? null : SubscriptionPlanVersion::query()->find($status->entitledVersionId);
+        return $status === null ? null : \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::remember('plan-version:'.$status->entitledVersionId, fn () => SubscriptionPlanVersion::query()->find($status->entitledVersionId));
     }
 }

@@ -10,10 +10,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { TopUpRestaurantPicker } from '../TopUpRestaurantPicker';
 import { useRestoreFocus } from '../plans/useRestoreFocus';
 import { subscriptionApi, useExceptions, useRefunds, useSubscriptionMutations } from './subscriptionApi';
-import { exceptionAwaiting, formatDateTime, KIND_LABEL, mapSubscriptionError, METHODS, METHOD_LABEL, money, RESOLUTION_LABEL, rupeesToMinor, type SubscriptionErrorInfo } from './subscriptionLogic';
+import { exceptionAwaiting, formatDateTime, KIND_LABEL, MANUAL_KINDS, mapSubscriptionError, METHODS, METHOD_LABEL, money, RESOLUTION_LABEL, rupeesToMinor, type SubscriptionErrorInfo } from './subscriptionLogic';
 import { useServicingDisabled } from './servicingStore';
 import { ActionError, Explain, LiveStatus, SERVICING_OFF_HINT } from './SubscriptionUi';
-import type { ExceptionKind, PaymentException } from './subscriptionTypes';
+import type { ManualExceptionKind, PaymentException } from './subscriptionTypes';
 
 const fieldCls = 'mt-1 w-full rounded-lg border border-line-strong bg-paper px-3 py-2 text-base text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 sm:text-sm';
 
@@ -29,7 +29,7 @@ function OpenExceptionDialog({ open, onClose, onDone, onCloseAutoFocus }: { open
   const { error, setError } = useDialogState();
   const servicingOff = useServicingDisabled();
   const [businessId, setBusinessId] = useState<string | undefined>();
-  const [kind, setKind] = useState<ExceptionKind>('unmatched_receipt');
+  const [kind, setKind] = useState<ManualExceptionKind>('unmatched_receipt');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [method, setMethod] = useState('');
@@ -57,8 +57,8 @@ function OpenExceptionDialog({ open, onClose, onDone, onCloseAutoFocus }: { open
         <div className="space-y-3">
           <div><span className="block text-sm font-medium text-ink" id="exc-biz-label">Restaurant</span><div className="mt-1" aria-labelledby="exc-biz-label"><TopUpRestaurantPicker selectedId={businessId} onPick={setBusinessId} /></div></div>
           <label className="block text-sm font-medium text-ink">Kind
-            <select className={fieldCls} value={kind} onChange={(e) => setKind(e.target.value as ExceptionKind)} data-testid="exc-kind">
-              {Object.entries(KIND_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            <select className={fieldCls} value={kind} onChange={(e) => setKind(e.target.value as ManualExceptionKind)} data-testid="exc-kind">
+              {MANUAL_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
             </select>
           </label>
           <label className="block text-sm font-medium text-ink">Amount (Rs.)
@@ -247,7 +247,7 @@ export function ExceptionsPanel() {
                   {rows.map((e) => (
                     <TableRow key={e.id} data-testid="exception-row" data-exception-id={e.id}>
                       <TableCell><Link className="text-accent-strong underline" to={`/admin/businesses/${e.business_id}`} title={e.business_id}>{shortId(e.business_id)}</Link></TableCell>
-                      <TableCell>{KIND_LABEL[e.kind] ?? e.kind}</TableCell>
+                      <TableCell>{KIND_LABEL[e.kind] ?? e.kind}{e.kind === 'payment_not_activatable' && <Badge variant="warning" className="ml-2" data-testid="system-exception-badge">Automatic</Badge>}</TableCell>
                       <TableCell>{money(e.amount_minor)}</TableCell>
                       <TableCell className="max-w-40 truncate" title={e.reference_key ?? undefined}>{e.reference_key ?? '—'}</TableCell>
                       <TableCell>

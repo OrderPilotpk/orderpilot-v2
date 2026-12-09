@@ -31,7 +31,17 @@ export interface SubscriptionPayment {
   invoice_amount_minor: number | null;
   invoice_status: string | null;
   terms_changed: boolean | null;
+  /** The coverage period this verified payment actually created (it can start later than the invoice's expected start). null for any other state. */
+  activated_period?: ActivatedPeriod | null;
+  /** `cannot_activate` when the system moved the payment to an exception because the subscription can no longer be activated. */
+  rejection_code?: string | null;
+  exception?: { id: string; status: 'open' | 'resolved'; resolution: string | null } | null;
 }
+
+export interface ActivatedPeriod { starts_at: string | null; ends_at: string | null; period_id: string }
+
+/** GET /superadmin/subscription-billing/status: the rollout controls, readable without attempting a mutation. */
+export interface BillingStatus { servicing_enabled: boolean; notices_mode: string; onboarding_enabled: boolean; plan_publication_enabled: boolean }
 
 export interface ReceivingAccountSnapshot {
   method: string; label?: string | null; provider_name?: string | null; account_title?: string | null;
@@ -73,7 +83,9 @@ export interface SubscriptionInvoice {
   receiving_accounts?: ReceivingAccountSnapshot[];
 }
 
-export type ExceptionKind = 'duplicate_transfer' | 'incorrect_amount' | 'overpayment' | 'underpayment' | 'unmatched_receipt';
+export type ManualExceptionKind = 'duplicate_transfer' | 'incorrect_amount' | 'overpayment' | 'underpayment' | 'unmatched_receipt';
+/** `payment_not_activatable` is opened only by the system (money arrived for a subscription that can no longer be activated). */
+export type ExceptionKind = ManualExceptionKind | 'payment_not_activatable';
 
 export interface PaymentException {
   id: string;

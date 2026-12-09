@@ -46,11 +46,11 @@
             </td>
             <td class="right">{{ $invoice['amount'] }}</td>
         </tr>
-        <tr class="total"><td>Total due</td><td class="right">{{ $invoice['amount'] }}</td></tr>
+        <tr class="total"><td>{{ $invoice['status'] === 'open' ? 'Total due' : ($invoice['status'] === 'paid' ? 'Total paid' : 'Total (void)') }}</td><td class="right">{{ $invoice['amount'] }}</td></tr>
         </tbody>
     </table>
 
-    @if ($invoice['terms_changed'])
+    @if ($invoice['terms_changed'] && $invoice['status'] === 'open')
         <div class="note"><strong>Your plan terms have changed.</strong> This invoice is for the plan version and price shown above, which differ from your previous month. Review them before you pay.</div>
     @endif
 
@@ -62,12 +62,13 @@
         <div class="small">Limits: {{ implode('; ', $plan['limits']) }}</div>
     @endif
 
+    @if ($invoice['status'] === 'open')
     <div class="label spaced">How to pay</div>
     @if (count($accounts))
         <div class="small">Send the exact amount to one of these accounts, then submit your payment reference in OrderPilot, quoting invoice {{ $invoice['number'] }}.</div>
         @foreach ($accounts as $account)
             <div class="account">
-                <div class="strong">{{ $account['label'] ?? ($account['method'] ?? '') }}@if (!empty($account['provider_name'])) ({{ $account['provider_name'] }})@endif</div>
+                <div class="strong">{{ $account['label'] ?? ($account['method'] ?? '') }}@if (!empty($account['provider_name']) && ($account['provider_name'] !== ($account['label'] ?? ''))) ({{ $account['provider_name'] }})@endif</div>
                 @if (!empty($account['account_title']))<div>Account title: {{ $account['account_title'] }}</div>@endif
                 @if (!empty($account['account_number']))<div>Account number: {{ $account['account_number'] }}</div>@endif
                 @if (!empty($account['iban']))<div>IBAN: {{ $account['iban'] }}</div>@endif
@@ -78,7 +79,8 @@
     @else
         <div class="small">Payment details are shown in OrderPilot under Billing.</div>
     @endif
+    @endif
 
-    <div class="foot">Amounts are in Pakistani rupees (PKR). Your subscription period is activated once the payment has been verified.</div>
+    <div class="foot">Amounts are in Pakistani rupees (PKR).@if ($invoice['status'] === 'open') Your subscription period is activated once the payment has been verified.@elseif ($invoice['status'] === 'void') This invoice was cancelled and is not payable.@endif</div>
 </body>
 </html>

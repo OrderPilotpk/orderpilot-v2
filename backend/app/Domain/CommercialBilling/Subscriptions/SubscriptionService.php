@@ -4,12 +4,17 @@ namespace App\Domain\CommercialBilling\Subscriptions;
 
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\CommercialAuditService;
+use App\Domain\CommercialBilling\ReferenceClaimLock;
 use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent;
 use App\Domain\CommercialBilling\Transitions\PendingTransitionGuard;
 use App\Domain\CommercialBilling\Transitions\TransitionException;
+use App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService;
+use App\Domain\CommercialBilling\Subscriptions\Payments\ActivationBlocker;
+use App\Domain\CommercialBilling\Subscriptions\Payments\SubscriptionReconciliationService;
 use App\Models\Business;
 use App\Models\BusinessSubscription;
 use App\Models\SubscriptionInvoice;
+use App\Models\SubscriptionPayment;
 use App\Models\SubscriptionPeriod;
 use App\Models\SubscriptionPlan;
 use App\Models\SubscriptionPlanVersion;
@@ -32,6 +37,9 @@ class SubscriptionService
         private readonly SubscriptionStatusReader $reader,
         private readonly CommercialAuditService $audit,
         private readonly BillingModeService $modes,
+        private readonly SubscriptionInvoiceService $invoices,
+        private readonly SubscriptionReconciliationService $exceptions,
+        private readonly ReferenceClaimLock $referenceLocks,
     ) {}
 
     /** Starts the restaurant's subscription on a published plan version. Grace is granted once per restaurant (A-2). */
@@ -78,7 +86,7 @@ class SubscriptionService
         $this->requireReason($reason);
 
         return DB::transaction(function () use ($subscriptionId, $reason, $actorId, $expectedLockVersion, $now): BusinessSubscription {
-            [, $subscription] = SubscriptionLocks::lock($subscriptionId);
+            [, $subscription] = $this->lockForCancellation($subscriptionId);
             SubscriptionLocks::assertVersion($subscription, $expectedLockVersion);
             if ($subscription->cancel_at_period_end || $subscription->cancelled_at !== null) {
                 return $subscription;                                                   // already cancelling or cancelled
@@ -96,6 +104,7 @@ class SubscriptionService
                 $this->raise(SubscriptionLifecycleEvent::PLAN_CHANGE_CANCELLED, $updated, "plan-change-cancelled:{$updated->id}:{$updated->lock_version}", $now, ['reason' => 'subscription_cancelled']);
             }
             $this->recorder->record($updated, $now, 'cancel_at_period_end');
+            $this->settleMoneyOnCancellation($updated, $reason, $actorId, $now);
 
             return $updated;
         });
@@ -108,7 +117,7 @@ class SubscriptionService
         $this->requireReason($reason);
 
         return DB::transaction(function () use ($subscriptionId, $reason, $actorId, $expectedLockVersion, $now): BusinessSubscription {
-            [, $subscription] = SubscriptionLocks::lock($subscriptionId);
+            [, $subscription] = $this->lockForCancellation($subscriptionId);
             SubscriptionLocks::assertVersion($subscription, $expectedLockVersion);
             if ($subscription->cancelled_at !== null && CarbonImmutable::instance($subscription->cancelled_at)->lessThanOrEqualTo($now)) {
                 return $subscription;                                                   // already ended
@@ -124,6 +133,7 @@ class SubscriptionService
                 $this->raise(SubscriptionLifecycleEvent::PLAN_CHANGE_CANCELLED, $updated, "plan-change-cancelled:{$updated->id}:{$updated->lock_version}", $now, ['reason' => 'subscription_cancelled']);
             }
             $this->recorder->record($updated, $now, 'cancelled_immediately');
+            $this->settleMoneyOnCancellation($updated, $reason, $actorId, $now);
 
             return $updated;
         });
@@ -163,6 +173,51 @@ class SubscriptionService
 
             return $updated;
         });
+    }
+
+    /**
+     * The cancellation lock chain: business -> reference advisory locks of every pending payment of the subscription -> subscription. The
+     * payment paths take the reference lock between the business and the subscription row (spec section 17), so a cancellation that may have to
+     * move pending payments to exceptions must take those locks first, in key order. The pending set is stable here: submit, verify and
+     * reject all need the business lock this transaction already holds.
+     *
+     * @return array{0: Business, 1: BusinessSubscription}
+     */
+    private function lockForCancellation(string $subscriptionId): array
+    {
+        $businessId = BusinessSubscription::query()->whereKey($subscriptionId)->value('business_id');
+        if ($businessId === null) {
+            throw new SubscriptionException('SUBSCRIPTION_NOT_FOUND', 'The subscription does not exist.', 404);
+        }
+        SubscriptionLocks::lockBusiness((string) $businessId);
+        $pending = SubscriptionPayment::query()->whereIn('subscription_invoice_id', SubscriptionInvoice::query()->where('subscription_id', $subscriptionId)->select('id'))
+            ->where('status', SubscriptionPayment::PENDING)->get(['payment_method', 'external_reference', 'reference_key'])->sortBy('reference_key');
+        foreach ($pending as $payment) {
+            $this->referenceLocks->acquire((string) $payment->payment_method, (string) $payment->external_reference);
+        }
+
+        return SubscriptionLocks::lock($subscriptionId);
+    }
+
+    /**
+     * A cancelled subscription cannot be activated by money, so nothing may keep waiting for it (docs/billing/SUBSCRIPTION_REVERSAL_SCENARIOS.md R7):
+     *  - an open invoice with no payment is voided by the system (it is no longer an obligation anyone can settle);
+     *  - when the cancellation is already in effect (immediate), every PENDING payment becomes an audited `payment_not_activatable`
+     *    exception that keeps its amount and its bank reference. A cancellation at period end leaves a pending payment alone: until the
+     *    end it still extends coverage (SubscriptionPeriodAppender).
+     * Runs inside the caller's transaction after business -> reference -> subscription; invoices, then payments, in id order.
+     */
+    private function settleMoneyOnCancellation(BusinessSubscription $subscription, string $reason, string $actorId, CarbonImmutable $now): void
+    {
+        SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('status', SubscriptionInvoice::STATUS_OPEN)->orderBy('id')->lockForUpdate()->get();   // invoices before payments
+        if (ActivationBlocker::reason($subscription, $now) !== null) {
+            $payments = SubscriptionPayment::query()->whereIn('subscription_invoice_id', SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->select('id'))
+                ->where('status', SubscriptionPayment::PENDING)->orderBy('id')->lockForUpdate()->get();
+            foreach ($payments as $payment) {
+                $this->exceptions->openForUnactivatablePayment($payment, ActivationBlocker::REASON_CANCELLED, $actorId, $actorId, $now);
+            }
+        }
+        $this->invoices->voidOpenInvoicesForCancellation($subscription, 'Subscription cancelled: '.mb_substr($reason, 0, 400), $actorId, $now);
     }
 
     /** An audited free period: source complimentary, starting at max(now, covered_until), `months` calendar months long. */

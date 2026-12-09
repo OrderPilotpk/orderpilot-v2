@@ -477,57 +477,60 @@ class AuthController extends Controller
             }
         }
 
-        $businesses = $user->businesses()
-            ->wherePivot('is_active', true)
-            ->where('businesses.is_active', true)
-            ->where('businesses.approval_status', 'approved')
-            ->get()
-            ->filter(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b) || $user->isSuperAdmin())
-            ->values();
+        // One read snapshot for the whole response: every feature of every restaurant is resolved from lookups made once (not per feature).
+        return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::run(function () use ($request, $user): JsonResponse {
+            $businesses = $user->businesses()
+                ->wherePivot('is_active', true)
+                ->where('businesses.is_active', true)
+                ->where('businesses.approval_status', 'approved')
+                ->get()
+                ->filter(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b) || $user->isSuperAdmin())
+                ->values();
 
-        // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
-        $targetBusinessId = $request->header('X-Business-Id')
-            ?? $request->header('X-Workspace-Id')
-            ?? $request->query('business_id');
+            // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
+            $targetBusinessId = $request->header('X-Business-Id')
+                ?? $request->header('X-Workspace-Id')
+                ?? $request->query('business_id');
 
-        if ($user->isSuperAdmin() && $targetBusinessId) {
-            $targetBusiness = Business::find($targetBusinessId);
-            if ($targetBusiness && ! $businesses->contains('id', $targetBusiness->id)) {
-                $businesses->prepend($targetBusiness);
+            if ($user->isSuperAdmin() && $targetBusinessId) {
+                $targetBusiness = Business::find($targetBusinessId);
+                if ($targetBusiness && ! $businesses->contains('id', $targetBusiness->id)) {
+                    $businesses->prepend($targetBusiness);
+                }
             }
-        }
 
-        return ApiResponse::success([
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone,
-                'avatar_url' => $user->avatar_url,
-                'is_superadmin' => (bool) $user->is_superadmin,
-                'two_factor_enabled' => $user->hasTwoFactorEnabled(),
-                'two_factor_setup_required' => $user->isSuperAdmin() && $this->twoFactor->required() && ! $user->hasTwoFactorEnabled(),
-            ],
-            'businesses' => $businesses->map(fn ($b) => [
-                'id' => $b->id,
-                'access' => app(BusinessAccessPolicy::class)->status($b),
-                'name' => $b->name,
-                'type' => $b->type->value,
-                'role' => $b->pivot?->role ?? 'owner',
-                'is_active' => (bool) $b->is_active,
-                'currency' => $b->currency,
-                'features' => [
-                    'broadcast' => $b->hasFeature('broadcast'),
-                    'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'analytics'),
-                    'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'knowledge_faqs'),
-                    'ai_bot' => $b->hasFeature('ai_bot'),
-                    'baileys_gateway' => $b->hasFeature('baileys_gateway'),
-                    'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
-                    'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
+            return ApiResponse::success([
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'phone' => $user->phone,
+                    'avatar_url' => $user->avatar_url,
+                    'is_superadmin' => (bool) $user->is_superadmin,
+                    'two_factor_enabled' => $user->hasTwoFactorEnabled(),
+                    'two_factor_setup_required' => $user->isSuperAdmin() && $this->twoFactor->required() && ! $user->hasTwoFactorEnabled(),
                 ],
-                'entitlements' => $this->entitlementMap($b),
-            ]),
-        ]);
+                'businesses' => $businesses->map(fn ($b) => [
+                    'id' => $b->id,
+                    'access' => app(BusinessAccessPolicy::class)->status($b),
+                    'name' => $b->name,
+                    'type' => $b->type->value,
+                    'role' => $b->pivot?->role ?? 'owner',
+                    'is_active' => (bool) $b->is_active,
+                    'currency' => $b->currency,
+                    'features' => [
+                        'broadcast' => $b->hasFeature('broadcast'),
+                        'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'analytics'),
+                        'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'knowledge_faqs'),
+                        'ai_bot' => $b->hasFeature('ai_bot'),
+                        'baileys_gateway' => $b->hasFeature('baileys_gateway'),
+                        'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
+                        'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
+                    ],
+                    'entitlements' => $this->entitlementMap($b),
+                ]),
+            ]);
+        });
     }
 
     public function updateProfile(Request $request): JsonResponse

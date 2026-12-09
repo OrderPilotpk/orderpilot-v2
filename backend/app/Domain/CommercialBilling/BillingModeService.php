@@ -75,6 +75,15 @@ final class BillingModeService
     /** modelFor() that answers null instead of throwing when the data is unusable; the failure is logged. Never a charging model. */
     public function modelOrNull(string $businessId, ?CarbonInterface $at = null): ?string
     {
+        if ($at === null) {
+            return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::remember('model:'.$businessId, fn () => $this->resolveModelOrNull($businessId, null));
+        }
+
+        return $this->resolveModelOrNull($businessId, $at);
+    }
+
+    private function resolveModelOrNull(string $businessId, ?CarbonInterface $at): ?string
+    {
         try {
             return $this->modelFor($businessId, $at);
         } catch (CommercialModelUnresolvableException $exception) {

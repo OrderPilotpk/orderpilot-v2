@@ -91,7 +91,7 @@ final class AddonCatalogService
     /** The latest version of every SKU. @return Collection<int, AddonCatalogVersion> */
     public function current(): Collection
     {
-        return AddonCatalogVersion::query()->orderBy('sku')->orderByDesc('version')->get()->unique('sku')->values();
+        return EntitlementSnapshot::remember('addon-catalog-current', fn () => AddonCatalogVersion::query()->orderBy('sku')->orderByDesc('version')->get()->unique('sku')->values());
     }
 
     /** The SKU's terms if it can be sold now (see the class comment), else null. */
