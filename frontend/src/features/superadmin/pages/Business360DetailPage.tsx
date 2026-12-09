@@ -41,6 +41,7 @@ import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../ho
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
 import { BusinessSubscriptionCard } from '../finance/subscriptions/BusinessSubscriptionCard';
+import { BillingModePanel } from '../finance/transitions/BillingModePanel';
 import { restaurantProfilePath } from '../finance/financeRoutes';
 
 const CANONICAL_TABS = [
@@ -1314,6 +1315,8 @@ export function Business360DetailPage() {
               </div>
             </div>
           </div>
+
+          {business?.id && <BillingModePanel businessId={business.id} />}
 
           {apiDetail?.plan_access?.monthly_subscription && business?.id && (
             <BusinessSubscriptionCard businessId={business.id} subscription={apiDetail.plan_access.monthly_subscription} />
