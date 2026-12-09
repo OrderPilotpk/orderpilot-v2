@@ -5,6 +5,7 @@ namespace App\Domain\CommercialBilling;
 use App\Domain\Agent\BusinessIncidentService;
 use App\Domain\CommercialBilling\Payg\PaygChannelPolicy;
 use App\Domain\CommercialBilling\Wallet\WalletOrderLifecycle;
+use App\Models\BusinessCommercialModel;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\WalletReservation;
@@ -21,6 +22,7 @@ final class CommercialOrderBillingService
         private readonly BillingModeService $modes,
         private readonly WalletOrderLifecycle $wallet,
         private readonly PaygChannelPolicy $channels,
+        private readonly OrderCommercialModelResolver $orderModels,
     ) {}
 
     public function process(string $orderId): ?OrderBillingEntry
@@ -39,6 +41,16 @@ final class CommercialOrderBillingService
             if ($existing && in_array($existing->billing_status, [OrderBillingEntry::STATUS_CHARGED, OrderBillingEntry::STATUS_EXCLUDED], true)) {
                 // A charged fee of a prepaid order that was never taken from the wallet (an earlier failure) is completed here.
                 return $this->settleWalletFee($order, $existing);
+            }
+
+            // The order's own model decides, never the restaurant's current one. An order whose model cannot be decided (ambiguous
+            // records, unknown value) is never charged, settled or put on a statement: it waits for a person.
+            $orderModel = $this->orderModels->modelFor($order);
+            if ($orderModel === null) {
+                return $existing;
+            }
+            if ($orderModel === BusinessCommercialModel::MODEL_MONTHLY) {
+                return $this->recordSubscriptionOrder($order, $existing);
             }
 
             $result = $this->eligibility->evaluate($order);
@@ -113,7 +125,7 @@ final class CommercialOrderBillingService
                 $entryData['calculated_at'] = now();
                 $entryData['finalized_at'] = now();
 
-                if ($this->modes->isPrepaid((string) $order->business_id)) {
+                if ($orderModel === BusinessCommercialModel::MODEL_PAYG) {
                     $hasHold = $this->wallet->hasHold($order);
                     if (! $hasHold && (($source['source'] ?? null) !== CommercialSourceNormalizer::WHATSAPP_AI || ! $this->channels->chargedWhenAccepted($order))) {
                         // An order that never held wallet funds was not charged when it was accepted: its channel was free then (web and
@@ -159,6 +171,29 @@ final class CommercialOrderBillingService
         });
     }
 
+    /** A monthly-subscription order incurs no commission: recorded as excluded, never held, charged or put on a statement. */
+    private function recordSubscriptionOrder(RestaurantOrder $order, ?OrderBillingEntry $existing): OrderBillingEntry
+    {
+        if ($existing) {
+            return $existing;
+        }
+        try {
+            return OrderBillingEntry::create([
+                'business_id' => $order->business_id, 'restaurant_order_id' => $order->id, 'order_number_snapshot' => $order->order_number,
+                'source_snapshot' => (string) $order->source, 'order_value_minor' => CommercialMoney::toMinor($order->getRawOriginal('total') ?? '0'),
+                'eligible_value_minor' => 0, 'fee_amount_minor' => 0, 'currency' => strtoupper((string) ($order->business?->currency ?: 'PKR')),
+                'billing_status' => OrderBillingEntry::STATUS_EXCLUDED, 'exclusion_reason' => 'subscription_billing',
+                'calculation_breakdown' => ['commercial_model' => BusinessCommercialModel::MODEL_MONTHLY], 'finalized_at' => now(),
+            ]);
+        } catch (QueryException $exception) {
+            if (! $this->isUniqueViolation($exception)) {
+                throw $exception;
+            }
+
+            return OrderBillingEntry::withoutGlobalScopes()->where('business_id', $order->business_id)->where('restaurant_order_id', $order->id)->firstOrFail();
+        }
+    }
+
     /**
      * For a prepaid WhatsApp AI order, takes the charged fee from the wallet in the SAME database transaction as the fee record, so
      * a fee record that says "charged" always has its debit. The hold is first brought up to the order's current value (a no-op
@@ -166,7 +201,7 @@ final class CommercialOrderBillingService
      */
     private function settleWalletFee(RestaurantOrder $order, OrderBillingEntry $entry): OrderBillingEntry
     {
-        if ($entry->billing_status !== OrderBillingEntry::STATUS_CHARGED || ! $this->modes->isPrepaid((string) $order->business_id)) {
+        if ($entry->billing_status !== OrderBillingEntry::STATUS_CHARGED || ! $this->orderModels->isPayg($order)) {
             return $entry;
         }
 

@@ -89,6 +89,20 @@ return [
     */
     'payg_commission_v2' => (bool) env('COMMERCIAL_PAYG_COMMISSION_V2', false),
 
+    /*
+    | Monthly subscription billing: FIVE INDEPENDENT controls, all OFF by default. Phase 1 only declares them (nothing reads them
+    | yet): there is no monthly onboarding, plan, payment or notice in this build, so every value changes nothing today. Later phases
+    | each read exactly one control; turning onboarding, plan publication or transitions off must never stop servicing of existing
+    | monthly customers (renewal, payment submission and verification, entitlements), which only `servicing_enabled` governs.
+    */
+    'monthly' => [
+        'onboarding_enabled' => (bool) env('COMMERCIAL_MONTHLY_ONBOARDING_ENABLED', false),
+        'plan_publication_enabled' => (bool) env('COMMERCIAL_MONTHLY_PLAN_PUBLICATION_ENABLED', false),
+        'transitions_enabled' => (bool) env('COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED', false),
+        'servicing_enabled' => (bool) env('COMMERCIAL_MONTHLY_SERVICING_ENABLED', false),
+        'notices_mode' => in_array(env('COMMERCIAL_MONTHLY_NOTICES_MODE', 'off'), ['off', 'observe', 'on'], true) ? env('COMMERCIAL_MONTHLY_NOTICES_MODE', 'off') : 'off',
+    ],
+
     'payg_defaults' => [
         'commission_basis_points' => 500,
         'max_fee_minor' => null,

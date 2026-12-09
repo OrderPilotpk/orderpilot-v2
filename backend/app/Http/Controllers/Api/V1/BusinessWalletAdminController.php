@@ -25,7 +25,7 @@ class BusinessWalletAdminController extends Controller
 
     public function show(Business $business): JsonResponse
     {
-        $mode = $this->modes->modeFor((string) $business->id);
+        $mode = $this->modes->modeLabel($this->modes->modelOrNull((string) $business->id));
 
         return ApiResponse::success([
             'billing_mode' => $mode,

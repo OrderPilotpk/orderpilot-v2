@@ -8,7 +8,10 @@ use App\Domain\CommercialBilling\Payg\PaygPricingResolver;
 use App\Domain\CommercialBilling\Payg\PaygPricingSettingsService;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Models\Business;
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialModelScope;
 use App\Models\BusinessBillingMode;
+use App\Models\BusinessCommercialModel;
 use App\Models\CommercialFinanceIncident;
 use App\Models\WalletReservation;
 use App\Models\WalletTopUp;
@@ -106,8 +109,7 @@ final class PrepaidAdminReadService
             'lifecycle' => ['mode' => $settings->mode(), 'tracking' => $settings->tracking(), 'enforcing' => $settings->enforcing(), 'grace_configured' => $settings->graceHours() !== null],
             'cohorts' => [
                 'payg_total' => (int) $row->total,
-                'legacy_weekly' => (int) DB::table('businesses as b')->whereNull('b.deleted_at')
-                    ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'b.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))->count(),
+                'legacy_weekly' => (int) CommercialModelScope::whereLegacyWeekly(DB::table('businesses as b')->whereNull('b.deleted_at'), 'b.id')->count(),
                 'trial_active' => (int) $row->trial_active, 'trial_ended' => (int) $row->trial_ended, 'no_trial_dates' => (int) $row->no_trial_dates,
                 'no_available_after_trial' => (int) $row->no_available_after_trial,
                 'suspended' => (int) $row->suspended,
@@ -233,7 +235,8 @@ final class PrepaidAdminReadService
         $endsAt = $business->trial_ends_at;
         $trialActive = $endsAt !== null && $now->lessThan($endsAt);
         $metadata = is_array($business->metadata) ? $business->metadata : [];
-        $isPrepaid = DB::table('business_billing_modes')->where('business_id', $id)->where('mode', BusinessBillingMode::MODE_PREPAID)->exists();
+        $model = app(BillingModeService::class)->modelOrNull((string) $id);
+        $isPrepaid = $model === BusinessCommercialModel::MODEL_PAYG;
 
         $groups = WalletTransaction::withoutGlobalScopes()->where('business_id', $id)
             ->selectRaw('type, source_type, COUNT(*) as n, COALESCE(SUM(amount_minor), 0) as amount, COALESCE(SUM(balance_delta_minor), 0) as bal, COALESCE(SUM(reserved_delta_minor), 0) as res')
@@ -270,7 +273,12 @@ final class PrepaidAdminReadService
                     'reason' => $metadata['suspension_reason'] ?? null, 'notes' => $metadata['suspension_notes'] ?? null, 'suspended_at' => $metadata['suspended_at'] ?? null,
                 ] : null,
             ],
-            'billing_mode' => $isPrepaid ? BusinessBillingMode::MODE_PREPAID : BusinessBillingMode::MODE_LEGACY,
+            'billing_mode' => match ($model) {
+                BusinessCommercialModel::MODEL_PAYG => BusinessBillingMode::MODE_PREPAID,
+                BusinessCommercialModel::MODEL_LEGACY_WEEKLY => BusinessBillingMode::MODE_LEGACY,
+                null => 'unresolved',
+                default => $model,
+            },
             'is_prepaid' => $isPrepaid,
             'trial' => ['state' => $endsAt === null ? 'none' : ($trialActive ? 'active' : 'ended'), 'started_at' => $business->trial_started_at?->toIso8601String(), 'ends_at' => $endsAt?->toIso8601String()],
             'wallet' => $summary,
@@ -310,7 +318,7 @@ final class PrepaidAdminReadService
 
     /**
      * Wallets whose columns disagree with their immutable ledger: the same three invariants as WalletService::verifyIntegrity(),
-     * as one aggregate. Only restaurants of the PAYG cohort (not deleted) unless $deleted asks for the soft-deleted ones, which are
+     * as one aggregate. Every wallet that exists, whatever the restaurant's current model (a wallet keeps holding customer funds after a switch), not deleted unless $deleted asks for the soft-deleted ones, which are
      * reported separately. @param  list<string>|null  $onlyBusinessIds  @return list<string> business ids
      */
     public function mismatchedBusinessIds(?array $onlyBusinessIds = null, bool $deleted = false): array
@@ -320,7 +328,6 @@ final class PrepaidAdminReadService
         $query = DB::table('business_wallets as w')
             ->leftJoinSub($ledger, 't', 't.wallet_id', '=', 'w.id')
             ->leftJoinSub($holds, 'h', 'h.wallet_id', '=', 'w.id')
-            ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'w.business_id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
             ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('businesses as bb')->whereColumn('bb.id', 'w.business_id')->when($deleted, fn ($d) => $d->whereNotNull('bb.deleted_at'), fn ($d) => $d->whereNull('bb.deleted_at')))
             ->where(fn ($q) => $q->whereRaw('w.balance_minor <> COALESCE(t.b, 0)')->orWhereRaw('w.reserved_minor <> COALESCE(t.r, 0)')->orWhereRaw('w.reserved_minor <> COALESCE(h.a, 0)'));
         if ($onlyBusinessIds !== null) {
@@ -364,10 +371,9 @@ final class PrepaidAdminReadService
     /** The PAYG cohort: restaurants (not deleted) with a prepaid billing mode, with their wallet row if they have one. */
     private function cohort(): Builder
     {
-        return DB::table('businesses as b')
+        return CommercialModelScope::wherePayg(DB::table('businesses as b')
             ->leftJoin('business_wallets as w', 'w.business_id', '=', 'b.id')
-            ->whereNull('b.deleted_at')
-            ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'b.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID));
+            ->whereNull('b.deleted_at'), 'b.id');
     }
 
     private function applyCohort(Builder $query, string $cohort, string $stamp): void

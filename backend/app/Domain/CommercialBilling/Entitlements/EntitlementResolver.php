@@ -3,6 +3,7 @@
 namespace App\Domain\CommercialBilling\Entitlements;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Models\BusinessCommercialModel;
 use App\Models\Business;
 use App\Models\BusinessAddonPurchase;
 
@@ -91,7 +92,42 @@ final class EntitlementResolver
 
     public function resolve(Business $business, string $feature): Entitlement
     {
-        return $this->isPaygCohort($business) ? $this->payg($business, $feature) : $this->legacy($business, $feature);
+        if (! $business->exists) {
+            return $this->legacy($business, $feature);
+        }
+
+        return match ($this->modes->modelOrNull((string) $business->id)) {
+            BusinessCommercialModel::MODEL_PAYG => $this->payg($business, $feature),
+            BusinessCommercialModel::MODEL_MONTHLY => $this->monthlyCompatibility($business, $feature),
+            default => $this->legacy($business, $feature),
+        };
+    }
+
+    /**
+     * The degraded-but-safe answer for a monthly restaurant in a build that does not enforce plans (the Phase 1 rollback floor).
+     * It is NOT a customer access policy: it opens ordinary features only, and every restriction that is not about money still
+     * applies exactly as for PAYG: not approved or suspended, an unknown or unavailable feature, an explicit SuperAdmin switch-off, and
+     * an opt-in feature that was never switched on. Nothing is billed and no plan is consulted.
+     */
+    private function monthlyCompatibility(Business $business, string $feature): Entitlement
+    {
+        if (! $business->is_active || ($business->approval_status ?? 'approved') !== 'approved') {
+            return new Entitlement($feature, Entitlement::ADMINISTRATIVELY_DENIED, Entitlement::SOURCE_ACCOUNT, self::REASON_NOT_OPERATIONAL);
+        }
+        if (! FeatureCatalog::known($feature)) {
+            return new Entitlement($feature, Entitlement::UNAVAILABLE, Entitlement::SOURCE_CATALOG, self::REASON_UNKNOWN);
+        }
+        if (! FeatureCatalog::isImplemented($feature)) {
+            return new Entitlement($feature, Entitlement::UNAVAILABLE, Entitlement::SOURCE_CATALOG, self::REASON_NOT_IMPLEMENTED);
+        }
+        if ($this->explicitlyDisabled($business, $feature)) {
+            return new Entitlement($feature, Entitlement::ADMINISTRATIVELY_DENIED, Entitlement::SOURCE_ADMIN_OVERRIDE, self::REASON_ADMIN_DISABLED);
+        }
+        if ($this->optInMissing($business, $feature)) {
+            return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_CATALOG, self::REASON_OPT_IN);
+        }
+
+        return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_COMPATIBILITY);
     }
 
     private function payg(Business $business, string $feature): Entitlement

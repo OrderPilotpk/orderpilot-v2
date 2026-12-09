@@ -38,6 +38,9 @@ class BusinessAccessPolicy
 
     public const REASON_LEGACY_TRIAL_EXPIRED = 'TRIAL_EXPIRED';
 
+    /** A monthly restaurant seen by a build without monthly enforcement: access stays open (rollback safety net, not a customer policy). */
+    public const REASON_MONTHLY_COMPATIBILITY = 'MONTHLY_COMPATIBILITY';
+
     public const REASON_ACTIVE = 'ACTIVE';
 
     /** PAYG after the trial, but the restaurant's pricing cannot be read: topping up would not help, so it is not "top up". */
@@ -79,6 +82,16 @@ class BusinessAccessPolicy
         return $this->modes->isPrepaid((string) $business->id);
     }
 
+    /**
+     * A monthly restaurant seen by a build that does not enforce plans (the Phase 1 rollback floor): access stays open after the trial
+     * so that no customer is locked out by a rollback. It is a technical safety net, never a normal access policy: it needs an approved,
+     * active restaurant (suspension and security restrictions always win) and it grants nothing the entitlement layer denies.
+     */
+    public function monthlyCompatibilityOpen(Business $business): bool
+    {
+        return $this->isOperational($business) && $this->modes->isMonthly((string) $business->id);
+    }
+
     /** Whether the owner's dashboard, billing, wallet, orders and inbox are open. */
     public function canUseDashboard(Business $business): bool
     {
@@ -86,7 +99,7 @@ class BusinessAccessPolicy
             return false;
         }
 
-        return ! $business->isTrialExpired() || $this->isPrepaid($business);
+        return ! $business->isTrialExpired() || $this->isPrepaid($business) || $this->monthlyCompatibilityOpen($business);
     }
 
     /** Whether the public web menu and table QR ordering are open (still subject to every other storefront rule). */
@@ -96,7 +109,7 @@ class BusinessAccessPolicy
             return true;
         }
 
-        return $this->isOperational($business) && $this->isPrepaid($business);
+        return $this->isOperational($business) && ($this->isPrepaid($business) || $this->monthlyCompatibilityOpen($business));
     }
 
     /**
@@ -241,6 +254,7 @@ class BusinessAccessPolicy
     public function status(Business $business): array
     {
         $prepaid = $this->isPrepaid($business);
+        $monthly = ! $prepaid && $this->modes->isMonthly((string) $business->id);
         $operational = $this->isOperational($business);
         $expired = $business->isTrialExpired();
         $trialState = $business->trial_ends_at === null ? 'none' : ($expired ? 'expired' : 'active');
@@ -252,6 +266,7 @@ class BusinessAccessPolicy
             ($business->approval_status ?? 'approved') === 'pending' => self::REASON_PENDING,
             ($business->approval_status ?? 'approved') === 'rejected' => self::REASON_REJECTED,
             ! $business->is_active => self::REASON_SUSPENDED,
+            $monthly && $expired => self::REASON_MONTHLY_COMPATIBILITY,
             $prepaid && $expired && ! $priced => self::REASON_PRICING_UNAVAILABLE,
             $prepaid && $expired => $funded ? self::REASON_PREPAID_FUNDED : self::REASON_PREPAID_NEEDS_TOPUP,
             $expired => self::REASON_LEGACY_TRIAL_EXPIRED,
@@ -261,7 +276,7 @@ class BusinessAccessPolicy
         $dashboard = $this->canUseDashboard($business);
 
         return [
-            'billing_mode' => $prepaid ? 'prepaid' : 'weekly',
+            'billing_mode' => $prepaid ? 'prepaid' : ($monthly ? 'monthly' : 'weekly'),
             'trial_state' => $trialState,
             'wallet_state' => $walletState,
             'new_ai_orders_permitted' => $dashboard && $business->isAiEnabled(),

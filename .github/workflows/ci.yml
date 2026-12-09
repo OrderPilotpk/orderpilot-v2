@@ -62,6 +62,68 @@ jobs:
           DB_DATABASE: ':memory:'
         run: php artisan test
 
+  # MANDATORY gate for money: the financial integration tests run on a real PostgreSQL 16 (SQLite ignores row locks, so it cannot
+  # prove them). A pull request must not merge while this job is red. Making it a REQUIRED status check is a repository setting
+  # (Settings > Branches > branch protection > "Backend PostgreSQL financial integration"); the workflow cannot set it by itself.
+  backend-postgres-financial:
+    name: Backend PostgreSQL financial integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: orderpilot_concurrency_test
+          POSTGRES_USER: orderpilot_test
+          POSTGRES_PASSWORD: orderpilot_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orderpilot_test -d orderpilot_concurrency_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_pgsql, pdo_sqlite, mbstring, intl, bcmath, redis
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Point the pgsql.testing environment at the job database
+        run: |
+          cat > .env.pgsql.testing <<'EOF'
+          APP_ENV=pgsql.testing
+          APP_KEY=base64:7iKmomQh9bjBsmWgN81aqH4Th4OZHLcoNrbWAogZ0tc=
+          DB_CONNECTION=pgsql
+          DB_HOST=127.0.0.1
+          DB_PORT=5432
+          DB_DATABASE=orderpilot_concurrency_test
+          DB_USERNAME=orderpilot_test
+          DB_PASSWORD=orderpilot_ci_only
+          CACHE_STORE=array
+          QUEUE_CONNECTION=sync
+          SESSION_DRIVER=array
+          MAIL_MAILER=array
+          EOF
+
+      - name: Run every migration on PostgreSQL
+        run: php artisan migrate --force --env=pgsql.testing
+
+      - name: Commercial model foundation, billing migrations rollback and financial cycle
+        run: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter 'PostgresMonthlyPhase1Test|PostgresBillingMigrationRollbackTest|PostgresFinancialCycleTest|PostgresWalletConcurrencyTest|PostgresCommercialBillingConcurrencyTest|PostgresCommercialAccountingConcurrencyTest'
+
   frontend-ci:
     name: Frontend React Validation
     runs-on: ubuntu-latest
