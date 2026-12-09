@@ -286,6 +286,178 @@ Applies to approved **PAYG** restaurants after their trial (`isTrialExpired()`).
 | §13.9 | — | `Phase5\…::test_meta_usage_never_creates_a_wallet_transaction`; Postgres parallel capture (wallet rows unchanged) — **executable** (invariant, all phases) | 5 ✔ |
 | E-1..E-10 | — | `Phase6\CanonicalEntitlementsTest` (one decision everywhere, PAYG core on a Starter plan, AI independent of subscription expiry, trial boundary, admin denial, unavailable broadcast, legacy plan semantics, honest billing responses, purchases disabled, catalog validation, exact idempotent debit and contiguous renewals); Postgres `PostgresAddonEntitlementConcurrencyTest`; frontend `phase6Entitlements.test.tsx` — **executable** | 6 ✔ |
 
+## 17. Monthly subscription billing (V1 addendum)
+
+**Status:** Section 17 of `BILLING_POLICY_CONTRACT_V1.md`. **Phase 1 (commercial-model foundation) is implemented**: MS-1, MS-2, MS-3 (order treatment), MH-1..MH-7, MR-1 (controls declared, default off), MR-2, MR-3 and invariants 12 and 14 (order level). Everything else in this section (transitions, plans, subscription lifecycle, payments, plan-based access, notifications, documents) is **specified but not implemented** and becomes executable only in its own approved phase.
+**Source:** `docs/superpowers/specs/2026-12-09-monthly-billing-design.md` and the owner decisions D-1..D-22 of 2026-12-09.
+**Relation to V1:** purely additive. Every V1 rule keeps its meaning for PAYG (`prepaid_payg`). Where this addendum and V1 differ for a monthly restaurant, this addendum governs that restaurant only.
+
+Language rule (V1 preamble) applies: customer-facing strings are plain English (Urdu-ready) and never show internal names such as `monthly_subscription`, `grace_anchor` or `pin`.
+
+---
+
+## 17.1 Terms
+
+| Term | Meaning |
+|---|---|
+| Commercial model | Exactly one of `payg`, `monthly_subscription`, `legacy_weekly` in force for a restaurant at an instant (history in `business_commercial_models`) |
+| Order pin | `restaurant_orders.commercial_model`: the model in force when the order was created |
+| Plan / plan version | `subscription_plans` / `subscription_plan_versions`; a published version is immutable |
+| Period | A covering interval of one calendar month (`subscription_periods`) |
+| `covered_until` | The later of `trial_ends_at` and the end of the latest non-voided period |
+| Grace | The configured window (`grace_hours`, default config 72) after `max(covered_until, started_at)` |
+| Live payment | A `subscription_payments` row in `pending_verification` or `verified` |
+
+## 17.2 One model at a time (MS-1..MS-6)
+
+- **MS-1** Exactly one model is in force per restaurant per instant. History rows are append-only with unique `(business_id, sequence)` and `(business_id, effective_from)`.
+- **MS-2** The *current* model is decided only by `BillingModeService::modelFor()` (one restaurant) and `CommercialModelScope` (queries); the two must give identical answers and a parity test proves it. No code reads `business_billing_modes` directly for it (surface test). The immutable PAYG row remains as history. With no history row the answer is exactly the pre-Phase-1 answer: a prepaid row means PAYG **whatever its `effective_from`** (as `isPrepaid` always did), no row means legacy weekly. A history row with an unknown value makes the model *unresolvable*: no model-specific rule applies and nothing is charged (MH-7).
+- **MS-3** A monthly restaurant incurs no commission on any channel: no wallet hold, no settlement, no charged `order_billing_entries` row, no statement item. Its orders are recorded `excluded` with reason `subscription_billing`.
+- **MS-4** A PAYG restaurant incurs no subscription charge or renewal obligation. All V1 wallet, commission, pricing, access and entitlement rules (T, W, C, R, A, M, L, E sections) are unchanged.
+- **MS-5** Only a SuperAdmin changes the model (or the plan). Restaurants cannot switch in v1.
+- **MS-6** `legacy_weekly → monthly_subscription` is not supported in v1 (`COMMERCIAL_MODEL_UNSUPPORTED_SOURCE`). The weekly engine is neither restored nor removed by this feature.
+
+## 17.3 Order pin and historical resolution (MH-1..MH-6)
+
+- **MH-1** Every order creation path writes the pin inside the creation transaction under the business lock (`RestaurantOrderService` cart and manual paths; `StorefrontController` table and web paths). Phase 1 writes it even while every flag is off.
+- **MH-2** An order's treatment (completion, cancellation, settlement, reconciliation, adjustment, refund, reporting) follows its pin, never the restaurant's current model.
+- **MH-3** An order's model is decided in this order: (1) its own pin; (2) otherwise, deterministically and from its own records only: a wallet reservation (any status), a wallet transaction, or a fee record excluded as `prepaid_source_free` / `wallet_hold_closed` / `wallet_hold_missing` → `payg`; a fee record on a weekly statement item → `legacy_weekly`; a fee record excluded as `subscription_billing` → `monthly_subscription`; (3) otherwise the model in force at `order.created_at` (history, then the prepaid row from its `effective_from`).
+- **MH-4** *Any* contradiction makes the order `ambiguous`: records of more than one model on the same order, **or** a pin that disagrees with the records. An ambiguous order is excluded from every automatic path (no hold, charge, settlement, statement or fee record is created for it), logged critical, and listed by `orders:audit-commercial-model`, which exits non-zero. Production must contain zero ambiguous orders before monthly is enabled.
+- **MH-5** No historical backfill of pins. A switch never rewrites an order, entry, reservation, ledger row, statement or payment.
+- **MH-7** Missing or invalid model data never produces a financial charge: an unknown pin, an unknown history value, or an order with no usable creation time resolves to *no model*; `isPrepaid`, `isMonthly` and `isLegacyWeekly` are all false for it, the failure is logged critical, and the order or restaurant is selected by no model scope. An unresolvable restaurant keeps the legacy access behaviour it had before (no new lock-out) and is never billed.
+- **MH-6** A commission refund on a pre-switch PAYG order still credits the wallet after a switch to monthly; a monthly-pinned order is never refundable as a commission (it has no debit).
+
+## 17.4 Transitions (MT-1..MT-9)
+
+- **MT-1** Immediate and scheduled transitions run in one transaction, **business row lock first**, re-checking readiness under the lock.
+- **MT-2** v1 readiness blockers (D-1): open wallet holds; pending top-ups; negative wallet or unresolved finance incident; in-progress non-test orders; recently completed orders without a settled entry; open subscription invoice; pending subscription payment or open payment exception; a pending scheduled transition; account not operational. All blockers are returned together.
+- **MT-3** `effective_from` of a history row is the real execution time, never back-dated.
+- **MT-4** Scheduled transitions live in `business_commercial_model_transitions`. `effective_at` is the end of the latest non-voided paid period. Execution re-validates status, `lock_version`, `from_model` and readiness at the effective time; failure marks the row `blocked` (no automatic retry, SuperAdmin notified).
+- **MT-5** While a transition is pending, any immediate switch, plan assignment or cancellation change is refused (`COMMERCIAL_MODEL_TRANSITION_PENDING`). A transition whose premise is gone becomes `superseded` and never executes.
+- **MT-6** A subscription with a pending transition at a boundary receives no renewal invoice for that boundary; scheduling is refused while an invoice for it is `open`.
+- **MT-7** PAYG → monthly after trial expiry: the first invoice is due immediately; the trial is never restarted by any transition or plan change.
+- **MT-8** Wallet balances are never confiscated, debited or automatically refunded by a transition; there is no wallet-to-subscription conversion in v1 (D-4). An exceptional off-platform refund is a separate audited SuperAdmin workflow with a second approver.
+- **MT-9** Historical orders, refunds, billing agreements and financial records are preserved by every transition.
+- **MT-10** *Purchased PAYG add-ons at a switch to monthly.* A paid add-on period that is still running (`business_addon_purchases.period_ends_at` in the future) is a purchased entitlement and is **neither silently terminated nor automatically refunded**. (a) The monthly entitlement decision is the union of the plan version and every still-running purchased add-on period, so the feature stays on until that period ends, whatever the plan contains; (b) there is no automatic renewal and no new add-on purchase for a monthly restaurant (the wallet is closed to it), so each period simply runs out; (c) a feature that is also in the plan is never charged twice and the add-on's remaining value is not converted or credited; (d) any money refund is the exceptional, audited, second-approver workflow of MT-8 and is decided by a person, never by the switch; (e) the readiness check lists the running add-on periods (feature, end date) as an **informational** item the SuperAdmin must acknowledge in the switch record, not as a blocker; (f) the switch is refused until this behaviour is implemented and tested (Phase 4 entry condition).
+
+## 17.5 Plans and versions (MP-1..MP-8)
+
+- **MP-1** Plans and versions are created and published by SuperAdmin with no code change. Nothing is hard-coded: no name, price, feature set or tier.
+- **MP-2** A published version never changes (name, description, price, features, limits). A commercial change is a new version.
+- **MP-3** Price is `price_minor` (integer paisa, > 0); currency is `PKR` in v1 (D-9).
+- **MP-4** Features come only from the canonical `FeatureCatalog`. A feature is selectable only when its enforcement is complete and tested; non-selectable or unavailable features are never enabled by a plan, grant or override.
+- **MP-5** Publishing validates feature dependencies and registered limits; failure returns `PLAN_FEATURE_DEPENDENCY_MISSING`.
+- **MP-6** Plans referenced by any subscription, period or invoice cannot be deleted. Archived plans disappear from public pricing and new assignment but existing subscribers renew on their version (D-6).
+- **MP-7** At most one published public plan is recommended (D-12).
+- **MP-8** Subscriber counts are computed from real rows; no placeholder, default or fallback value appears in any API or screen.
+
+## 17.6 Subscription lifecycle (MS-L1..MS-L10)
+
+- **L1** Trial: the existing 14 days (T-2/T-3), end-exclusive, never restarted. Monthly restaurants have the features of their selected plan, subject to account restrictions (D-2).
+- **L2** State is derived at read time from periods, the trial and the clock, with half-open intervals and no gaps or overlaps: `trialing`, `active`, `grace`, `expired`, `cancelled`. A job only records transitions.
+- **L3** A payment pending verification, a rejected payment or a reversed payment never counts as coverage and never extends access.
+- **L4** Period start = `max(verification time, covered_until)`. A late payment (verified after coverage ended) starts a new full period at verification and resets the anchor; early or on-time renewal extends from the existing end, losing no prepaid day (D-5). Month length uses the stored anchor day, clipped to the month, in the business timezone (no 30-day arithmetic).
+- **L5** One current subscription per restaurant; one open invoice per subscription; one live payment per invoice; one period per payment; non-voided periods never overlap. Enforced in the database where possible and always under the business lock.
+- **L6** Renewal invoices are issued `invoice_lead_days` (default config 7) before the period end, for the subscription's pinned version. An issued invoice is immutable and never silently replaced (D-7).
+- **L7** Grace (config, 72 hours; no hard-coded value in code) preserves normal purchased access. After expiry the §17.8 policy applies.
+- **L8** Cancellation takes effect at the end of the paid period by default. No automatic proration, refund or credit (D-10). Money refund, payment reversal and complimentary access are three distinct audited records.
+- **L9** Plan changes (upgrade or downgrade) take effect only at the next renewal; no immediate change, proration, overlapping period or credit (D-13). Moving existing subscribers to a new version needs ≥ 30 days' notice, a confirmed impact count, and a boundary later than any issued invoice (D-7).
+- **L10** Monthly approval writes no legacy `subscriptions` row; legacy consumers are updated so a monthly restaurant never inherits legacy banners, expiry rules or placeholder behaviour (D-19).
+
+## 17.7 Payments (MP-P1..MP-P9)
+
+- **P1** Collection is manual bank transfer with proof, verified by a SuperAdmin (spec §9.1). Not through the wallet (D-4). Seams for a future gateway only (`collection_method`, nullable provider fields).
+- **P2** One invoice requires one full payment: amount must equal the invoice amount at submission and at verification; no partial payments (D-8).
+- **P3** Exactly one live payment per invoice, enforced by a unique partial index; concurrent submissions with different bank references are refused with `SUBSCRIPTION_PAYMENT_ALREADY_PENDING`.
+- **P4** Submitter and verifier must differ for every payment including payments entered by a SuperAdmin; enforced in the service and by a CHECK constraint (`PAYMENT_SAME_ACTOR`) (D-11).
+- **P5** A bank reference can be claimed once across `wallet_topups`, `subscription_payments` and payment exceptions, serialized by `ReferenceClaimLock`.
+- **P6** Verification: invoice `open → paid`, period created, audit written, in one transaction; idempotent.
+- **P7** Reversal of a verified payment voids its period, reopens the invoice (`paid → open`, due date unchanged) and re-derives access immediately; reactivation is a new payment (new period from verification) or a reactivation invoice.
+- **P8** Duplicate transfers, incorrect amounts, overpayments and unmatched receipts are recorded as payment exceptions and resolved through an audited process (`refunded_off_platform`, `closed_no_action`, `applied_to_pending_invoice`); an exception never creates a period or activates a subscription twice (D-8).
+- **P9** Consent: every payment carries the accepted plan version and amount; a mismatch with the immutable invoice is refused (`SUBSCRIPTION_TERMS_CHANGED`); a changed price is disclosed before payment; an amount different from the accepted terms is never charged.
+
+## 17.8 Access and entitlement (MA-1..MA-8)
+
+- **MA-1** Evaluation order: technical availability → account access (approval, suspension, security, subscription state) → entitlement (plan version, trial, grant, override) → owner setting. A refusal names the layer.
+- **MA-2** `EntitlementResolver::monthly()` is the only monthly decision; PAYG and legacy branches are unchanged.
+- **MA-3** After expiry (and for a cancelled, uncovered subscription): login, billing, payments, historical data, completion, cancellation and settlement of existing orders, existing kitchen and table-bill functions, and the human inbox stay available. Disabled: AI automation, new WhatsApp AI orders, new web orders, new table QR orders and sessions, and new manual dashboard orders. The public menu stays readable with a customer-friendly "ordering unavailable" message.
+- **MA-4** During grace, normal purchased plan access is preserved. Historical premium data remains readable where appropriate.
+- **MA-5** Suspension and security restrictions always take precedence at every stage.
+- **MA-6** A disabled channel blocks only *new order creation*; previously accepted orders are always settled normally. Enforcement is inside the order transaction on every creation path, so old links and direct API calls cannot bypass it.
+- **MA-7** A complimentary grant needs a reason, an expiry date and an immutable audit record; it cannot bypass suspension, subscription inactivity, feature dependencies, unavailable features or opt-in features (D-14). PAYG override semantics are unchanged.
+- **MA-8** Per-plan limits exist only when registered with metering, enforcement, reset timing and customer-facing behaviour defined; the effective limit is `min(platform safety limit, plan limit)`; nothing is advertised as unlimited (D-17).
+
+## 17.9 Rollout and rollback (MR-1..MR-5)
+
+- **MR-1** Five independent controls (onboarding, plan publication, transitions, servicing, notifications), all default off; disabling onboarding, publication or transitions never stops servicing of existing customers (renewal, payment submission, verification, entitlements).
+- **MR-2** Additive migrations only; no backfill; exact `down()` validated on disposable Postgres.
+- **MR-3** Once any monthly record exists, the Phase 1 release is the minimum deployable binary (`commercial:monthly-rollback-check` exits non-zero when monthly records exist). For a restaurant on the monthly model, Phase 1 contains a **technical compatibility behaviour, not a customer access policy**: it exists only so that a rollback to this build cannot lock a paying customer out by applying a weekly or PAYG rule the restaurant was never under. It keeps the dashboard, storefront and ordinary features open **only** for an approved and active restaurant; it never overrides suspension, approval, security restrictions, the technical availability of a feature, an explicit SuperAdmin switch-off, or an opt-in feature that was not switched on; it bills nothing and consults no plan. Its decisions carry the distinct source `monthly_compatibility` (entitlements) and reason code `MONTHLY_COMPATIBILITY` (access status) so they can never be mistaken for plan-based access, and later phases must not extend or rely on it.
+- **MR-4** No financial row is ever deleted by a rollback; corrections are reversals, voids or complimentary periods.
+- **MR-6** The two Phase 1 write guards are enforced by the database, not only by the application: a trigger refuses any change to `restaurant_orders.commercial_model` once the row exists (query-builder, raw SQL, upsert, bulk update and `withoutEvents()` included), and triggers refuse any update, delete or truncate of `business_commercial_models`. Migration `down()` methods refuse to run while a monthly record or a monthly-pinned order exists.
+- **MR-7** Wallet integrity monitoring follows the existence of a wallet record, never the restaurant's current model: a wallet that exists stays verified after any later transition.
+- **MR-5** Development and tests need no production credentials or write access.
+
+## 17.10 Documents and tax (MD-1..MD-2)
+
+- **MD-1** Invoices and payment receipts are ordinary billing documents with accurate business, customer, invoice, payment, amount and period data, generated from immutable snapshots.
+- **MD-2** No statutory tax-invoice claim is made; no tax rate or registration number is hard-coded or invented. Tax fields arrive later as a versioned, additive snapshot after independent confirmation of the requirements (D-22).
+
+## 17.11 Notifications (MN-1..MN-3)
+
+- **MN-1** In-app and e-mail notices through the existing outbox for: invoice issued, due soon, grace started, expired, payment verified, payment rejected, plan change scheduled.
+- **MN-2** Unique `(business_id, kind, dedupe_key)` prevents duplicates; each notice is revalidated at send time and dropped if outdated.
+- **MN-3** Subscription notices have their own mode (`off | observe | on`), independent of the PAYG notification mode.
+
+---
+
+## 17.12 New error codes
+
+| Code | HTTP | When |
+|---|---|---|
+| `PLAN_NOT_AVAILABLE` | 422 | Signup/assignment names a plan that is not published and public (or not assignable) |
+| `PLAN_VERSION_IMMUTABLE` | 409 | Attempt to change a published version |
+| `PLAN_FEATURE_DEPENDENCY_MISSING` | 422 | Publish with a missing dependency or non-selectable feature |
+| `SUBSCRIPTION_INVOICE_NOT_OPEN` | 409 | Payment or action on a non-open invoice |
+| `SUBSCRIPTION_PAYMENT_AMOUNT_MISMATCH` | 422 | Amount differs from the invoice |
+| `SUBSCRIPTION_PAYMENT_ALREADY_PENDING` | 409 | A live payment already exists for the invoice |
+| `SUBSCRIPTION_PAYMENT_INVALID_TRANSITION` | 409 | Transition not in the matrix |
+| `SUBSCRIPTION_TERMS_CHANGED` | 409 | Accepted version or amount differs from the invoice |
+| `PAYMENT_REFERENCE_ALREADY_CLAIMED` | 409 | Bank reference already used in a top-up, payment or exception |
+| `PAYMENT_SAME_ACTOR` | 403 | Verifier equals submitter |
+| `COMMERCIAL_MODEL_NOT_READY` | 409 | Readiness blockers (body lists all) |
+| `COMMERCIAL_MODEL_TRANSITION_PENDING` | 409 | A scheduled transition blocks the action |
+| `COMMERCIAL_MODEL_UNSUPPORTED_SOURCE` | 422 | Unsupported source model |
+| `COMMERCIAL_MODEL_FORBIDDEN` | 403 | Not a SuperAdmin |
+| `SUBSCRIPTION_INACTIVE` | 403 | Feature/channel refused because the subscription is expired or cancelled |
+| `FEATURE_NOT_IN_PLAN` | 403 | Feature not in the covering plan version |
+| `OWNER_SETTING_OFF` | 403 | Refused by an owner-controlled switch |
+| `ONLINE_ORDERING_PAUSED` (existing) | 403 | New public order refused; customer-safe message |
+
+## 17.13 New financial invariants (extend V1 §13)
+
+12. A monthly-pinned order has no wallet transaction, wallet reservation, charged billing entry or statement item.
+13. Every subscription payment is submitted and verified by different actors; a payment verifies once; an invoice has at most one live payment; a period has at most one payment; non-voided periods never overlap.
+14. An order's treatment never changes after creation, whatever the restaurant's model becomes.
+15. No published plan version, issued invoice, verified payment, period (except void), transition or model-history row is ever modified; corrections are new rows.
+16. A restaurant's access is never extended by a pending, rejected or reversed payment, and never reduced by a model switch of another restaurant.
+17. Verified subscription revenue is reported apart from PAYG commission and wallet top-ups (top-ups remain customer funds, W-4).
+
+## 17.14 Traceability (Phase 1 rows are executable; later rows are targets)
+
+| Rule | Test (to be written; Postgres where marked ⛁) |
+|---|---|
+| MS-1, MS-2 | `MonthlyPhase1\CommercialModelResolutionTest` (equivalence, effective-date edge cases, scope/resolver parity for every history shape); `MonthlyPhase1\ModelSurfaceAndJobsTest` (no direct reader of `business_billing_modes`); Postgres `PostgresMonthlyPhase1Test` ⛁ — **executable** |
+| MS-3 (order treatment), inv. 12 | `MonthlyPhase1\OrderCommercialModelTest` (a monthly order is excluded and never held, charged or put on a statement; an ambiguous order is never billed) — **executable**; the create/complete/cancel/switch property test ⛁ comes with the later phase |
+| MH-1..MH-5, MH-7 | `MonthlyPhase1\OrderCommercialModelTest` (pin on every path, switch invariance, immutability, every contradiction kind, unknown values), `ModelSurfaceAndJobsTest` (audit command is read-only and fails on problem orders), `PostgresMonthlyPhase1Test` ⛁ — **executable** |
+| MT-1..MT-9 | `ModelTransitionReadinessTest`, `ScheduledTransitionTest`, `TransitionRacesOrderCreationTest` ⛁ |
+| MP-1..MP-8 | `PlanVersionImmutabilityTest`, `PlanPublishValidationTest`, `PublicPlansEndpointTest` |
+| L1..L10 | `SubscriptionBoundaryMatrixTest` (every row at t−1s, t, t+1s), `PeriodArithmeticTest`, `LegacyConsumersTest` |
+| P1..P9 | `PaymentStateMatrixTest`, `OneLivePaymentPerInvoiceTest` ⛁, `SameReferenceAcrossTablesTest` ⛁, `SeparationOfDutiesTest`, `PaymentReversalTest`, `PaymentExceptionTest`, `PricingConsentTest` |
+| MA-1..MA-8 | `MonthlyEntitlementPrecedenceTest`, `ExpiredAccessMatrixTest` (every surface), `DisabledChannelBlocksNewOrdersOnlyTest`, `GrantBoundsTest`, `AiDailyLimitTest` |
+| MR-1..MR-4 | `ModelSurfaceAndJobsTest` (controls default off, rollback check), `MonthlyCompatibilityModeTest` (suspension, approval, opt-in, switch-off and unavailable features still win), `PostgresBillingMigrationRollbackTest` ⛁ (rolls the Phase 1 migrations back and re-applies them) — **executable**; independence of the five controls is tested when each is first read |
+| MN-1..MN-3 | `SubscriptionNoticeDedupeTest`, `StaleNoticeDroppedTest` |
+| MD-1..MD-2 | `InvoiceDocumentContentTest` (no tax fields) |
+
 ## Launch terms update, 24 Nov 2026
 
 The built-in launch terms (used while `COMMERCIAL_PAYG_COMMISSION_V2` is off) are now **5%, at most PKR 100 per order, on items + delivery**. They were 3% and at most PKR 75 when C-4 above was written. The `COMMERCIAL_PAYG_COMMISSION_V2` switch is still off. This was decided by the owner. The new terms apply to restaurants priced from now on; a version saved by a SuperAdmin still overrides them, restaurants that already have a price keep it, and the 14 day trial stays at 0%. The earlier reports (Phase 0 baseline, Phase 3 report) are history and are not rewritten.
