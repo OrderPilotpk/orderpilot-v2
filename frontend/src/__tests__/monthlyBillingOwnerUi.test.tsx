@@ -247,6 +247,35 @@ describe('roles and states never hide the pay action', () => {
   });
 });
 
+describe('servicing availability', () => {
+  it('when the server reports servicing off, Pay is disabled and explained up front while reading and downloading still work', async () => {
+    load({ ...overview({ state: 'grace' }), servicing: { enabled: false } }, [invoice()]);
+    mount();
+    const pay = (await screen.findByTestId('pay-invoice')) as HTMLButtonElement;
+    expect(pay.disabled).toBe(true);
+    expect(screen.getByTestId('servicing-off-notice').textContent).toMatch(/temporarily unavailable/);
+    expect((screen.getByTestId('download-open-invoice') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId('open-invoice-amount')).toBeTruthy();
+    fireEvent.click(pay);
+    expect(screen.queryByTestId('pay-invoice-dialog')).toBeNull();
+  });
+
+  it('when servicing is on, or an older server omits the flag, Pay stays enabled and no notice shows', async () => {
+    load({ ...overview({ state: 'active' }), servicing: { enabled: true } }, [invoice()]);
+    const first = mount();
+    expect(((await screen.findByTestId('pay-invoice')) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId('servicing-off-notice')).toBeNull();
+    first.unmount();
+    load(overview({ state: 'active' }), [invoice()]);
+    mount();
+    expect(((await screen.findByTestId('pay-invoice')) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('the 409 answer stays the backstop with a plain sentence', () => {
+    expect(describePaymentError(new ApiError('x', 409, 'SUBSCRIPTION_SERVICING_DISABLED'))).toMatch(/cannot be submitted right now/);
+  });
+});
+
 describe('pay dialog', () => {
   const proof = () => new File(['%PDF-1.4'], 'proof.pdf', { type: 'application/pdf' });
   async function openDialog(inv = invoice()) {

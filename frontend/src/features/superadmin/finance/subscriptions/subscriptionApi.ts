@@ -1,7 +1,8 @@
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, apiBlob, apiClient } from '../../../../api/http';
 import { servicingStore } from './servicingStore';
-import type { ExceptionKind, FeatureGrant, Paged, PaymentException, PaymentStatus, SubscriptionInvoice, SubscriptionPayment, SubscriptionRefund } from './subscriptionTypes';
+import type { BillingStatus, ManualExceptionKind, FeatureGrant, Paged, PaymentException, PaymentStatus, SubscriptionInvoice, SubscriptionPayment, SubscriptionRefund } from './subscriptionTypes';
 
 const BASE = '/superadmin/subscription-billing';
 const post = (payload?: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(payload ?? {}) });
@@ -16,6 +17,7 @@ export interface PaymentFilters { status?: PaymentStatus; business_id?: string; 
 
 /** SuperAdmin subscription billing client (docs/billing/SUBSCRIPTION_PAYMENTS_API.md). Success envelope is `{ data, meta? }`. */
 export const subscriptionApi = {
+  status: async () => (await apiClient<{ data: BillingStatus }>(`${BASE}/status`)).data,
   payments: (f: PaymentFilters = {}) => apiClient<Paged<SubscriptionPayment>>(`${BASE}/payments${qs({ ...f })}`),
   payment: async (id: string) => (await apiClient<{ data: SubscriptionPayment }>(`${BASE}/payments/${encodeURIComponent(id)}`)).data,
   proof: (id: string) => apiBlob(`${BASE}/payments/${encodeURIComponent(id)}/proof`),
@@ -29,7 +31,7 @@ export const subscriptionApi = {
   reactivationInvoice: async (businessId: string, reason: string) => (await apiClient<{ data: SubscriptionInvoice }>(`${BASE}/businesses/${encodeURIComponent(businessId)}/reactivation-invoice`, post({ reason }))).data,
 
   exceptions: (f: { status?: 'open' | 'resolved'; business_id?: string; per_page?: number } = {}) => apiClient<Paged<PaymentException>>(`${BASE}/exceptions${qs(f)}`),
-  openException: async (payload: { business_id: string; kind: ExceptionKind; amount_minor: number; reason: string; payment_method?: string; reference?: string }) =>
+  openException: async (payload: { business_id: string; kind: ManualExceptionKind; amount_minor: number; reason: string; payment_method?: string; reference?: string }) =>
     (await apiClient<{ data: PaymentException }>(`${BASE}/exceptions`, post(payload))).data,
   resolveException: async (id: string, payload: { resolution: 'link' | 'refund' | 'dismiss'; reason?: string; invoice_id?: string; payment_method?: string; reference?: string }) =>
     (await apiClient<{ data: PaymentException }>(`${BASE}/exceptions/${encodeURIComponent(id)}/resolve`, post(payload))).data,
@@ -47,6 +49,7 @@ export const SUB_KEYS = {
   payments: ['sub-payments'], payment: ['sub-payment'], invoices: ['sub-invoices'], invoice: ['sub-invoice'],
   exceptions: ['sub-exceptions'], refunds: ['sub-refunds'], grants: ['sub-grants'], business: ['superadmin-business-detail'],
 } as const;
+export const STATUS_KEY = ['sub-billing-status'] as const;
 
 /** Wraps a mutation so a refused rollout control (409 SUBSCRIPTION_SERVICING_DISABLED) switches every mutating control off. */
 function guarded<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
@@ -63,6 +66,20 @@ function guarded<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
 const refresh = (client: QueryClient) => {
   for (const key of Object.values(SUB_KEYS)) void client.invalidateQueries({ queryKey: key });
 };
+
+/**
+ * Reads the rollout controls up front and keeps the servicing store in step with the server, so every mutating control is disabled and
+ * explained BEFORE the admin tries it. A failed read changes nothing (the 409 handling in `guarded` stays the backstop).
+ */
+export function useServicingStatusSync() {
+  const query = useQuery({ queryKey: STATUS_KEY, queryFn: subscriptionApi.status, refetchOnWindowFocus: true, staleTime: 15_000, retry: false });
+  const enabled = query.data?.servicing_enabled;
+  useEffect(() => {
+    if (enabled === false) servicingStore.markDisabled();
+    else if (enabled === true) servicingStore.reset();
+  }, [enabled, query.dataUpdatedAt]);
+  return query;
+}
 
 export const usePayments = (f: PaymentFilters) => useQuery({ queryKey: [...SUB_KEYS.payments, f], queryFn: () => subscriptionApi.payments(f), refetchOnWindowFocus: false });
 export const usePayment = (id: string | null) => useQuery({ queryKey: [...SUB_KEYS.payment, id], queryFn: () => subscriptionApi.payment(id!), enabled: !!id });

@@ -10,8 +10,8 @@ import { useRestoreFocus } from '../plans/useRestoreFocus';
 import { ExceptionsPanel } from './ExceptionsPanel';
 import { PaymentDetailSheet } from './PaymentDetailSheet';
 import { ServicingBanner } from './SubscriptionUi';
-import { usePayments } from './subscriptionApi';
-import { ageOf, formatDateTime, mapSubscriptionError, METHOD_LABEL, money, STATUS_LABEL, STATUS_TABS, STATUS_VARIANT } from './subscriptionLogic';
+import { usePayments, useServicingStatusSync } from './subscriptionApi';
+import { ageOf, formatDate, formatDateTime, mapSubscriptionError, METHOD_LABEL, money, STATUS_LABEL, STATUS_TABS, STATUS_VARIANT } from './subscriptionLogic';
 import type { PaymentStatus } from './subscriptionTypes';
 
 type View = 'payments' | 'exceptions';
@@ -38,6 +38,7 @@ export function SubscriptionPayments() {
     setParams(next);
   };
 
+  useServicingStatusSync();
   const list = usePayments({ status, business_id: businessId, search: searchParam || undefined, page, per_page: 20 });
   const rows = list.data?.data ?? [];
   const meta = list.data?.meta;
@@ -82,7 +83,7 @@ export function SubscriptionPayments() {
               <div className="overflow-x-auto rounded-xl border border-line">
                 <Table data-testid="payments-table">
                   <TableHeader>
-                    <TableRow><TableHead>Restaurant</TableHead><TableHead>Invoice</TableHead><TableHead>Amount</TableHead><TableHead>Reference</TableHead><TableHead>Submitted</TableHead><TableHead>Age</TableHead><TableHead>Status</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow>
+                    <TableRow><TableHead>Restaurant</TableHead><TableHead>Invoice</TableHead><TableHead>Amount</TableHead><TableHead>Reference</TableHead><TableHead>Submitted</TableHead><TableHead>Coverage</TableHead><TableHead>Age</TableHead><TableHead>Status</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow>
                   </TableHeader>
                   <TableBody>
                     {rows.map((p) => (
@@ -92,8 +93,9 @@ export function SubscriptionPayments() {
                         <TableCell>{money(p.amount_minor)}<span className="block text-xs text-ink-muted">{METHOD_LABEL[p.payment_method] ?? p.payment_method}</span></TableCell>
                         <TableCell className="max-w-40 truncate" title={p.external_reference}>{p.external_reference}</TableCell>
                         <TableCell>{formatDateTime(p.submitted_at)}<span className="block text-xs text-ink-muted">{p.submitted_by_name ?? ''}</span></TableCell>
+                        <TableCell data-testid="payment-coverage">{p.activated_period ? <>{formatDate(p.activated_period.starts_at)} to {formatDate(p.activated_period.ends_at)}</> : '—'}</TableCell>
                         <TableCell>{p.status === 'pending_verification' ? ageOf(p.submitted_at) : '—'}</TableCell>
-                        <TableCell><Badge variant={STATUS_VARIANT[p.status]}>{STATUS_LABEL[p.status]}</Badge></TableCell>
+                        <TableCell><Badge variant={STATUS_VARIANT[p.status]}>{STATUS_LABEL[p.status]}</Badge>{p.rejection_code === 'cannot_activate' && <span className="mt-1 block text-xs text-warning" data-testid="row-exception-note">Held as an exception</span>}</TableCell>
                         <TableCell>
                           <Button size="sm" variant="outline" onClick={() => { focus.remember(); setSelected(p.id); }} data-testid="review-payment" aria-label={`Review payment ${p.external_reference} for ${p.business_name ?? 'restaurant'}`}>Review</Button>
                         </TableCell>

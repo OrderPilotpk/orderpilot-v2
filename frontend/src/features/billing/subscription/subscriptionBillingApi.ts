@@ -35,6 +35,8 @@ export interface OwnerSubscriptionOverview {
   billing_model: 'monthly_subscription' | 'payg' | 'legacy_weekly';
   subscription: OwnerSubscription | null;
   ai_usage: AiUsage | null;
+  /** Whether subscription money actions (submitting a payment) are available. Reads and downloads always work. Absent on an older server: treated as available. */
+  servicing?: { enabled: boolean };
 }
 
 export type SubscriptionPaymentStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
