@@ -16,6 +16,10 @@ use App\Domain\Business\Services\BusinessApprovalException;
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\Onboarding\MonthlyBusinessApprovalService;
+use App\Domain\CommercialBilling\Onboarding\OnboardingException;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
+use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
@@ -758,6 +762,39 @@ class SuperAdminController extends Controller
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
         Business::findOrFail($id);
+
+        // Monthly onboarding control ON: the SuperAdmin must confirm the commercial model. With the control OFF this block is skipped
+        // entirely and the request is handled exactly as before.
+        if (app(SignupPlanConsentService::class)->enabled()) {
+            $model = $request->input('commercial_model');
+            if (! in_array($model, [BusinessCommercialModel::MODEL_MONTHLY, BusinessCommercialModel::MODEL_PAYG], true)) {
+                return ApiResponse::error('VALIDATION_ERROR', 'Confirm the commercial model for this restaurant: monthly subscription or pay-as-you-go.', 422, ['commercial_model' => ['Choose monthly_subscription or payg.']]);
+            }
+            if ($model === BusinessCommercialModel::MODEL_MONTHLY) {
+                try {
+                    $done = app(MonthlyBusinessApprovalService::class)->approve($id, $request->only(['plan_version_id', 'reason', 'reconsent_required', 'trial_days']), (string) $request->user()?->id);
+                } catch (BusinessApprovalException $e) {
+                    return ApiResponse::error($e->errorCode, $e->getMessage(), 409);
+                } catch (OnboardingException $e) {
+                    return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+                }
+                $business = $done['business'];
+
+                return ApiResponse::success([
+                    'id' => $business->id,
+                    'name' => $business->name,
+                    'approval_status' => 'approved',
+                    'is_active' => true,
+                    'commercial_model' => BusinessCommercialModel::MODEL_MONTHLY,
+                    'trial_started_at' => $business->trial_started_at?->toIso8601String(),
+                    'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
+                    'commercial_pricing' => 'not_applicable',
+                    'subscription' => ['id' => $done['subscription']->id, 'plan_version_id' => $done['version']->id, 'plan' => $done['version']->name, 'version' => (int) $done['version']->version, 'price_minor' => (int) $done['version']->price_minor],
+                    'message' => "Registration approved for {$business->name} on the monthly {$done['version']->name} plan. ".($done['trial_kept'] ? 'Its original free trial dates were kept.' : '14-day free trial started.'),
+                ]);
+            }
+            // payg: the existing approval below, unchanged.
+        }
 
         try {
             $result = app(BusinessApprovalService::class)

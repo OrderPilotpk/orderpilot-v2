@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Onboarding\OnboardingException;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
@@ -181,8 +183,18 @@ class AuthController extends Controller
             $validated['address'] = trim($validated['address']);
         }
 
+        // Monthly onboarding (off by default): only while the rollout control is on does a plan choice and its pricing consent take part.
+        // With the control off none of these fields is read, so the sign-up is exactly what it always was.
+        $planConsents = app(SignupPlanConsentService::class);
+        if ($planConsents->enabled() && $planConsents->requested($request->all())) {
+            $validated['plan_choice'] = $request->only(['plan_slug', 'plan_version', 'price_minor', 'currency', 'pricing_consent', 'pricing_terms_version']);
+            $validated['plan_choice_ip'] = $request->ip();
+        }
+
         try {
             $result = $this->authService->signup($validated);
+        } catch (OnboardingException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
         } catch (QueryException $e) {
             $msg = strtolower($e->getMessage());
             $isUniqueViolation = str_contains($msg, 'unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true);
