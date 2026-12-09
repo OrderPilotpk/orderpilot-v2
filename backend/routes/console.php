@@ -132,6 +132,15 @@ Schedule::command('commercial:process-payg-notifications')
     ->onOneServer()
     ->name('commercial-payg-notifications');
 
+// Monthly billing Phase 3: due reminders for open subscription invoices (3 and 1 days before due). A no-op unless servicing is enabled
+// and COMMERCIAL_MONTHLY_NOTICES_MODE is not off. Records outbox rows only; nothing is delivered.
+Schedule::command('subscriptions:notify-due')
+    ->everyThirtyMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(25)
+    ->onOneServer()
+    ->name('subscriptions-notify-due');
+
 Schedule::command('bot:alert')
     ->everyFiveMinutes()
     ->timezone(config('app.timezone'))
