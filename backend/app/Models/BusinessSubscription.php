@@ -21,10 +21,10 @@ class BusinessSubscription extends Model
     {
         return $this->hasMany(SubscriptionInvoice::class, 'subscription_id')->orderByDesc('issued_at');
     }
-    protected $fillable = ['business_id', 'plan_id', 'plan_version_id', 'scheduled_plan_version_id', 'scheduled_effective_period_start', 'scheduled_notice_at', 'started_at', 'trial_ends_at', 'anchor_day', 'timezone', 'cancel_at_period_end', 'cancelled_at', 'cancel_reason', 'current_guard', 'lock_version'];
+    protected $fillable = ['business_id', 'plan_id', 'plan_version_id', 'scheduled_plan_version_id', 'scheduled_effective_period_start', 'scheduled_notice_at', 'started_at', 'trial_ends_at', 'anchor_day', 'anchor_time', 'grace_allowed', 'timezone', 'cancel_at_period_end', 'cancelled_at', 'cancel_reason', 'current_guard', 'lock_version'];
 
     protected function casts(): array
     {
-        return ['scheduled_effective_period_start' => 'datetime', 'scheduled_notice_at' => 'datetime', 'started_at' => 'datetime', 'trial_ends_at' => 'datetime', 'anchor_day' => 'integer', 'cancel_at_period_end' => 'boolean', 'cancelled_at' => 'datetime', 'lock_version' => 'integer'];
+        return ['scheduled_effective_period_start' => 'datetime', 'scheduled_notice_at' => 'datetime', 'started_at' => 'datetime', 'trial_ends_at' => 'datetime', 'anchor_day' => 'integer', 'grace_allowed' => 'boolean', 'cancel_at_period_end' => 'boolean', 'cancelled_at' => 'datetime', 'lock_version' => 'integer'];
     }
 }

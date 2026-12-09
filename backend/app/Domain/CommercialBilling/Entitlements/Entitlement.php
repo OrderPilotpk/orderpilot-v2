@@ -11,13 +11,15 @@ final class Entitlement
 
     public const PAID_ADDON = 'paid_addon';
 
+    public const ADMIN_GRANTED = 'admin_granted';      // monthly: a SuperAdmin complimentary grant (spec §7.5), only while the subscription is entitled
+
     public const NOT_PURCHASED = 'not_purchased';
 
     public const ADMINISTRATIVELY_DENIED = 'administratively_denied';
 
     public const UNAVAILABLE = 'unavailable';
 
-    public const STATES = [self::CORE, self::TRIAL, self::PAID_ADDON, self::NOT_PURCHASED, self::ADMINISTRATIVELY_DENIED, self::UNAVAILABLE];
+    public const STATES = [self::CORE, self::TRIAL, self::PAID_ADDON, self::ADMIN_GRANTED, self::NOT_PURCHASED, self::ADMINISTRATIVELY_DENIED, self::UNAVAILABLE];
 
     /** Where the decision came from. */
     public const SOURCE_CATALOG = 'catalog';            // PAYG: the feature catalog (core / add-on candidate without an approved SKU)
@@ -36,6 +38,8 @@ final class Entitlement
 
     public const SOURCE_MONTHLY_PLAN = 'monthly_plan';  // monthly: the pinned plan version of the covering period
 
+    public const SOURCE_ADMIN_GRANT = 'admin_grant';    // monthly: a complimentary feature grant
+
     public const SOURCE_LEGACY_PLAN = 'legacy_plan';    // legacy weekly cohort: its historical plan semantics (S-4)
 
     public function __construct(
@@ -49,7 +53,7 @@ final class Entitlement
 
     public function allowed(): bool
     {
-        return in_array($this->state, [self::CORE, self::TRIAL, self::PAID_ADDON], true);
+        return in_array($this->state, [self::CORE, self::TRIAL, self::PAID_ADDON, self::ADMIN_GRANTED], true);
     }
 
     /** @return array{feature: string, state: string, allowed: bool, source: string, reason_code: ?string, addon_sku: ?string, ends_at: ?string} */

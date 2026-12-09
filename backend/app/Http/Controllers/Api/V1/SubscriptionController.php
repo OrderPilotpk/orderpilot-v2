@@ -23,7 +23,11 @@ use Illuminate\Http\JsonResponse;
  */
 class SubscriptionController extends Controller
 {
-    public function __construct(private readonly EntitlementResolver $entitlements) {}
+    public function __construct(
+        private readonly EntitlementResolver $entitlements,
+        private readonly \App\Domain\CommercialBilling\BillingModeService $modes,
+        private readonly \App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader $statuses,
+    ) {}
 
     public function show(): JsonResponse
     {
@@ -31,7 +35,10 @@ class SubscriptionController extends Controller
         $payg = $this->entitlements->isPaygCohort($business);
         $entitlements = array_map(fn (Entitlement $e) => $e->toArray(), $this->entitlements->visibleTo($business));
 
-        if ($payg) {
+        if (! $payg && $this->modes->isMonthly((string) $business->id)) {
+            // Monthly (spec §8.8): real data from the derived subscription state, never the legacy weekly row.
+            $subscription = $this->monthlySubscription($business);
+        } elseif ($payg) {
             $trialActive = $business->isTrialActive();
             $subscription = [
                 'id' => 'payg-'.$business->id,
@@ -101,11 +108,41 @@ class SubscriptionController extends Controller
         if ($business instanceof Business && $this->entitlements->isPaygCohort($business)) {
             return ApiResponse::success(['plans' => [], 'billing_model' => 'payg']);
         }
+        if ($business instanceof Business && $this->modes->isMonthly((string) $business->id)) {
+            return ApiResponse::success(['plans' => [], 'billing_model' => 'monthly_subscription']);   // plans are managed by the platform team, not chosen here
+        }
 
         return ApiResponse::success([
             'plans' => Plan::where('is_active', true)->where('is_public', true)->get(),
             'billing_model' => 'legacy_weekly',
         ]);
+    }
+
+    /** @return array<string, mixed> the legacy-shaped `subscription` object, filled from the monthly subscription */
+    private function monthlySubscription(Business $business): array
+    {
+        $record = $this->statuses->subscriptionFor($business);
+        $base = ['billing_model' => 'monthly_subscription', 'billing_cycle' => 'monthly', 'currency' => $business->currency ?? 'PKR', 'payment_method' => 'manual_transfer'];
+        if ($record === null) {
+            return $base + ['id' => null, 'status' => 'none', 'amount' => 0, 'starts_at' => null, 'current_period_ends_at' => null, 'trial_ends_at' => $business->trial_ends_at?->toISOString(), 'plan' => null];
+        }
+        $status = $this->statuses->statusOf($record);
+        $version = \App\Models\SubscriptionPlanVersion::query()->find($status->entitledVersionId);
+
+        return $base + [
+            'id' => $record->id,
+            'status' => $status->state === 'grace' ? 'grace_period' : $status->state,
+            'derived_state' => $status->state,
+            'amount' => $version ? $version->price_minor / 100 : 0,
+            'amount_minor' => $version?->price_minor,
+            'currency' => $version?->currency ?? ($business->currency ?? 'PKR'),
+            'starts_at' => $record->started_at?->toISOString(),
+            'current_period_ends_at' => ($status->coveringEndsAt ?? $status->coveredUntil)?->toISOString(),
+            'trial_ends_at' => $record->trial_ends_at?->toISOString(),
+            'grace_ends_at' => $status->graceEndsAt?->toISOString(),
+            'cancel_at_period_end' => (bool) $record->cancel_at_period_end,
+            'plan' => $version ? ['id' => $version->plan_id, 'version' => $version->version, 'name' => $version->name, 'price_minor' => $version->price_minor, 'features' => $version->features] : null,
+        ];
     }
 
     /** @return array<string, mixed> */
