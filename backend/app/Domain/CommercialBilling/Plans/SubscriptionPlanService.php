@@ -104,6 +104,11 @@ final class SubscriptionPlanService
 
     public function publish(string $planId, string $versionId, string $reason, ?string $actorId): SubscriptionPlan
     {
+        // Rollout control (default OFF): drafts can be prepared, but nothing becomes public or assignable until it is switched on.
+        if (! (bool) config('commercial_billing.monthly.plan_publication_enabled')) {
+            throw new PlanException('PLAN_PUBLICATION_DISABLED', 'Publishing plans is switched off on this server (COMMERCIAL_MONTHLY_PLAN_PUBLICATION_ENABLED).', 409);
+        }
+
         return DB::transaction(function () use ($planId, $versionId, $reason, $actorId) {
             $plan = $this->lock($planId);
             if ($plan->status === SubscriptionPlan::STATUS_ARCHIVED) {

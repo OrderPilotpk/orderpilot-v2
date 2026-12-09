@@ -30,6 +30,11 @@ class PublicSubscriptionPlanController extends Controller
             return response('', 304, $headers);
         }
 
+        if (! (bool) config('commercial_billing.monthly.plan_publication_enabled')) {
+            // Rollout control off: nothing is public, whatever the tables hold. The ETag still follows the revision.
+            return response()->json(['data' => ['currency' => 'PKR', 'revision' => $revision, 'plans' => []]], 200, $headers);
+        }
+
         $plans = SubscriptionPlan::query()
             ->where('status', SubscriptionPlan::STATUS_PUBLISHED)->where('visibility', SubscriptionPlan::VISIBILITY_PUBLIC)
             ->orderBy('display_order')->orderBy('slug')->get();

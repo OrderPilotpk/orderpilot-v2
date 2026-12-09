@@ -28,6 +28,7 @@ class PlanVersionImmutabilityTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['commercial_billing.monthly.plan_publication_enabled' => true]);
         $this->plans = app(SubscriptionPlanService::class);
         $this->plan = $this->plans->create(['slug' => 'immutable', 'internal_name' => 'Immutable', 'visibility' => 'public', 'draft' => ['name' => 'Immutable', 'price_minor' => 100000, 'features' => [], 'limits' => []]], null);
         $draft = SubscriptionPlanVersion::query()->where('plan_id', $this->plan->id)->sole();

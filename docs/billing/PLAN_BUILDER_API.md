@@ -25,6 +25,10 @@ below comes from the API.
 } }
 ```
 
+`publication_enabled` (boolean, added to the object above next to `currency`/`interval`) mirrors the rollout control
+`COMMERCIAL_MONTHLY_PLAN_PUBLICATION_ENABLED` (default **false**). While false, drafts can be created and edited, but `publish` answers
+`409 PLAN_PUBLICATION_DISABLED` and the public API returns an empty `plans` list. The UI must disable "Publish" with an explanation in that case.
+
 `class` is one of `mandatory | configurable | included | opt_in | unavailable`:
 
 | class | in the editor |

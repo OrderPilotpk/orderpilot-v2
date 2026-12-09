@@ -25,7 +25,7 @@ final class PlanPresenter
             $limits[] = ['key' => $key, 'label' => $def['label'], 'description' => $def['description'], 'unit' => $def['unit'], 'min' => $def['min'], 'max' => $def['max'], 'selectable' => $def['selectable']];
         }
 
-        return ['currency' => 'PKR', 'interval' => 'month', 'features' => $features, 'limits' => $limits];
+        return ['currency' => 'PKR', 'interval' => 'month', 'publication_enabled' => (bool) config('commercial_billing.monthly.plan_publication_enabled'), 'features' => $features, 'limits' => $limits];
     }
 
     /** @return array<string, mixed> */

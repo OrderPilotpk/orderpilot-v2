@@ -32,6 +32,6 @@ final class PlanCatalogRevision
 
     private function fingerprint(): string
     {
-        return substr(hash('sha256', json_encode([FeatureCatalog::FEATURES, LimitCatalog::LIMITS])), 0, 8);
+        return substr(hash('sha256', json_encode([FeatureCatalog::FEATURES, LimitCatalog::LIMITS, (bool) config('commercial_billing.monthly.plan_publication_enabled')])), 0, 8);
     }
 }

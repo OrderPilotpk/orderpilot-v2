@@ -24,7 +24,28 @@ class PlanManagementTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['commercial_billing.monthly.plan_publication_enabled' => true]);
         $this->admin = User::factory()->create(['is_superadmin' => true]);
+    }
+
+    public function test_publication_is_off_by_default_nothing_is_public_and_drafts_still_work(): void
+    {
+        $this->assertFalse((bool) (require base_path('config/commercial_billing.php'))['monthly']['plan_publication_enabled'], 'the shipped default is off');
+        $plan = $this->makePlan('gated');
+        $etagOn = $this->getJson('/api/v1/public/subscription-plans')->headers->get('ETag');
+
+        config(['commercial_billing.monthly.plan_publication_enabled' => false]);
+        $this->publish($plan)->assertStatus(409)->assertJsonPath('error.code', 'PLAN_PUBLICATION_DISABLED');
+        $this->assertSame('draft', SubscriptionPlan::query()->whereKey($plan['id'])->value('status'));
+        $this->actingAs($this->admin)->getJson(self::BASE.'/plan-catalog')->assertJsonPath('data.publication_enabled', false);
+        $this->getJson('/api/v1/public/subscription-plans')->assertOk()->assertJsonPath('data.plans', []);
+        $this->assertNotSame($etagOn, $this->getJson('/api/v1/public/subscription-plans')->headers->get('ETag'), 'switching the control moves the ETag');
+
+        // Anything published while it was on is hidden again when it goes off.
+        config(['commercial_billing.monthly.plan_publication_enabled' => true]);
+        $this->publish($plan)->assertOk();
+        config(['commercial_billing.monthly.plan_publication_enabled' => false]);
+        $this->getJson('/api/v1/public/subscription-plans')->assertJsonPath('data.plans', []);
     }
 
     /** @return array<string, mixed> */
