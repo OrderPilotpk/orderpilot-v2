@@ -54,7 +54,14 @@ export function backendEnv(state: Pick<State, 'dbFile' | 'webuiPort' | 'frontend
 }
 
 export function artisan(args: string[], overrides: Record<string, string> = {}, state: State = readState()): string {
-  return execFileSync('php', ['artisan', ...args], { cwd: BACKEND_DIR, encoding: 'utf8', env: backendEnv(state, overrides), maxBuffer: 20 * 1024 * 1024 });
+  try {
+    return execFileSync('php', ['artisan', ...args], { cwd: BACKEND_DIR, encoding: 'utf8', env: backendEnv(state, overrides), maxBuffer: 20 * 1024 * 1024 });
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string; message: string };
+    throw new Error(`${err.message}
+STDOUT: ${err.stdout}
+STDERR: ${err.stderr}`);
+  }
 }
 
 export function killTree(pid: number): void {
@@ -115,12 +122,12 @@ export class Journey {
 // ---- sign-in (the auth routes allow 10 requests a minute per address: pace instead of tripping the limiter) -------------------------
 
 const LOGIN_LOG = path.join(os.tmpdir(), 'oi-integration-logins.json');
-async function loginBudget(): Promise<void> {
+export async function loginBudget(): Promise<void> {
   for (;;) {
     const now = Date.now();
     let stamps: number[] = [];
     try { stamps = (JSON.parse(fs.readFileSync(LOGIN_LOG, 'utf8')) as number[]).filter((t) => now - t < 61_000); } catch { /* none yet */ }
-    if (stamps.length < 7) { fs.writeFileSync(LOGIN_LOG, JSON.stringify([...stamps, now])); return; }
+    if (stamps.length < 4) { fs.writeFileSync(LOGIN_LOG, JSON.stringify([...stamps, now])); return; }
     await new Promise((r) => setTimeout(r, 61_000 - (now - stamps[0]) + 250));
   }
 }
@@ -180,4 +187,5 @@ export async function adminVerifies(page: Page, businessName: string, amountMino
   await dlg.getByTestId('verify-confirm-funds').check();
   await dlg.getByTestId('verify-confirm').click();
   await expect(page.getByTestId('period-result')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('period-end')).toContainText(/-20[0-9][0-9]/);
 }

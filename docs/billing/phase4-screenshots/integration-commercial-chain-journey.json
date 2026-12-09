@@ -1,0 +1,58 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "restaurant": "INT Chain Grill 9477561",
+  "leadDaysForJobs": 60,
+  "steps": [
+    {
+      "step": "signup",
+      "result": "pass",
+      "detail": "Sign-up with plan Starter (Rs. 12,500) and the plan consent: \"Registration received\"."
+    },
+    {
+      "step": "approval",
+      "result": "pass",
+      "detail": "SuperAdmin approves with the model monthly + the requested plan; a 14-day trial starts."
+    },
+    {
+      "step": "trial",
+      "result": "pass",
+      "detail": "Owner billing: Free trial, plan Starter."
+    },
+    {
+      "step": "invoice-job",
+      "result": "pass",
+      "detail": "subscriptions:issue-invoices (lead 60 days): \u001b[32mChecked 1 subscription(s): 1 invoice(s) issued, 0 failure(s).\u001b[39m"
+    },
+    {
+      "step": "owner-pays-initial",
+      "result": "pass",
+      "detail": "Owner pays the initial invoice (Rs. 12,500) with a proof file."
+    },
+    {
+      "step": "verify-initial",
+      "result": "pass",
+      "detail": "SuperAdmin verifies; first period ends 24-Jan-2027."
+    },
+    {
+      "step": "owner-pays-renewal",
+      "result": "pass",
+      "detail": "A renewal invoice appears while the first period is still running; the owner pays it early."
+    },
+    {
+      "step": "contiguous",
+      "result": "pass",
+      "detail": "Renewal period starts 24-Jan-2027 = end of the first period (24-Jan-2027); ends 24-Feb-2027. No gap, no overlap."
+    },
+    {
+      "step": "reverse",
+      "result": "pass",
+      "detail": "SuperAdmin reverses the renewal payment with a reason (consequences dialog)."
+    },
+    {
+      "step": "owner-sees",
+      "result": "pass",
+      "detail": "Owner: the renewal invoice is open again, the payment shows Reversed, \"Paid until\" is back to 24-Jan-2027."
+    }
+  ]
+}
