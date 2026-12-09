@@ -104,6 +104,16 @@ return [
         'notices_mode' => in_array(env('COMMERCIAL_MONTHLY_NOTICES_MODE', 'off'), ['off', 'observe', 'on'], true) ? env('COMMERCIAL_MONTHLY_NOTICES_MODE', 'off') : 'off',
     ],
 
+    /*
+    | Subscription lifecycle parameters (monthly billing Phase 3). They only matter once a monthly restaurant has a subscription, which
+    | needs the rollout controls above; the approved defaults are a three-day grace (A-1) and invoices issued seven days before the end.
+    */
+    'subscription' => [
+        'grace_hours' => (int) env('COMMERCIAL_SUBSCRIPTION_GRACE_HOURS', 72),
+        'invoice_lead_days' => (int) env('COMMERCIAL_SUBSCRIPTION_INVOICE_LEAD_DAYS', 7),
+        'plan_change_notice_days' => 30,
+    ],
+
     'payg_defaults' => [
         'commission_basis_points' => 500,
         'max_fee_minor' => null,
