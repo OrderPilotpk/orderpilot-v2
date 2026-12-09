@@ -15,11 +15,11 @@ final class LimitCatalog
     public const LIMITS = [
         'ai_daily_runs' => [
             'label' => 'AI assistant replies per day',
-            'description' => 'How many AI assistant runs a restaurant may use each day (the day ends at midnight in the restaurant\'s time zone). Failed and retried runs count; the platform safety limit still applies.',
+            'description' => 'How many AI assistant runs a restaurant may use each day (the day ends at midnight in the restaurant\'s time zone). Each started bot turn counts, including failed turns and retries; a refused turn does not. The platform safety limit still applies.',
             'unit' => 'runs per day',
             'min' => 1,
             'max' => 100000,
-            'selectable' => false,
+            'selectable' => true,
         ],
     ];
 
