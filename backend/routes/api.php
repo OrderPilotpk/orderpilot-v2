@@ -168,6 +168,15 @@ Route::prefix('v1')->group(function () {
             Route::get('settings', [SuperAdminController::class, 'settings']);
             Route::post('settings', [SuperAdminController::class, 'updateSettings']);
 
+            // Monthly billing Phase 3 (invoices): platform-wide invoice reads; void and reactivation need COMMERCIAL_MONTHLY_SERVICING_ENABLED.
+            Route::prefix('subscription-billing')->group(function () {
+                Route::get('invoices', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'index']);
+                Route::get('invoices/{invoice}', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'show'])->whereUuid('invoice');
+                Route::get('invoices/{invoice}/pdf', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'pdf'])->whereUuid('invoice');
+                Route::post('invoices/{invoice}/void', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'void'])->whereUuid('invoice')->middleware('throttle:30,1');
+                Route::post('businesses/{business}/reactivation-invoice', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'reactivation'])->whereUuid('business')->middleware('throttle:30,1');
+            });
+
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
                 // Monthly billing Phase 2: plan catalog, plans and immutable versions (SuperAdmin; no subscriptions, payments or invoices).
@@ -320,6 +329,12 @@ Route::prefix('v1')->group(function () {
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
                 Route::post('payments/{payment}/proof', [CommercialBillingController::class, 'uploadPaymentProof'])->whereUuid('payment');
                 Route::get('payments/{payment}/proof', [CommercialBillingController::class, 'paymentProof'])->whereUuid('payment');
+
+                // Monthly billing Phase 3 (invoices): the restaurant's own subscription invoices and payment receipts (read only).
+                Route::get('subscription/invoices', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'index']);
+                Route::get('subscription/invoices/{invoice}', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'show'])->whereUuid('invoice');
+                Route::get('subscription/invoices/{invoice}/pdf', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'pdf'])->whereUuid('invoice');
+                Route::get('subscription/payments/{payment}/receipt', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'receipt'])->whereUuid('payment');
 
                 // Prepaid wallet: owners and managers can look; only the owner can submit a manual top-up claim.
                 // Wallet top-ups are a separate flow from the statement payments above.
