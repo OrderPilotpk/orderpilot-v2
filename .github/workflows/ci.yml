@@ -18,6 +18,8 @@ on:
       - develop
       - 'deployment/*'
       - feat/ai-bedrock-managed-runtime
+      # Stacked monthly-billing PRs (each phase targets the previous phase branch) get the same required checks.
+      - 'feat/monthly-billing-phase-*'
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
