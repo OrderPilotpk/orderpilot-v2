@@ -21,11 +21,13 @@ interface Props {
   children?: ReactNode;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
+  /** Where focus goes when the dialog closes (dialogs opened by state have no Trigger for Radix to return to). */
+  onCloseAutoFocus?: (event: Event) => void;
   testId?: string;
 }
 
 /** One confirmation dialog for every audited plan action (publish, archive, restore, presentation edit): a written reason is required. */
-export function PlanReasonDialog({ open, title, description, confirmLabel, destructive, requireReason = true, minLength = 1, maxLength, blockedReason, error, pending, children, onCancel, onConfirm, testId }: Props) {
+export function PlanReasonDialog({ open, title, description, confirmLabel, destructive, requireReason = true, minLength = 1, maxLength, blockedReason, error, pending, children, onCancel, onConfirm, onCloseAutoFocus, testId }: Props) {
   const [reason, setReason] = useState('');
   const locked = useRef(false);
   useEffect(() => { if (open) { setReason(''); locked.current = false; } }, [open]);
@@ -39,7 +41,7 @@ export function PlanReasonDialog({ open, title, description, confirmLabel, destr
   };
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !pending) onCancel(); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" data-testid={testId}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" data-testid={testId} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

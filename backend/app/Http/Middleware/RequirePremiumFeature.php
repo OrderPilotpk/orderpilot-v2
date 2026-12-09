@@ -33,6 +33,12 @@ class RequirePremiumFeature
 
         $denial = $this->policy->premiumFeatureDenial($business, $feature);
         if ($denial !== null) {
+            // A lapsed monthly subscription keeps its stored history readable (never writable): analytics and knowledge sources.
+            if ($denial === BusinessAccessPolicy::DENIED_NOT_ENTITLED && in_array($request->method(), ['GET', 'HEAD'], true)
+                && $this->policy->monthlyHistoryReadable($business, $feature)) {
+                return $next($request);
+            }
+
             return self::refusal($denial);
         }
 

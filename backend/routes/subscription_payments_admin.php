@@ -1,0 +1,30 @@
+<?php
+
+use App\Http\Controllers\Api\V1\SubscriptionPayments\SuperAdminSubscriptionPaymentController;
+use App\Http\Controllers\Api\V1\SubscriptionPayments\SuperAdminSubscriptionReconciliationController;
+use App\Http\Middleware\EnsureSubscriptionServicingEnabled;
+use Illuminate\Support\Facades\Route;
+
+/*
+| SuperAdmin (EnsureSuperAdmin + 2FA) subscription payments, included from routes/api.php under /api/v1/superadmin/subscription-billing.
+| Every mutation is gated by the servicing control; reads always work.
+*/
+$gate = EnsureSubscriptionServicingEnabled::class;
+
+Route::get('status', \App\Http\Controllers\Api\V1\SubscriptionPayments\SuperAdminSubscriptionBillingStatusController::class);
+Route::get('payments', [SuperAdminSubscriptionPaymentController::class, 'index']);
+Route::get('payments/{payment}', [SuperAdminSubscriptionPaymentController::class, 'show'])->whereUuid('payment');
+Route::get('payments/{payment}/proof', [SuperAdminSubscriptionPaymentController::class, 'proof'])->whereUuid('payment');
+Route::post('payments/{payment}/verify', [SuperAdminSubscriptionPaymentController::class, 'verify'])->whereUuid('payment')->middleware([$gate, 'throttle:60,1']);
+Route::post('payments/{payment}/reject', [SuperAdminSubscriptionPaymentController::class, 'reject'])->whereUuid('payment')->middleware([$gate, 'throttle:60,1']);
+Route::post('payments/{payment}/reverse', [SuperAdminSubscriptionPaymentController::class, 'reverse'])->whereUuid('payment')->middleware([$gate, 'throttle:30,1']);
+Route::post('invoices/{invoice}/payments', [SuperAdminSubscriptionPaymentController::class, 'submitOnBehalf'])->whereUuid('invoice')->middleware([$gate, 'throttle:30,1']);
+
+Route::get('exceptions', [SuperAdminSubscriptionReconciliationController::class, 'index']);
+Route::post('exceptions', [SuperAdminSubscriptionReconciliationController::class, 'store'])->middleware([$gate, 'throttle:30,1']);
+Route::get('exceptions/{exception}', [SuperAdminSubscriptionReconciliationController::class, 'show'])->whereUuid('exception');
+Route::post('exceptions/{exception}/resolve', [SuperAdminSubscriptionReconciliationController::class, 'resolve'])->whereUuid('exception')->middleware([$gate, 'throttle:30,1']);
+Route::post('exceptions/{exception}/confirm-refund', [SuperAdminSubscriptionReconciliationController::class, 'confirmRefund'])->whereUuid('exception')->middleware([$gate, 'throttle:30,1']);
+
+Route::get('refunds', [SuperAdminSubscriptionReconciliationController::class, 'refunds']);
+Route::get('refunds/{refund}', [SuperAdminSubscriptionReconciliationController::class, 'refund'])->whereUuid('refund');

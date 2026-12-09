@@ -132,6 +132,15 @@ Schedule::command('commercial:process-payg-notifications')
     ->onOneServer()
     ->name('commercial-payg-notifications');
 
+// Monthly billing Phase 3: due reminders for open subscription invoices (3 and 1 days before due). A no-op unless servicing is enabled
+// and COMMERCIAL_MONTHLY_NOTICES_MODE is not off. Records outbox rows only; nothing is delivered.
+Schedule::command('subscriptions:notify-due')
+    ->everyThirtyMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(25)
+    ->onOneServer()
+    ->name('subscriptions-notify-due');
+
 Schedule::command('bot:alert')
     ->everyFiveMinutes()
     ->timezone(config('app.timezone'))
@@ -169,3 +178,21 @@ Schedule::command('website:purge-banners')
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('website-purge-abandoned-banners');
+
+// Monthly billing Phase 3 (invoices): initial, renewal and reactivation invoices, issued inside the lead window. A no-op unless
+// COMMERCIAL_MONTHLY_SERVICING_ENABLED; idempotent and keyed per logical issuance, so overlapping runs never duplicate an invoice.
+Schedule::command('subscriptions:issue-invoices')
+    ->everyFifteenMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(15)
+    ->onOneServer()
+    ->name('subscriptions-issue-invoices');
+
+// Monthly billing Phase 3: record subscription state changes (grace, expired, reactivated, cancelled) once each. The state is derived
+// from coverage periods and the clock, so this job never decides access; it is a no-op while COMMERCIAL_MONTHLY_SERVICING_ENABLED is off.
+Schedule::command('subscriptions:reconcile')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('subscriptions-reconcile');

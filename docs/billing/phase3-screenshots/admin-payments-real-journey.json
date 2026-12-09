@@ -1,0 +1,35 @@
+{
+  "backend": "real Laravel + disposable SQLite, no interception",
+  "steps": [
+    {
+      "step": "queue",
+      "result": "pass",
+      "detail": "Pending tab lists the two pending payments (business, invoice, amount, reference, submitter, age); the verified one is not in it."
+    },
+    {
+      "step": "verify",
+      "result": "pass",
+      "detail": "Amount 4000 refused with SUBSCRIPTION_PAYMENT_AMOUNT_MISMATCH; 4500 verified. Shown: \"Period starts: 09-Dec-2026 (the invoiced start; a late payment starts at verification)\" / \"Covered until: 09-Jan-2027\"."
+    },
+    {
+      "step": "reject",
+      "result": "pass",
+      "detail": "Reject needs a reason; the payment moved to the Rejected tab."
+    },
+    {
+      "step": "reverse",
+      "result": "pass",
+      "detail": "Reverse needs a reason and a confirmation dialog; the payment is now in the Reversed tab."
+    },
+    {
+      "step": "exception",
+      "result": "pass",
+      "detail": "Opened an overpayment exception for E2E Verify Me, saw the two-person refund explanation, then dismissed it with a reason; it is listed as Dismissed."
+    },
+    {
+      "step": "business card",
+      "result": "pass",
+      "detail": "State, covered-until, plan version and invoices shown; granted \"WhatsApp AI ordering\" with reason and expiry (selector excluded unavailable and opt-in features)."
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   Loader2,
+  Lock,
   Plus,
   Printer,
   QrCode,
@@ -28,6 +29,7 @@ import {
   activeTableQrCredentials,
   isPersistedActiveTable,
   normalizeTableOrderingResponse,
+  tableOrderingLock,
   type TableQrCredential,
 } from '../../lib/tableOrderingState';
 import { cn } from '../../lib/utils';
@@ -95,7 +97,7 @@ export function TableOrderingPage() {
     queryFn: workspaceApi.getWorkspace,
   });
 
-  const { data: tableSettingsData, refetch: refetchTableSettings } = useQuery({
+  const { data: tableSettingsData, refetch: refetchTableSettings, isLoading: tableSettingsLoading } = useQuery({
     queryKey: ['table-ordering-settings', currentWorkspace.id, currentUser.id, currentUser.role],
     queryFn: workspaceApi.getTableOrderingSettings,
   });
@@ -263,6 +265,8 @@ export function TableOrderingPage() {
     }
   };
 
+  const tableLock = tableOrderingLock(tableSettingsData);
+
   const displayQrList = canManageTableCredentials
     ? activeTableQrCredentials(tableQrList, tablesList, tableOrderingEnabled)
     : [];
@@ -340,6 +344,37 @@ export function TableOrderingPage() {
     printWin.document.write(html);
     printWin.document.close();
   };
+
+  // The platform refuses table ordering for this restaurant (e.g. a monthly plan without it): say so once, clearly, and offer no
+  // controls that cannot work (no switch, no table editor, no print, no save).
+  // Until the server has answered, do not flash controls that may turn out to be refused.
+  if (tableSettingsLoading) {
+    return <p role="status" className="p-4 text-sm text-ink-muted" data-testid="table-ordering-loading">Loading table ordering…</p>;
+  }
+  if (tableLock.locked) {
+    return (
+      <div className={cn('w-full', inAppShell ? 'space-y-3' : 'space-y-5')}>
+        {!inAppShell && (
+          <header>
+            <h1 className="text-2xl font-bold text-ink sm:text-3xl">Table &amp; QR</h1>
+          </header>
+        )}
+        <section
+          role="status"
+          aria-labelledby="table-ordering-locked-title"
+          data-testid="table-ordering-locked"
+          data-reason={tableLock.code}
+          className="flex items-start gap-3 rounded-xl border border-line bg-counter p-4"
+        >
+          <Lock className="mt-0.5 h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
+          <div>
+            <h2 id="table-ordering-locked-title" className="text-sm font-semibold text-ink">{tableLock.title}</h2>
+            <p className="mt-1 text-sm text-ink-muted">{tableLock.message}</p>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className={cn('w-full', inAppShell ? 'space-y-3' : 'space-y-5')}>

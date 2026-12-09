@@ -7,7 +7,7 @@ import { mapPlanError, type PlanErrorInfo } from './planLogic';
 import type { Plan, PlanVisibility } from './planTypes';
 
 /** Presentation-only edits (`PATCH /subscription-plans/{plan}`): internal name, visibility, display order, recommended. A reason is required. */
-export function PresentationDialog({ plan, onClose }: { plan: Plan | null; onClose: () => void }) {
+export function PresentationDialog({ plan, onClose, onCloseAutoFocus }: { plan: Plan | null; onClose: () => void; onCloseAutoFocus?: (event: Event) => void }) {
   const { present } = usePlanMutations();
   const [internalName, setInternalName] = useState('');
   const [visibility, setVisibility] = useState<PlanVisibility>('public');
@@ -39,6 +39,7 @@ export function PresentationDialog({ plan, onClose }: { plan: Plan | null; onClo
     <PlanReasonDialog
       open={!!plan}
       testId="presentation-dialog"
+      onCloseAutoFocus={onCloseAutoFocus}
       title={`Presentation: ${plan?.internal_name ?? ''}`}
       description="Visibility, display order and the recommended flag. Recommending this plan clears the flag on every other plan."
       confirmLabel="Save presentation"

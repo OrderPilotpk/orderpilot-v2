@@ -40,6 +40,7 @@ import { WhatsAppErrorItem, BusinessType } from '../mock/mockAdminData';
 import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
+import { BusinessSubscriptionCard } from '../finance/subscriptions/BusinessSubscriptionCard';
 import { restaurantProfilePath } from '../finance/financeRoutes';
 
 const CANONICAL_TABS = [
@@ -1313,6 +1314,10 @@ export function Business360DetailPage() {
               </div>
             </div>
           </div>
+
+          {apiDetail?.plan_access?.monthly_subscription && business?.id && (
+            <BusinessSubscriptionCard businessId={business.id} subscription={apiDetail.plan_access.monthly_subscription} />
+          )}
 
           {/* Which WhatsApp assistant answers this restaurant (the 'ai_kernel' switch) */}
           {apiDetail?.agent_bot && business?.id && (

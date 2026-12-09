@@ -134,6 +134,8 @@ Route::prefix('v1')->group(function () {
 
         // Super Admin Platform Routes (requires superadmin flag)
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
+            // Monthly subscription payments, exceptions and refunds (Phase 3, W3). EnsureSuperAdmin already enforces 2FA.
+            Route::prefix('subscription-billing')->group(base_path('routes/subscription_payments_admin.php'));
             Route::get('overview', [SuperAdminController::class, 'overview']);
             Route::get('notifications', [SuperAdminNotificationController::class, 'index']);
             Route::get('email-log', [\App\Http\Controllers\Api\V1\EmailLogAdminController::class, 'index']);
@@ -167,6 +169,15 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/assign-plan', [SuperAdminController::class, 'assignPlan']);
             Route::get('settings', [SuperAdminController::class, 'settings']);
             Route::post('settings', [SuperAdminController::class, 'updateSettings']);
+
+            // Monthly billing Phase 3 (invoices): platform-wide invoice reads; void and reactivation need COMMERCIAL_MONTHLY_SERVICING_ENABLED.
+            Route::prefix('subscription-billing')->group(function () {
+                Route::get('invoices', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'index']);
+                Route::get('invoices/{invoice}', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'show'])->whereUuid('invoice');
+                Route::get('invoices/{invoice}/pdf', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'pdf'])->whereUuid('invoice');
+                Route::post('invoices/{invoice}/void', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'void'])->whereUuid('invoice')->middleware('throttle:30,1');
+                Route::post('businesses/{business}/reactivation-invoice', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'reactivation'])->whereUuid('business')->middleware('throttle:30,1');
+            });
 
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
@@ -320,6 +331,15 @@ Route::prefix('v1')->group(function () {
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
                 Route::post('payments/{payment}/proof', [CommercialBillingController::class, 'uploadPaymentProof'])->whereUuid('payment');
                 Route::get('payments/{payment}/proof', [CommercialBillingController::class, 'paymentProof'])->whereUuid('payment');
+
+                // Monthly subscription payments (Phase 3, W3): the owner submits, owner and manager read.
+                Route::prefix('subscription')->group(base_path('routes/subscription_payments_owner.php'));
+
+                // Monthly billing Phase 3 (invoices): the restaurant's own subscription invoices and payment receipts (read only).
+                Route::get('subscription/invoices', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'index']);
+                Route::get('subscription/invoices/{invoice}', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'show'])->whereUuid('invoice');
+                Route::get('subscription/invoices/{invoice}/pdf', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'pdf'])->whereUuid('invoice');
+                Route::get('subscription/payments/{payment}/receipt', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'receipt'])->whereUuid('payment');
 
                 // Prepaid wallet: owners and managers can look; only the owner can submit a manual top-up claim.
                 // Wallet top-ups are a separate flow from the statement payments above.
@@ -569,6 +589,9 @@ Route::prefix('v1')->group(function () {
 
         });
     });
+
+    // Monthly billing Phase 3 (lifecycle and entitlements): owner subscription read and SuperAdmin feature grants.
+    require __DIR__.'/subscription_lifecycle.php';
 });
 
 /*

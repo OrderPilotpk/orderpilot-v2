@@ -479,17 +479,25 @@ class SuperAdminController extends Controller
             'business_trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
             'trial_expired' => $business->isTrialExpiredForDisplay(),
         ];
+        // A monthly restaurant: the derived subscription state (spec §8.8), never the legacy trial flags or weekly row.
+        $monthlyStatus = app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->subscriptionStatus($business);
+        if ($monthlyStatus !== null) {
+            $planAccess['monthly_subscription'] = $monthlyStatus->toArray() + ['subscription_id' => $monthlyStatus->subscriptionId, 'plan_version_id' => $monthlyStatus->entitledVersionId];
+            $planAccess['trial_expired'] = false;
+        }
 
         $computedStatus = match ($business->approval_status) {
             'pending' => 'pending',
             'rejected' => 'rejected',
             default => ! $business->is_active
                 ? 'suspended'
-                : ($business->isTrialExpiredForDisplay()
-                    ? 'trial_expired'
-                    : ($business->isTrialActive()
-                        ? 'trial_active'
-                        : 'active')),
+                : ($monthlyStatus !== null
+                    ? ['trialing' => 'trial_active', 'active' => 'active', 'grace' => 'subscription_grace', 'expired' => 'subscription_expired', 'cancelled' => 'subscription_cancelled'][$monthlyStatus->state]
+                    : ($business->isTrialExpiredForDisplay()
+                        ? 'trial_expired'
+                        : ($business->isTrialActive()
+                            ? 'trial_active'
+                            : 'active'))),
         };
 
         if ($business->approval_status === 'pending') {

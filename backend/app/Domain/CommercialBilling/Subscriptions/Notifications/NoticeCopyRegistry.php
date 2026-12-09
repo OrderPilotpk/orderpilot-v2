@@ -1,0 +1,91 @@
+<?php
+
+namespace App\Domain\CommercialBilling\Subscriptions\Notifications;
+
+use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent as E;
+
+/**
+ * English and Urdu notice copy for the monthly lifecycle. EVERY entry is a DRAFT placeholder with `approved = false`: plain wording,
+ * no tax wording, no promise of coverage beyond the verified period. Copy is approved separately (Phase 6) by flipping the flag
+ * here; until then the delivery path refuses every entry (see SubscriptionNoticeDeliveryGate). Placeholders: {amount} {currency}
+ * {due_date}.
+ */
+final class NoticeCopyRegistry
+{
+    public const LOCALES = ['en', 'ur'];
+
+    /** @var array<string, array<string, array{subject: string, body: string, approved: bool}>>|null test override */
+    private static ?array $override = null;
+
+    /** @return list<string> */
+    public static function kinds(): array
+    {
+        return array_keys(self::draft());
+    }
+
+    /** @return array{subject: string, body: string, approved: bool}|null */
+    public static function entry(string $kind, string $locale): ?array
+    {
+        $all = self::$override ?? self::draft();
+
+        return $all[$kind][$locale] ?? null;
+    }
+
+    public static function isApproved(string $kind, string $locale): bool
+    {
+        return (self::entry($kind, $locale)['approved'] ?? false) === true;
+    }
+
+    /** Replaces the registry (tests only); null restores the drafts. */
+    public static function fake(?array $entries): void
+    {
+        self::$override = $entries;
+    }
+
+    /** @return array<string, array<string, array{subject: string, body: string, approved: bool}>> */
+    public static function drafts(): array
+    {
+        return self::draft();
+    }
+
+    /** @return array<string, array<string, array{subject: string, body: string, approved: bool}>> */
+    private static function draft(): array
+    {
+        $en = [
+            E::INVOICE_ISSUED => ['Your subscription invoice is ready', 'An invoice for {amount} {currency} has been issued. It is due on {due_date}.'],
+            E::INVOICE_DUE_REMINDER => ['Your subscription invoice is due soon', 'The invoice for {amount} {currency} is due on {due_date}.'],
+            E::PAYMENT_SUBMITTED => ['A subscription payment is waiting for review', 'A payment of {amount} {currency} was submitted and needs verification.'],
+            E::PAYMENT_VERIFIED => ['Your payment was verified', 'Your payment of {amount} {currency} was verified for the period shown on your receipt.'],
+            E::PAYMENT_REJECTED => ['Your payment could not be verified', 'The payment of {amount} {currency} was not accepted. You can submit it again.'],
+            E::PAYMENT_REVERSED => ['A payment was reversed', 'The payment of {amount} {currency} was reversed. Please check your billing page.'],
+            E::GRACE_STARTED => ['Your subscription period has ended', 'Your verified period has ended. Please pay the open invoice to continue.'],
+            E::EXPIRED => ['Your subscription has expired', 'Your subscription has expired. Please pay the open invoice to reactivate it.'],
+            E::REACTIVATED => ['Your subscription is active again', 'Your subscription was reactivated for the verified period.'],
+            E::CANCELLED => ['Your subscription was cancelled', 'Your subscription cancellation was recorded.'],
+            E::PLAN_CHANGE_SCHEDULED => ['A plan change is scheduled', 'A plan change was scheduled for your next period.'],
+            E::PLAN_CHANGE_CANCELLED => ['A plan change was cancelled', 'The scheduled plan change was cancelled. Your plan stays as it is.'],
+        ];
+        $ur = [
+            E::INVOICE_ISSUED => ['آپ کی سبسکرپشن انوائس تیار ہے', '{amount} {currency} کی انوائس جاری کی گئی ہے۔ ادائیگی کی آخری تاریخ {due_date} ہے۔'],
+            E::INVOICE_DUE_REMINDER => ['آپ کی سبسکرپشن انوائس جلد واجب الادا ہے', '{amount} {currency} کی انوائس {due_date} کو واجب الادا ہے۔'],
+            E::PAYMENT_SUBMITTED => ['سبسکرپشن ادائیگی جائزے کی منتظر ہے', '{amount} {currency} کی ادائیگی جمع کرائی گئی ہے اور تصدیق درکار ہے۔'],
+            E::PAYMENT_VERIFIED => ['آپ کی ادائیگی کی تصدیق ہو گئی', '{amount} {currency} کی ادائیگی رسید میں درج مدت کے لیے تصدیق شدہ ہے۔'],
+            E::PAYMENT_REJECTED => ['آپ کی ادائیگی کی تصدیق نہیں ہو سکی', '{amount} {currency} کی ادائیگی قبول نہیں کی گئی۔ آپ دوبارہ جمع کرا سکتے ہیں۔'],
+            E::PAYMENT_REVERSED => ['ایک ادائیگی منسوخ کر دی گئی', '{amount} {currency} کی ادائیگی منسوخ کر دی گئی۔ براہ کرم بلنگ صفحہ دیکھیں۔'],
+            E::GRACE_STARTED => ['آپ کی سبسکرپشن کی مدت ختم ہو گئی', 'آپ کی تصدیق شدہ مدت ختم ہو گئی ہے۔ جاری رکھنے کے لیے کھلی انوائس ادا کریں۔'],
+            E::EXPIRED => ['آپ کی سبسکرپشن ختم ہو گئی', 'آپ کی سبسکرپشن ختم ہو گئی ہے۔ دوبارہ فعال کرنے کے لیے کھلی انوائس ادا کریں۔'],
+            E::REACTIVATED => ['آپ کی سبسکرپشن دوبارہ فعال ہے', 'آپ کی سبسکرپشن تصدیق شدہ مدت کے لیے دوبارہ فعال کر دی گئی۔'],
+            E::CANCELLED => ['آپ کی سبسکرپشن منسوخ کر دی گئی', 'آپ کی سبسکرپشن کی منسوخی درج کر لی گئی ہے۔'],
+            E::PLAN_CHANGE_SCHEDULED => ['پلان کی تبدیلی طے کی گئی ہے', 'آپ کی اگلی مدت کے لیے پلان کی تبدیلی طے کی گئی ہے۔'],
+            E::PLAN_CHANGE_CANCELLED => ['پلان کی تبدیلی منسوخ کر دی گئی', 'طے شدہ پلان کی تبدیلی منسوخ کر دی گئی۔ آپ کا پلان وہی رہے گا۔'],
+        ];
+        $out = [];
+        foreach (['en' => $en, 'ur' => $ur] as $locale => $set) {
+            foreach ($set as $kind => [$subject, $body]) {
+                $out[$kind][$locale] = ['subject' => $subject, 'body' => $body, 'approved' => false];
+            }
+        }
+
+        return $out;
+    }
+}

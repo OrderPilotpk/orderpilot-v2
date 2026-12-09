@@ -91,7 +91,7 @@ class PostgresMonthlyPhase2PlansTest extends TestCase
         $refused(fn () => DB::table('subscription_plan_versions')->where('id', $draft->id)->update(['status' => 'draft']), 'reopen');
         $refused(fn () => DB::update('update subscription_plan_versions set limits = ? where id = ?', ['{"x":1}', $draft->id]), 'raw limits update');
         $refused(fn () => DB::table('subscription_plan_versions')->where('id', $draft->id)->delete(), 'delete');
-        $refused(fn () => DB::statement('truncate table subscription_plan_versions'), 'truncate versions');
+        $refused(fn () => DB::statement('truncate table subscription_plan_versions cascade'), 'truncate versions');
         $refused(fn () => DB::table('subscription_plans')->where('id', $plan->id)->update(['slug' => 'renamed']), 'slug rename');
         $refused(fn () => DB::table('subscription_plans')->where('id', $plan->id)->delete(), 'plan delete');
 

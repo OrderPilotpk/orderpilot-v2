@@ -708,7 +708,7 @@ The owner approved this specification and the contract addendum (now section 17 
 | 1 | The shared scope and the single-restaurant resolver give identical results | **Done**, tested on SQLite and PostgreSQL |
 | Inventory | Fail-fast or savepoint execution; errors captured next to results; reviewed against the real schema; validated on a disposable database; no customer-identifying free text; not run on production without separate approval | **Done and validated on a disposable PostgreSQL 16** (45 queries, 0 errors; one deliberately broken query produced exactly one error line while 44 others returned). Not run anywhere else |
 | 2 | Distinguish and align five feature classes across spec and contract: **mandatory**, **implemented but not yet selectable**, **configurable**, **admin opt-in**, **unavailable**. An unavailable feature is never included in a plan or advertised as operational | Open (Phase 2) |
-| 3 | Payment reversal when a later renewal invoice already exists: reopening the paid invoice would violate the one-open-invoice rule; define the audited resolution for historical and current reversals | Open (Phase 3) |
+| 3 | Payment reversal when a later renewal invoice already exists: reopening the paid invoice would violate the one-open-invoice rule; define the audited resolution for historical and current reversals | Done: the reversed invoice reopens with its original terms; an unpaid later invoice is voided by the system, a later paid one stays paid, a later one with a pending payment blocks the reversal; see `docs/billing/SUBSCRIPTION_REVERSAL_SCENARIOS.md` |
 | 3 | Legacy commercial payments (`commercial_payments`) join the duplicate bank-reference protection until that subsystem is decommissioned | Open (Phase 3) |
 | 3 | A payment-exception resolution can never reuse a consumed bank transfer | Open (Phase 3) |
 | 3 | Invoice snapshots keep the correct customer and business details; receipts show the actually activated period, including for late payments | Open (Phase 3) |
@@ -745,3 +745,23 @@ Authorised and delivered in Phase 1: additive history and pin migrations; centra
 ### 25.6 Purchased add-ons when a restaurant switches to monthly (resolved design; confirm at Phase 4 approval)
 Contract MT-10 is the rule. In short: running purchased add-on periods are honoured to their end date, never terminated or refunded by the switch, never renewed or re-sold afterwards, never double-charged against the plan, shown to the SuperAdmin as an informational item that must be acknowledged, and any refund is a separate audited human decision. The monthly entitlement resolver therefore unions the plan version with running add-on periods; Phase 4 may not enable switching before that union and its tests exist.
 
+
+## 25.7 Phase 3 review and closure requirements (owner, Phase 3 review)
+
+Phase 3 was accepted for continued development subject to the following. Status is tracked in the Phase 4 completion report.
+
+| Item | Requirement | Status |
+|---|---|---|
+| Reversal | The Phase 3 "stand-in invoice" (an unrelated open invoice standing in for a reversed paid invoice) is **rejected**. Reversed payments are never collected revenue; obligations stay accurate; purchased terms are immutable; an unrelated invoice never silently replaces an obligation; pricing consent stays valid; the plan-version pointer is derived from authoritative records, never blindly rolled back. Explicit scenarios are defined in `docs/billing/SUBSCRIPTION_REVERSAL_SCENARIOS.md` | Phase 3 closure |
+| Payment after cancellation | Funds for a subscription that can no longer be activated automatically create an audited payment exception; no indefinite pending state; manual reconciliation and two-person refund approval are preserved | Phase 3 closure |
+| Integration | Real-backend browser journeys repeated on the final integrated branch; table-ordering lock, changed-terms consent, expired access and servicing-disabled mode verified in a browser; active/trialing restaurants cannot use features excluded from their plan; generated PDFs inspected visually; the activated period is exposed in the SuperAdmin payment API/UI; servicing availability is readable without a failed request; `/auth/me` entitlement cost benchmarked; lock-order verification | Phase 3 closure |
+
+## 25.8 Phase 4 authorization and corrections (owner)
+
+**Gate deviation (documented, not silently approved).** Section 19 and the Phase 1 authorization placed the production inventory gate *before development*. During Phases 2 and 3 development proceeded on disposable databases without the owner explicitly moving that gate; the owner has now ratified the move **for local development only**. This is not authorization to access production. The production inventory (`docs/billing/MONTHLY_BILLING_PRODUCTION_INVENTORY.sql`, checklist `docs/billing/PRODUCTION_INVENTORY_CHECKLIST.md`), the historical-order audit, the feature-override impact review (`docs/billing/PHASE2_OVERRIDE_IMPACT.md`) and rollback-readiness checks remain **mandatory before any production activation**, and no monthly customer is activated or migrated before they pass.
+
+**Purchased PAYG add-ons (supersedes contract MT-10 (a)-(f) and section 25.6 for v1).** For v1, a billing-model transition is **blocked** (`ACTIVE_PURCHASED_ADDON`) when an active purchased add-on would lose its remaining entitlement and no approved resolution exists. The switch never silently terminates purchased access, confiscates wallet balances or refunds automatically. The "honour and union" behaviour of MT-10 is deferred until it is separately approved.
+
+**Phase 4 scope.** Monthly-first onboarding (control `onboarding_enabled` stays off in production), controlled PAYG-to-monthly and monthly-to-PAYG transitions (new control `transitions_enabled`, off), SuperAdmin subscription controls, UI consistency for the commercial model, and tenant lifecycle/retention. Out of scope: customer migration or activation, production queries or deployment, marketing-website integration, actual subscription e-mail delivery (copy and delivery approval is a separate release gate), automatic PR merges, Phase 5.
+
+**Pull-request organisation.** The Phase 2 closure (real-backend Plan Builder journey, accessibility fixes, `table_ordering` lock, PAYG regression matrix, override impact report) lives in PR #242 (Phase 3). PR #240 must therefore **not** be deployed independently as a complete plan-management release; the merge sequence and dependency review are performed separately.

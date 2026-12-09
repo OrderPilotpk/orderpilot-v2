@@ -60,6 +60,10 @@ class TenantIsolationRouteAuditTest extends TestCase
     private const SKIPPED = [
         'POST api/v1/billing/addons/{}/purchase' => 'global add-on catalogue SKU, not a tenant record',
         'POST api/v1/table-ordering/tables/{}/rotate-token' => 'a table number inside the caller\'s own settings, not a record id',
+        // Monthly subscription payments: attacked with real cross-tenant data in MonthlyPhase3/Payments/SubscriptionPaymentSubmissionTest.
+        'GET api/v1/billing/subscription/payments/{}' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant)',
+        'GET api/v1/billing/subscription/payments/{}/proof' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant)',
+        'POST api/v1/billing/subscription/invoices/{}/payments' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant\'s invoice)',
     ];
 
     /**
@@ -75,6 +79,9 @@ class TenantIsolationRouteAuditTest extends TestCase
             ['GET', 'billing/payments/{payment}'],
             ['GET', 'billing/payments/{payment}/proof'],
             ['POST', 'billing/payments/{payment}/proof', ['file' => '__upload__']],
+            ['GET', 'billing/subscription/invoices/{subscriptionInvoice}'],
+            ['GET', 'billing/subscription/invoices/{subscriptionInvoice}/pdf'],
+            ['GET', 'billing/subscription/payments/{subscriptionPayment}/receipt'],
             ['GET', 'billing/statements/{statement}'],
             ['GET', 'billing/statements/{statement}/pdf'],
             ['GET', 'billing/wallet/topups/{topUp}'],

@@ -10,6 +10,10 @@ export interface CatalogFeature {
   plan_selectable: boolean;
   always_included: boolean;
   implemented?: boolean;
+  /** False when the feature must never be named to customers (preview, public API). Absent = advertised. */
+  advertised?: boolean;
+  /** Why the feature cannot be chosen for a plan (from the catalog), or null. */
+  unavailable_reason?: { code: 'opt_in' | 'unavailable' | 'not_offered' | 'not_yet_enforced' | string; message: string } | null;
 }
 
 export interface CatalogLimit {

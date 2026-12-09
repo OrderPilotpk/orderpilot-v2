@@ -23,14 +23,14 @@ afterEach(cleanup);
 const redirect = (query: string) => resolveFinanceRedirect(new URLSearchParams(query));
 
 describe('Finance navigation', () => {
-  it('has exactly eight destinations in one level, no legacy link, and nothing nested', () => {
+  it('has exactly nine destinations in one level, no legacy link, and nothing nested', () => {
     expect(PRIMARY_DESTINATIONS.map((d) => d.label)).toEqual([
-      'Overview', 'Restaurants', 'Wallets & Top-ups', 'Transactions & Audit', 'WhatsApp Billing', 'AI Costs', 'Plans', 'Finance Settings',
+      'Overview', 'Restaurants', 'Wallets & Top-ups', 'Transactions & Audit', 'Subscription Payments', 'WhatsApp Billing', 'AI Costs', 'Plans', 'Finance Settings',
     ]);
     const client = new QueryClient();
     render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/admin/finance']}><Routes><Route path="/admin/finance" element={<FinancePage />} /></Routes></MemoryRouter></QueryClientProvider>);
     const nav = screen.getByRole('navigation', { name: 'Finance' });
-    expect(nav.querySelectorAll('a')).toHaveLength(8);
+    expect(nav.querySelectorAll('a')).toHaveLength(9);
     expect(screen.queryByTestId('finance-nav-legacy')).toBeNull();
     expect(screen.queryAllByRole('tab')).toHaveLength(0); // no tab bars anywhere on the page
     expect(screen.getByTestId('finance-nav-overview').getAttribute('aria-current')).toBe('page');

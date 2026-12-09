@@ -3,9 +3,12 @@
 namespace App\Domain\CommercialBilling\Entitlements;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\Subscriptions\SubscriptionStatus;
+use App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader;
 use App\Models\BusinessCommercialModel;
 use App\Models\Business;
 use App\Models\BusinessAddonPurchase;
+use App\Models\BusinessFeatureGrant;
 
 /**
  * The ONE place that decides whether a restaurant may use a feature (Phase 6, contract §2 and E-1..E-9). Business::hasFeature()
@@ -49,6 +52,9 @@ final class EntitlementResolver
 
     public const REASON_OPT_IN = 'ADMIN_OPT_IN_REQUIRED';
 
+    /** A monthly subscription that is expired or cancelled (spec §10.1 step 6): the plan no longer applies. */
+    public const REASON_SUBSCRIPTION_INACTIVE = 'SUBSCRIPTION_INACTIVE';
+
     /** Features that are off until a SuperAdmin explicitly switches them on for a restaurant. */
     public const OPT_IN_FEATURES = ['baileys_gateway'];
 
@@ -56,6 +62,7 @@ final class EntitlementResolver
         private readonly BillingModeService $modes,
         private readonly AddonCatalogService $catalog,
         private readonly PlanEntitlementSource $plans,
+        private readonly ?SubscriptionStatusReader $subscriptions = null,
     ) {}
 
     public function allows(Business $business, string $feature): bool
@@ -67,8 +74,9 @@ final class EntitlementResolver
     public function forBusiness(Business $business): array
     {
         $out = [];
+        $context = $business->exists && $this->modes->modelOrNull((string) $business->id) === BusinessCommercialModel::MODEL_MONTHLY ? $this->monthlyContext($business) : null;
         foreach (FeatureCatalog::keys() as $feature) {
-            $out[$feature] = $this->resolve($business, $feature);
+            $out[$feature] = $context !== null ? $this->monthly($business, $feature, $context) : $this->resolve($business, $feature);
         }
 
         return $out;
@@ -110,9 +118,11 @@ final class EntitlementResolver
      * administrative switch-off, opt-in, then the plan. A plan can never grant an unavailable or opt-in feature, and an administrative
      * switch-off always wins. Mandatory and included features need no plan entry.
      */
-    private function monthly(Business $business, string $feature): Entitlement
+    private function monthly(Business $business, string $feature, ?array $context = null): Entitlement
     {
-        $planFeatures = $this->plans->featuresFor($business);
+        $context ??= $this->monthlyContext($business);
+        $planFeatures = $context['features'];
+        $status = $context['status'];
         if ($planFeatures === null) {
             return $this->monthlyCompatibility($business, $feature);
         }
@@ -134,11 +144,59 @@ final class EntitlementResolver
         if (FeatureCatalog::featureClass($feature) === FeatureCatalog::CLASS_OPT_IN) {
             return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_ADMIN_OVERRIDE);   // switched on by SuperAdmin: optInMissing passed
         }
+        if (FeatureCatalog::featureClass($feature) === FeatureCatalog::CLASS_MANDATORY && FeatureCatalog::isImplemented($feature)) {
+            return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);    // step 5: stays open after expiry (§10.3)
+        }
+        if ($status !== null && $status->inactive()) {
+            // Step 6: an expired or cancelled subscription (not covered, past any grace) loses the plan, and a grant cannot revive it.
+            return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_MONTHLY_PLAN, self::REASON_SUBSCRIPTION_INACTIVE);
+        }
         if (FeatureCatalog::isAlwaysIncluded($feature) || in_array($feature, $planFeatures, true)) {
             return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);
         }
+        if ($status !== null && isset($context['grants'][$feature]) && FeatureCatalog::isPlanSelectable($feature)
+            && $this->dependenciesEntitled($business, $feature, $context)) {
+            return new Entitlement($feature, Entitlement::ADMIN_GRANTED, Entitlement::SOURCE_ADMIN_GRANT, null, null, $context['grants'][$feature]);   // step 8
+        }
 
         return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_MONTHLY_PLAN, self::REASON_NOT_IN_PLAN);
+    }
+
+    /**
+     * Everything the monthly branch reads, fetched once per resolution (or once per forBusiness() call).
+     *
+     * @return array{features: list<string>|null, status: SubscriptionStatus|null, grants: array<string, string>}
+     */
+    private function monthlyContext(Business $business): array
+    {
+        return EntitlementSnapshot::remember('monthly-context:'.$business->id, fn () => $this->loadMonthlyContext($business));
+    }
+
+    /** @return array{features: list<string>|null, status: SubscriptionStatus|null, grants: array<string, string>} */
+    private function loadMonthlyContext(Business $business): array
+    {
+        $features = $this->plans->featuresFor($business);
+        $status = $features === null ? null : ($this->subscriptions ?? app(SubscriptionStatusReader::class))->statusFor($business);
+        $grants = [];
+        if ($status !== null) {
+            foreach (BusinessFeatureGrant::query()->where('business_id', $business->id)->whereNull('revoked_at')->where('expires_at', '>', now())->get() as $grant) {
+                $grants[$grant->feature_key] = $grant->expires_at->toIso8601String();     // expiry is evaluated at read time: expired rows are inert
+            }
+        }
+
+        return ['features' => $features, 'status' => $status, 'grants' => $grants];
+    }
+
+    /** A grant works only when every dependency of the feature is itself entitled (spec §7.5). */
+    private function dependenciesEntitled(Business $business, string $feature, array $context): bool
+    {
+        foreach (FeatureCatalog::dependenciesOf($feature) as $dependency) {
+            if (! $this->monthly($business, $dependency, $context)->allowed()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -231,12 +289,13 @@ final class EntitlementResolver
     private function purchasedPeriodCovering(Business $business, string $feature): ?BusinessAddonPurchase
     {
         $now = now();
-
-        return BusinessAddonPurchase::query()->where('business_addon_purchases.business_id', $business->id)
+        // One read of the restaurant's active paid periods (with the catalog version each was purchased under); the feature is matched in memory.
+        $active = EntitlementSnapshot::remember('addon-purchases:'.$business->id, fn () => BusinessAddonPurchase::query()->where('business_addon_purchases.business_id', $business->id)
             ->where('period_starts_at', '<=', $now)->where('period_ends_at', '>', $now)
             ->join('addon_catalog_versions as v', 'v.id', '=', 'business_addon_purchases.catalog_version_id')
-            ->orderByDesc('period_ends_at')->orderBy('business_addon_purchases.sku')->get(['business_addon_purchases.*', 'v.features as covered'])
-            ->first(fn ($p) => in_array($feature, (array) json_decode((string) $p->covered, true), true));
+            ->orderByDesc('period_ends_at')->orderBy('business_addon_purchases.sku')->get(['business_addon_purchases.*', 'v.features as covered']));
+
+        return $active->first(fn ($p) => in_array($feature, (array) json_decode((string) $p->covered, true), true));
     }
 
     /** An opt-in feature with no explicit SuperAdmin switch-ON. */
