@@ -78,7 +78,7 @@ test.describe.serial('SuperAdmin subscription payments against the real backend'
     await dlg.getByTestId('verify-confirm').click();
     await expect(page.getByTestId('period-result')).toBeVisible();
     const start = await page.getByTestId('period-start').innerText();
-    await expect(page.getByTestId('period-end')).toContainText(/Covered until: \w{3} \d{1,2}, 20\d\d/);
+    await expect(page.getByTestId('period-end')).toContainText(/Covered until: \d{1,2}-\w{3}-20\d\d/);
     const end = await page.getByTestId('period-end').innerText();
     await expect(page.getByTestId('payment-status')).toHaveText('Verified');
     await shot(page, 'verified-period');
