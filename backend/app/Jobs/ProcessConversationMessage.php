@@ -7,6 +7,7 @@ use App\Domain\Agent\ConversationLanguage;
 use App\Domain\Agent\Integration\AgentKernelConversationHandler;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\Agent\Integration\AgentUsageLimits;
+use App\Domain\Agent\Integration\AiDailyRunQuota;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
@@ -1356,7 +1357,9 @@ class ProcessConversationMessage implements ShouldQueue
             return true;
         }
 
-        if ($conversation->business && $limits->businessBudgetReached($conversation->business)) {
+        // Platform safety limit first (counts nothing), then the plan's `ai_daily_runs` limit, which takes its unit atomically at
+        // execution time (so a queued job is judged when it runs, not when it was queued). A refused turn consumes no unit.
+        if ($conversation->business && ($limits->businessBudgetReached($conversation->business) || ! app(AiDailyRunQuota::class)->reserve($conversation->business))) {
             Log::warning("ProcessConversationMessage: business {$conversation->business_id} reached its daily bot budget; the bot is not run.");
             $conversation->update(['ai_status' => 'needs_attention']);
             if (! $limits->noticeAlreadySent($conversation, AgentUsageLimits::NOTICE_BUDGET, 60)) {

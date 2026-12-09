@@ -90,8 +90,9 @@ return [
     'payg_commission_v2' => (bool) env('COMMERCIAL_PAYG_COMMISSION_V2', false),
 
     /*
-    | Monthly subscription billing: FIVE INDEPENDENT controls, all OFF by default. Phase 1 only declares them (nothing reads them
-    | yet): there is no monthly onboarding, plan, payment or notice in this build, so every value changes nothing today. Later phases
+    | Monthly subscription billing: FIVE INDEPENDENT controls, all OFF by default. Phase 1 declared them; Phase 2 reads exactly one
+    | (`plan_publication_enabled`: plans can be drafted but not published while it is off). There is no monthly onboarding, payment,
+    | transition or notice in this build, so the other four values change nothing today. Later phases
     | each read exactly one control; turning onboarding, plan publication or transitions off must never stop servicing of existing
     | monthly customers (renewal, payment submission and verification, entitlements), which only `servicing_enabled` governs.
     */

@@ -55,6 +55,7 @@ final class EntitlementResolver
     public function __construct(
         private readonly BillingModeService $modes,
         private readonly AddonCatalogService $catalog,
+        private readonly PlanEntitlementSource $plans,
     ) {}
 
     public function allows(Business $business, string $feature): bool
@@ -98,9 +99,46 @@ final class EntitlementResolver
 
         return match ($this->modes->modelOrNull((string) $business->id)) {
             BusinessCommercialModel::MODEL_PAYG => $this->payg($business, $feature),
-            BusinessCommercialModel::MODEL_MONTHLY => $this->monthlyCompatibility($business, $feature),
+            BusinessCommercialModel::MODEL_MONTHLY => $this->monthly($business, $feature),
             default => $this->legacy($business, $feature),
         };
+    }
+
+    /**
+     * A monthly restaurant. With a plan (the Phase 3 source) the pinned plan version decides; without one (Phase 2: no subscriptions
+     * exist) the degraded compatibility answer applies. Fixed order, as for PAYG up to the entitlement step: account, catalog,
+     * administrative switch-off, opt-in, then the plan. A plan can never grant an unavailable or opt-in feature, and an administrative
+     * switch-off always wins. Mandatory and included features need no plan entry.
+     */
+    private function monthly(Business $business, string $feature): Entitlement
+    {
+        $planFeatures = $this->plans->featuresFor($business);
+        if ($planFeatures === null) {
+            return $this->monthlyCompatibility($business, $feature);
+        }
+        if (! $business->is_active || ($business->approval_status ?? 'approved') !== 'approved') {
+            return new Entitlement($feature, Entitlement::ADMINISTRATIVELY_DENIED, Entitlement::SOURCE_ACCOUNT, self::REASON_NOT_OPERATIONAL);
+        }
+        if (! FeatureCatalog::known($feature)) {
+            return new Entitlement($feature, Entitlement::UNAVAILABLE, Entitlement::SOURCE_CATALOG, self::REASON_UNKNOWN);
+        }
+        if (! FeatureCatalog::isImplemented($feature)) {
+            return new Entitlement($feature, Entitlement::UNAVAILABLE, Entitlement::SOURCE_CATALOG, self::REASON_NOT_IMPLEMENTED);
+        }
+        if ($this->explicitlyDisabled($business, $feature)) {
+            return new Entitlement($feature, Entitlement::ADMINISTRATIVELY_DENIED, Entitlement::SOURCE_ADMIN_OVERRIDE, self::REASON_ADMIN_DISABLED);
+        }
+        if ($this->optInMissing($business, $feature)) {
+            return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_CATALOG, self::REASON_OPT_IN);
+        }
+        if (FeatureCatalog::featureClass($feature) === FeatureCatalog::CLASS_OPT_IN) {
+            return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_ADMIN_OVERRIDE);   // switched on by SuperAdmin: optInMissing passed
+        }
+        if (FeatureCatalog::isAlwaysIncluded($feature) || in_array($feature, $planFeatures, true)) {
+            return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);
+        }
+
+        return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_MONTHLY_PLAN, self::REASON_NOT_IN_PLAN);
     }
 
     /**

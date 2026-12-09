@@ -63,6 +63,9 @@ Route::prefix('v1')->group(function () {
     Route::match(['get', 'post'], 'email/unsubscribe', [\App\Http\Controllers\Api\V1\EmailPreferenceController::class, 'unsubscribe'])->middleware(['signed', 'throttle:60,1'])->name('email.unsubscribe');
     Route::post('webhooks/brevo', [\App\Http\Controllers\Api\V1\BrevoWebhookController::class, 'handle'])->middleware('throttle:600,1');
 
+    // Monthly billing Phase 2: the published public plans (read-only; revision ETag; not wired into signup or any site yet).
+    Route::get('public/subscription-plans', [\App\Http\Controllers\Api\V1\PublicSubscriptionPlanController::class, 'index'])->middleware('throttle:60,1');
+
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
@@ -167,6 +170,17 @@ Route::prefix('v1')->group(function () {
 
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
+                // Monthly billing Phase 2: plan catalog, plans and immutable versions (SuperAdmin; no subscriptions, payments or invoices).
+                Route::get('plan-catalog', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'catalog']);
+                Route::get('subscription-plans', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'index']);
+                Route::post('subscription-plans', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'store'])->middleware('throttle:30,1');
+                Route::get('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'show'])->whereUuid('plan');
+                Route::patch('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'update'])->whereUuid('plan')->middleware('throttle:60,1');
+                Route::delete('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'destroy'])->whereUuid('plan')->middleware('throttle:30,1');
+                Route::put('subscription-plans/{plan}/draft', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'saveDraft'])->whereUuid('plan')->middleware('throttle:60,1');
+                Route::post('subscription-plans/{plan}/publish', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'publish'])->whereUuid('plan')->middleware('throttle:30,1');
+                Route::post('subscription-plans/{plan}/archive', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'archive'])->whereUuid('plan')->middleware('throttle:30,1');
+                Route::post('subscription-plans/{plan}/restore', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'restore'])->whereUuid('plan')->middleware('throttle:30,1');
                 Route::get('setup/policy', [CommercialBillingAdminController::class, 'getPlatformPolicy']);
                 Route::patch('setup/policy', [CommercialBillingAdminController::class, 'updatePlatformPolicy']);
                 Route::get('setup/receiving-accounts', [CommercialBillingAdminController::class, 'receivingAccounts']);

@@ -34,6 +34,8 @@ final class Entitlement
 
     public const SOURCE_MONTHLY_COMPATIBILITY = 'monthly_compatibility'; // monthly restaurant seen by a build without monthly enforcement: access stays open, no billing
 
+    public const SOURCE_MONTHLY_PLAN = 'monthly_plan';  // monthly: the pinned plan version of the covering period
+
     public const SOURCE_LEGACY_PLAN = 'legacy_plan';    // legacy weekly cohort: its historical plan semantics (S-4)
 
     public function __construct(

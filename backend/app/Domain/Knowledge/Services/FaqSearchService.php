@@ -16,6 +16,10 @@ class FaqSearchService
         if ($normalizedQuery === '') {
             return [];
         }
+        // A monthly plan without knowledge_faqs (or a platform switch-off) stops the assistant reading it; the data is kept.
+        if (! app(\App\Domain\CommercialBilling\Entitlements\EnforcementGate::class)->allowsId($businessId, 'knowledge_faqs')) {
+            return [];
+        }
 
         $candidateLimit = $limit ?? (int) config('knowledge.retrieval.faq_candidate_limit');
         $finalLimit = (int) config('knowledge.retrieval.faq_final_limit');

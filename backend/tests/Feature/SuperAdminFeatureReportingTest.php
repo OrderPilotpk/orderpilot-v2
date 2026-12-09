@@ -53,7 +53,7 @@ class SuperAdminFeatureReportingTest extends TestCase
     private function override(Business $business, string $feature, ?bool $value)
     {
         return $this->actingAs($this->admin)->postJson('/api/v1/superadmin/businesses/'.$business->id.'/features', [
-            'feature_key' => $feature, 'admin_override' => $value, 'reason' => 'QA',
+            'feature_key' => $feature, 'admin_override' => $value, 'reason' => 'QA review',
         ]);
     }
 
