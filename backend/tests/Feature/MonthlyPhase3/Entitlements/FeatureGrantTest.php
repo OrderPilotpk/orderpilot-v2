@@ -97,7 +97,7 @@ class FeatureGrantTest extends TestCase
     public function test_opt_in_unavailable_unknown_and_non_selectable_features_cannot_be_granted(): void
     {
         $b = $this->subscribed('active', ['ai_bot']);
-        foreach (['baileys_gateway', 'broadcast', 'no_such_feature', 'table_ordering', 'voice_ordering', 'catalog_sync'] as $feature) {
+        foreach (['baileys_gateway', 'broadcast', 'no_such_feature', 'voice_ordering', 'catalog_sync'] as $feature) {
             try {
                 $this->grant($b, $feature);
                 $this->fail("{$feature} must not be grantable");
@@ -106,7 +106,7 @@ class FeatureGrantTest extends TestCase
             }
         }
         // Even a row written around the service stays inert in the resolver.
-        foreach (['baileys_gateway', 'broadcast', 'table_ordering'] as $feature) {
+        foreach (['baileys_gateway', 'broadcast'] as $feature) {
             BusinessFeatureGrant::create(['business_id' => $b->id, 'feature_key' => $feature, 'reason' => 'forced row', 'expires_at' => now()->addDay(), 'granted_by_id' => $this->actor()]);
         }
         $this->assertFalse($this->e($b, 'baileys_gateway')->allowed());

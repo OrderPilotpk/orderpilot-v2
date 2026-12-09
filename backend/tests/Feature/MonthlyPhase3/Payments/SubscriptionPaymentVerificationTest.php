@@ -180,19 +180,22 @@ class SubscriptionPaymentVerificationTest extends TestCase
         $this->submit($owner, $business, $invoice, ['reference' => 'REV-5555'])->assertCreated();
     }
 
-    public function test_a_reversal_that_cannot_reopen_the_invoice_changes_nothing(): void
+    public function test_a_reversal_with_a_renewal_invoice_already_open_keeps_one_open_invoice(): void
     {
         [$business, $owner, $sub, $invoice] = $this->monthlyBusiness();
         $payment = $this->pending($owner, $business, $invoice);
         $admin = $this->admin();
         $this->adminPost($admin, 'payments/'.$payment->id.'/verify', ['received_amount_minor' => 250000])->assertOk();
-        // The renewal invoice is already open: reopening the paid one would break one-open-invoice (spec §25.2).
-        $this->invoice($sub, \App\Models\SubscriptionPlanVersion::query()->firstOrFail(), 250000, ['expected_period_start' => now()->addDays(35), 'kind' => 'renewal']);
+        // The renewal invoice is already open: reopening the paid one would break one-open-invoice (spec §25.2). The production binding
+        // (the invoice service) lets the open invoice stand in for the reversed coverage instead of refusing.
+        $renewal = $this->invoice($sub, \App\Models\SubscriptionPlanVersion::query()->firstOrFail(), 250000, ['expected_period_start' => now()->addDays(35), 'kind' => 'renewal']);
 
-        $this->adminPost($admin, 'payments/'.$payment->id.'/reverse', ['reason' => 'x'])->assertStatus(409)->assertJsonPath('error.code', 'SUBSCRIPTION_REVERSAL_NEEDS_REPLACEMENT');
-        $this->assertSame('verified', $payment->refresh()->status);
-        $this->assertNull(SubscriptionPeriod::query()->sole()->voided_at, 'the period void rolled back with the refusal');
-        $this->assertSame('paid', $invoice->refresh()->status);
+        $this->adminPost($admin, 'payments/'.$payment->id.'/reverse', ['reason' => 'x'])->assertOk()->assertJsonPath('data.status', 'reversed');
+        $this->assertNotNull(SubscriptionPeriod::query()->sole()->voided_at, 'the reversed coverage is void');
+        $invoice->refresh();
+        $this->assertSame('paid', $invoice->status, 'a paid invoice never reopens while another is open');
+        $this->assertSame((string) $renewal->id, (string) $invoice->replaced_by_invoice_id);
+        $this->assertSame(1, \App\Models\SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('status', 'open')->count());
     }
 
     public function test_every_other_transition_is_refused(): void
