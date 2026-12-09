@@ -125,6 +125,42 @@ class SubscriptionService
         });
     }
 
+    /**
+     * Withdraws a cancellation that is still pending (spec A-3). Allowed only while `cancel_at_period_end` is set and the cancellation has not
+     * taken effect: after the effective instant the subscription is closed and a deliberate cancellation is never resurrected (a new
+     * subscription is the answer). An immediate cancellation is final the same way. It restores only what the cancellation took (the three
+     * cancellation columns); a scheduled plan change the cancellation dropped is NOT restored: it must be scheduled again, with its notice.
+     * Idempotent: a subscription that is not cancelling is returned unchanged.
+     */
+    public function uncancel(string $subscriptionId, string $reason, string $actorId, ?int $expectedLockVersion = null, ?CarbonImmutable $now = null): BusinessSubscription
+    {
+        $now ??= CarbonImmutable::now();
+        $this->requireReason($reason);
+
+        return DB::transaction(function () use ($subscriptionId, $reason, $actorId, $expectedLockVersion, $now): BusinessSubscription {
+            [, $subscription] = SubscriptionLocks::lock($subscriptionId);
+            SubscriptionLocks::assertVersion($subscription, $expectedLockVersion);
+            $effective = $subscription->cancelled_at ? CarbonImmutable::instance($subscription->cancelled_at) : null;
+            if ($subscription->current_guard !== BusinessSubscription::GUARD_CURRENT || ($effective !== null && $effective->lessThanOrEqualTo($now))) {
+                throw new SubscriptionException('SUBSCRIPTION_CLOSED', 'The cancellation already took effect and the subscription is closed. A closed subscription is not resurrected: start a new subscription instead.', 409);
+            }
+            if (! $subscription->cancel_at_period_end) {
+                if ($effective !== null) {
+                    throw new SubscriptionException('CANCELLATION_NOT_WITHDRAWABLE', 'Only a cancellation at period end can be withdrawn.', 409);
+                }
+
+                return $subscription;                                                   // not cancelling: nothing to withdraw
+            }
+            $updated = SubscriptionLocks::mutate($subscription, ['cancel_at_period_end' => false, 'cancelled_at' => null, 'cancel_reason' => null]);
+            $this->audit->record((string) $updated->business_id, 'subscription.cancellation_withdrawn', $updated, 'user', $actorId, $reason, null, [
+                'cancel_at_period_end' => true, 'effective_at' => $effective?->toIso8601String(), 'cancel_reason' => $subscription->cancel_reason,
+            ], ['cancel_at_period_end' => false, 'scheduled_plan_change_restored' => false]);
+            $this->recorder->record($updated, $now, 'cancellation_withdrawn');
+
+            return $updated;
+        });
+    }
+
     /** An audited free period: source complimentary, starting at max(now, covered_until), `months` calendar months long. */
     public function grantComplimentary(string $subscriptionId, int $months, string $reason, string $actorId, ?int $expectedLockVersion = null, ?CarbonImmutable $now = null): SubscriptionPeriod
     {

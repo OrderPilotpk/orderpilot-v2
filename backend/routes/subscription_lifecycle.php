@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Api\V1\OwnerSubscriptionController;
 use App\Http\Controllers\Api\V1\SubscriptionFeatureGrantController;
+use App\Http\Controllers\Api\V1\SuperAdminSubscriptionControlController;
+use App\Http\Middleware\EnsureSubscriptionServicingEnabled;
 use App\Http\Middleware\EnsureSuperAdmin;
 use Illuminate\Support\Facades\Route;
 
@@ -17,6 +19,20 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('businesses/{business}/feature-grants', [SubscriptionFeatureGrantController::class, 'index'])->whereUuid('business');
         Route::post('businesses/{business}/feature-grants', [SubscriptionFeatureGrantController::class, 'store'])->whereUuid('business');
         Route::delete('businesses/{business}/feature-grants/{grant?}', [SubscriptionFeatureGrantController::class, 'destroy'])->whereUuid(['business', 'grant']);
+
+        // Phase 4 SuperAdmin subscription controls (docs/billing/SUBSCRIPTION_ADMIN_API.md). The detail read always works; every mutation needs servicing.
+        $gate = EnsureSubscriptionServicingEnabled::class;
+        $control = SuperAdminSubscriptionControlController::class;
+        Route::prefix('businesses/{business}/subscription')->whereUuid('business')->group(function () use ($gate, $control) {
+            Route::get('/', [$control, 'show']);
+            Route::get('plan-change/preview', [$control, 'planChangePreview']);
+            Route::post('/', [$control, 'assign'])->middleware([$gate, 'throttle:30,1']);
+            Route::post('cancel', [$control, 'cancel'])->middleware([$gate, 'throttle:30,1']);
+            Route::post('uncancel', [$control, 'uncancel'])->middleware([$gate, 'throttle:30,1']);
+            Route::post('complimentary', [$control, 'complimentary'])->middleware([$gate, 'throttle:30,1']);
+            Route::post('plan-change', [$control, 'schedulePlanChange'])->middleware([$gate, 'throttle:30,1']);
+            Route::delete('plan-change', [$control, 'cancelPlanChange'])->middleware([$gate, 'throttle:30,1']);
+        });
     });
 
     // Restaurant owner and manager: the monthly subscription read (state, plan snapshot, flags, AI usage).
