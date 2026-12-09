@@ -6,7 +6,7 @@ payment or issues an invoice. Plans have no subscribers yet, so every subscriber
 All SuperAdmin endpoints live under `/api/v1/superadmin/commercial-billing` (`EnsureSuperAdmin` + 2FA, like the rest of Finance).
 Success responses use the existing envelope `{ "data": ... }` (plus optional `meta`). Errors use the existing envelope
 `{ "error": { "code": "PLAN_FEATURE_DEPENDENCY_MISSING", "message": "…", "request_id": "…", "details": { … } } }` with the HTTP status noted per case
-(422 validation, 409 state conflicts, 404 unknown plan); Laravel request-validation failures keep their standard `422 { message, errors: { field: [..] } }` shape.
+(422 validation, 409 state conflicts, 404 unknown plan); request-validation failures use the same envelope: `422 { "error": { "code": "VALIDATION_ERROR", "message": "…", "details": { "field": ["…"] } } }`.
 Money is an integer in minor units (`price_minor`, PKR paisa). There are no plan names, prices or feature lists in the frontend: everything
 below comes from the API.
 

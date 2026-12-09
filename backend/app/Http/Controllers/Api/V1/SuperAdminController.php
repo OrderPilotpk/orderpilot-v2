@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1;
 use App\Support\LikeSearch;
+use App\Domain\CommercialBilling\CommercialAuditService;
+use App\Domain\CommercialBilling\Entitlements\FeatureOverridePolicy;
 
 use App\Domain\Agent\BotHealthReport;
 use App\Domain\Agent\Integration\AgentKernelRouting;
@@ -1917,28 +1919,46 @@ class SuperAdminController extends Controller
             return ApiResponse::error('Business not found', 404);
         }
 
+        // Phase 2 hardening (spec §7.6): a known key, an explicit decision and a real reason, every time; each change is audited.
         $validated = $request->validate([
-            'feature_key' => 'required|string',
-            'admin_override' => 'nullable|boolean',
-            'reason' => 'nullable|string',
+            'feature_key' => 'required|string|max:100',
+            'admin_override' => 'present|nullable|boolean',
+            // Setting an override needs a real reason; clearing one (back to the default) is audited with a default reason.
+            'reason' => ($request->input('admin_override') === null ? 'nullable' : 'required').'|string|min:'.FeatureOverridePolicy::MIN_REASON_LENGTH.'|max:500',
         ]);
+        $validated['reason'] ??= 'Override cleared';
+        $key = $validated['feature_key'];
 
         $metadata = $business->metadata ?? [];
         $overrides = $metadata['feature_overrides'] ?? [];
+        $previous = $overrides[$key] ?? null;
+
+        // A stale key (stored before this check, no longer a feature) can be CLEARED but never written again.
+        if (! FeatureOverridePolicy::allowed($key) && ! ($validated['admin_override'] === null && array_key_exists($key, $overrides))) {
+            return ApiResponse::error('FEATURE_NOT_OVERRIDABLE', 'This is not a feature a restaurant override can change.', 422, ['allowed' => FeatureOverridePolicy::allowedKeys()]);
+        }
 
         if ($validated['admin_override'] === null) {
-            unset($overrides[$validated['feature_key']]);
+            unset($overrides[$key]);
+            $newValue = null;
         } else {
-            $overrides[$validated['feature_key']] = [
+            $newValue = [
                 'enabled' => (bool) $validated['admin_override'],
-                'reason' => $validated['reason'] ?? '',
+                'reason' => $validated['reason'],
                 'updated_at' => now()->toIso8601String(),
             ];
+            $overrides[$key] = $newValue;
         }
 
         $metadata['feature_overrides'] = $overrides;
         $business->metadata = $metadata;
         $business->save();
+
+        // Immutable record of who changed what, when and why (old and new values).
+        app(CommercialAuditService::class)->record(
+            (string) $business->id, 'feature_override.'.($validated['admin_override'] === null ? 'cleared' : 'set'), $business, 'superadmin',
+            (string) $request->user()?->id, $validated['reason'], $key, $previous === null ? null : (array) (is_array($previous) ? $previous : ['enabled' => (bool) $previous]), $newValue,
+        );
 
         if ($validated['feature_key'] === 'baileys_gateway' && $validated['admin_override'] === false) {
             try {
