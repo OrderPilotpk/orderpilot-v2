@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { automaticKeys, featureLabel, formatPrice, limitLabel } from './planLogic';
+import { advertisedKeys, automaticKeys, featureLabel, formatPrice, limitLabel } from './planLogic';
 import type { PlanCatalog } from './planTypes';
 
 export interface PreviewInput {
@@ -16,7 +16,7 @@ export interface PreviewInput {
  * labels, limits with value and unit, recommended flag). Everything shown is the form's real data and the catalog's labels.
  */
 export function PlanPricingCard({ catalog, input }: { catalog: PlanCatalog; input: PreviewInput }) {
-  const keys = [...new Set([...automaticKeys(catalog), ...input.features])];
+  const keys = [...new Set([...automaticKeys(catalog), ...advertisedKeys(catalog, input.features)])];
   // Catalog order, so the preview reads the same way regardless of the order of clicks.
   const ordered = catalog.features.filter((f) => keys.includes(f.key)).map((f) => f.key);
   const limits = Object.entries(input.limits).map(([key, value]) => ({ key, value, unit: catalog.limits.find((l) => l.key === key)?.unit ?? '' }));

@@ -18,6 +18,10 @@ final class PlanPresenter
                 'key' => $key, 'label' => $def['name'], 'description' => $def['description'], 'class' => $def['class'],
                 'depends_on' => $def['depends_on'], 'plan_selectable' => FeatureCatalog::isPlanSelectable($key),
                 'always_included' => FeatureCatalog::isAlwaysIncluded($key), 'implemented' => FeatureCatalog::isImplemented($key),
+                // Customer-visible only when true: the builder preview and the public API never name a feature that is not advertisable.
+                'advertised' => FeatureCatalog::isAdvertisable($key),
+                // Why the feature cannot be chosen for a plan ({code, message}, from catalog data) or null.
+                'unavailable_reason' => FeatureCatalog::selectionBlocker($key),
             ];
         }
         $limits = [];
@@ -65,9 +69,8 @@ final class PlanPresenter
      */
     public static function publicPlan(SubscriptionPlan $plan, SubscriptionPlanVersion $v): array
     {
-        $included = array_values(array_filter(FeatureCatalog::keys(), fn (string $key) => FeatureCatalog::isImplemented($key)
-            && (FeatureCatalog::isAlwaysIncluded($key) || in_array($key, (array) $v->features, true))
-            && ! in_array(FeatureCatalog::featureClass($key), [FeatureCatalog::CLASS_OPT_IN, FeatureCatalog::CLASS_INCLUDED], true)));   // 'included' (voice) is never advertised until it works
+        $included = array_values(array_filter(FeatureCatalog::keys(), fn (string $key) => FeatureCatalog::isAdvertisable($key)
+            && (FeatureCatalog::isAlwaysIncluded($key) || in_array($key, (array) $v->features, true))));   // voice, opt-in and unavailable features are never advertised
         $limits = [];
         foreach ((array) $v->limits as $key => $value) {
             if (LimitCatalog::known($key)) {

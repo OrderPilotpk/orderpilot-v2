@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRestoreFocus } from './useRestoreFocus';
 import { Plus } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -51,18 +52,19 @@ function PriceCell({ plan }: { plan: Plan }) {
   );
 }
 
-function RowActions({ plan, onAction, canPublishNow }: { plan: Plan; onAction: (a: Action) => void; canPublishNow: boolean }) {
+function RowActions({ plan, onAction, canPublishNow, nameId }: { plan: Plan; onAction: (a: Action) => void; canPublishNow: boolean; nameId: string }) {
   const canPublish = !!plan.draft_version && plan.status !== 'archived';
+  // Every action button repeats across rows, so each one is described by the plan it acts on (the name stays short and stable).
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {plan.status !== 'archived' && <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'edit', plan })}>{plan.draft_version ? 'Edit draft' : 'New draft'}</Button>}
-      {canPublish && <Button size="sm" disabled={!canPublishNow} title={canPublishNow ? undefined : PUBLICATION_OFF_MESSAGE} aria-describedby={canPublishNow ? undefined : 'publication-off'} onClick={() => onAction({ kind: 'publish', plan })}>Publish…</Button>}
-      <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'present', plan })}>Presentation…</Button>
-      <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'history', plan })}>History</Button>
+    <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby={nameId}>
+      {plan.status !== 'archived' && <Button size="sm" variant="outline" aria-describedby={nameId} onClick={() => onAction({ kind: 'edit', plan })}>{plan.draft_version ? 'Edit draft' : 'New draft'}</Button>}
+      {canPublish && <Button size="sm" disabled={!canPublishNow} title={canPublishNow ? undefined : PUBLICATION_OFF_MESSAGE} aria-describedby={canPublishNow ? nameId : `${nameId} publication-off`} onClick={() => onAction({ kind: 'publish', plan })}>Publish…</Button>}
+      <Button size="sm" variant="outline" aria-describedby={nameId} onClick={() => onAction({ kind: 'present', plan })}>Presentation…</Button>
+      <Button size="sm" variant="outline" aria-describedby={nameId} onClick={() => onAction({ kind: 'history', plan })}>History</Button>
       {plan.status === 'archived'
-        ? <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'restore', plan })}>Restore…</Button>
-        : <Button size="sm" variant="outline" onClick={() => onAction({ kind: 'archive', plan })}>Archive…</Button>}
-      {!plan.current_version && <Button size="sm" variant="ghost" className="text-danger" onClick={() => onAction({ kind: 'delete', plan })}>Delete</Button>}
+        ? <Button size="sm" variant="outline" aria-describedby={nameId} onClick={() => onAction({ kind: 'restore', plan })}>Restore…</Button>
+        : <Button size="sm" variant="outline" aria-describedby={nameId} onClick={() => onAction({ kind: 'archive', plan })}>Archive…</Button>}
+      {!plan.current_version && <Button size="sm" variant="ghost" className="text-danger" aria-describedby={nameId} onClick={() => onAction({ kind: 'delete', plan })}>Delete</Button>}
     </div>
   );
 }
@@ -88,6 +90,8 @@ export function PlanBuilder() {
   const mutations = usePlanMutations();
   const [action, setAction] = useState<Action | null>(null);
   const [error, setError] = useState<PlanErrorInfo | null>(null);
+  const { remember, onCloseAutoFocus } = useRestoreFocus('[data-testid="new-plan"]');
+  const openAction = (next: Action) => { remember(); setAction(next); };
   const close = () => { setAction(null); setError(null); };
 
   const run = async (op: () => Promise<unknown>, success: string) => {
@@ -110,7 +114,7 @@ export function PlanBuilder() {
       <FinanceSectionHeader
         title="Plans"
         purpose="Build monthly plans, preview the pricing card, and publish versions. Published versions never change; every change asks for a reason and is audited."
-        actions={<Button onClick={() => setAction({ kind: 'edit', plan: null })} disabled={!catalog.data} data-testid="new-plan"><Plus className="mr-1 h-4 w-4" aria-hidden="true" />New plan</Button>}
+        actions={<Button onClick={() => openAction({ kind: 'edit', plan: null })} disabled={!catalog.data} data-testid="new-plan"><Plus className="mr-1 h-4 w-4" aria-hidden="true" />New plan</Button>}
       />
       <div role="group" aria-label="Plan status filter" className="flex flex-wrap gap-1">
         {FILTERS.map((f) => (
@@ -155,14 +159,14 @@ export function PlanBuilder() {
                   {list.map((plan) => (
                     <TableRow key={plan.id} data-testid="plan-row" data-plan-id={plan.id}>
                       <TableCell>
-                        <div className="font-semibold text-ink">{plan.current_version?.name ?? plan.draft_version?.name ?? plan.internal_name}</div>
+                        <div className="font-semibold text-ink" id={`plan-name-t-${plan.id}`}>{plan.current_version?.name ?? plan.draft_version?.name ?? plan.internal_name}</div>
                         <div className="text-xs text-ink-muted">{plan.internal_name} · {plan.slug}</div>
                       </TableCell>
                       <TableCell><PlanBadges plan={plan} /></TableCell>
                       <TableCell><PriceCell plan={plan} /></TableCell>
                       <TableCell>{plan.display_order}</TableCell>
                       <TableCell data-testid="plan-subscribers">{subscribersText(plan.subscribers)}</TableCell>
-                      <TableCell><RowActions plan={plan} onAction={setAction} canPublishNow={publishOn} /></TableCell>
+                      <TableCell><RowActions plan={plan} onAction={openAction} canPublishNow={publishOn} nameId={`plan-name-t-${plan.id}`} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -172,13 +176,13 @@ export function PlanBuilder() {
               {list.map((plan) => (
                 <li key={plan.id} className="space-y-2 rounded-xl border border-line bg-paper p-4" data-testid="plan-card" data-plan-id={plan.id}>
                   <div>
-                    <p className="font-semibold text-ink">{plan.current_version?.name ?? plan.draft_version?.name ?? plan.internal_name}</p>
+                    <p className="font-semibold text-ink" id={`plan-name-c-${plan.id}`}>{plan.current_version?.name ?? plan.draft_version?.name ?? plan.internal_name}</p>
                     <p className="text-xs text-ink-muted">{plan.internal_name} · {plan.slug}</p>
                   </div>
                   <PlanBadges plan={plan} />
                   <PriceCell plan={plan} />
                   <p className="text-xs text-ink-muted">Display order {plan.display_order} · Subscribers <span data-testid="plan-subscribers-mobile">{subscribersText(plan.subscribers)}</span></p>
-                  <RowActions plan={plan} onAction={setAction} canPublishNow={publishOn} />
+                  <RowActions plan={plan} onAction={openAction} canPublishNow={publishOn} nameId={`plan-name-c-${plan.id}`} />
                 </li>
               ))}
             </ul>
@@ -191,16 +195,18 @@ export function PlanBuilder() {
           plan={action?.kind === 'edit' ? action.plan : null}
           open={action?.kind === 'edit'}
           onClose={close}
+          onCloseAutoFocus={onCloseAutoFocus}
           onPublish={(plan) => setAction({ kind: 'publish', plan })}
           canPublishNow={publishOn}
         />
       )}
-      <PlanHistoryDialog plan={action?.kind === 'history' ? action.plan : null} catalog={catalog.data} onClose={close} />
-      <PresentationDialog plan={action?.kind === 'present' ? action.plan : null} onClose={close} />
+      <PlanHistoryDialog plan={action?.kind === 'history' ? action.plan : null} catalog={catalog.data} onClose={close} onCloseAutoFocus={onCloseAutoFocus} />
+      <PresentationDialog plan={action?.kind === 'present' ? action.plan : null} onClose={close} onCloseAutoFocus={onCloseAutoFocus} />
 
       <PlanReasonDialog
         open={action?.kind === 'publish'}
         testId="publish-dialog"
+        onCloseAutoFocus={onCloseAutoFocus}
         title={`Publish ${target?.draft_version?.name ?? 'draft'}`}
         description="The draft becomes the plan's current published version and the previous one is superseded. Published versions cannot be edited."
         confirmLabel="Publish version"
@@ -222,6 +228,7 @@ export function PlanBuilder() {
       <PlanReasonDialog
         open={action?.kind === 'archive'}
         testId="archive-dialog"
+        onCloseAutoFocus={onCloseAutoFocus}
         title={`Archive ${target?.internal_name ?? 'plan'}`}
         description="Removes the plan from the public API and clears its recommended flag. Versions are kept and the plan can be restored."
         confirmLabel="Archive plan"
@@ -234,6 +241,7 @@ export function PlanBuilder() {
       <PlanReasonDialog
         open={action?.kind === 'restore'}
         testId="restore-dialog"
+        onCloseAutoFocus={onCloseAutoFocus}
         title={`Restore ${target?.internal_name ?? 'plan'}`}
         description="Brings the plan back as published (when it has a published version) or as a draft."
         confirmLabel="Restore plan"
@@ -245,6 +253,7 @@ export function PlanBuilder() {
       <PlanReasonDialog
         open={action?.kind === 'delete'}
         testId="delete-dialog"
+        onCloseAutoFocus={onCloseAutoFocus}
         title={`Delete ${target?.internal_name ?? 'plan'}`}
         description="Deletes a plan that has never been published, with its draft. This cannot be undone."
         confirmLabel="Delete plan"

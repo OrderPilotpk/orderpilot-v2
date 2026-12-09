@@ -28,39 +28,72 @@ export function formatPrice(minor: number): string {
 
 /* ---------- catalog classification ---------- */
 
-export type FeatureUiState = 'locked-on' | 'toggle' | 'not-selectable-yet' | 'per-restaurant' | 'unavailable';
+export type FeatureUiState = 'locked-on' | 'toggle' | 'not-selectable-yet' | 'per-restaurant' | 'unavailable' | 'not-offered';
 
-export interface FeatureStateInfo { state: FeatureUiState; label: string; locked: boolean; included: boolean }
+export interface FeatureStateInfo {
+  state: FeatureUiState;
+  label: string;
+  /** Why the feature cannot be chosen, in the catalog's words (null when it is a choice or simply always included). */
+  reason: string | null;
+  locked: boolean;
+  included: boolean;
+}
 
-/** The editor state of a feature, driven only by the catalog `class` (contract table). */
+/** The editor state of a feature, driven only by the catalog (class, plan_selectable, advertised, unavailable_reason). */
 export function featureUiState(feature: CatalogFeature): FeatureStateInfo {
+  const reason = feature.unavailable_reason?.message ?? null;
   switch (feature.class) {
-    case 'mandatory': return { state: 'locked-on', label: 'Always included', locked: true, included: true };
-    case 'included': return { state: 'locked-on', label: 'Included', locked: true, included: true };
+    case 'mandatory': return { state: 'locked-on', label: 'Always included', reason: null, locked: true, included: true };
+    case 'included':
+      // An included feature that must not be advertised (voice ordering) is shown as not offered, never as part of every plan.
+      return feature.advertised === false
+        ? { state: 'not-offered', label: 'Not offered yet', reason, locked: true, included: false }
+        : { state: 'locked-on', label: 'Included', reason: null, locked: true, included: true };
     case 'configurable':
       return feature.plan_selectable
-        ? { state: 'toggle', label: '', locked: false, included: false }
-        : { state: 'not-selectable-yet', label: 'Not available to choose yet', locked: true, included: true };
-    case 'opt_in': return { state: 'per-restaurant', label: 'Set per restaurant by the platform team', locked: true, included: false };
-    default: return { state: 'unavailable', label: 'Not available yet', locked: true, included: false };
+        ? { state: 'toggle', label: '', reason: null, locked: false, included: false }
+        : { state: 'not-selectable-yet', label: 'Not available to choose yet', reason, locked: true, included: feature.always_included };
+    case 'opt_in': return { state: 'per-restaurant', label: 'Set per restaurant by the platform team', reason, locked: true, included: false };
+    default: return { state: 'unavailable', label: 'Not available yet', reason, locked: true, included: false };
   }
 }
 
 /** True when the feature can be chosen by the administrator (a toggle). */
 export const isChoosable = (feature: CatalogFeature): boolean => featureUiState(feature).state === 'toggle';
 
-/** Keys every plan carries regardless of selection (locked-on features, and configurable ones the server includes everywhere). */
+/** Keys every plan carries and may name to customers (the preview lists exactly these plus the chosen advertised features). */
 export function automaticKeys(catalog: PlanCatalog): string[] {
-  return catalog.features.filter((f) => featureUiState(f).included || f.always_included).map((f) => f.key);
+  return catalog.features.filter((f) => f.advertised !== false && (featureUiState(f).included || f.always_included)).map((f) => f.key);
 }
 
-export const GROUP_ORDER: CatalogFeature['class'][] = ['mandatory', 'included', 'configurable', 'opt_in', 'unavailable'];
-export const GROUP_TITLES: Record<CatalogFeature['class'], string> = {
-  mandatory: 'Always included', included: 'Included', configurable: 'Choose features', opt_in: 'Per restaurant', unavailable: 'Not available yet',
-};
+/** Chosen features the preview may show: only real choices. A stored draft that names an unadvertised, unreleased or unknown key never shows it. */
+export const advertisedKeys = (catalog: PlanCatalog, keys: readonly string[]): string[] =>
+  keys.filter((k) => {
+    const feature = catalog.features.find((f) => f.key === k);
+    return !!feature && feature.advertised !== false && isChoosable(feature);
+  });
 
-export function groupFeatures(catalog: PlanCatalog): Array<{ cls: CatalogFeature['class']; title: string; features: CatalogFeature[] }> {
-  return GROUP_ORDER.map((cls) => ({ cls, title: GROUP_TITLES[cls], features: catalog.features.filter((f) => f.class === cls) })).filter((g) => g.features.length > 0);
+/**
+ * Why a choosable feature cannot be switched on right now because of its dependencies (a needed feature that is neither in the plan
+ * nor a choice). Null when switching it on works (needed choosable features are switched on with it).
+ */
+export function dependencyBlocker(catalog: PlanCatalog, feature: CatalogFeature, selected: readonly string[]): string | null {
+  if (!isChoosable(feature) || selected.includes(feature.key)) return null;
+  const result = toggleFeature(catalog, selected, feature.key, true);
+  return result.ok ? null : result.reason;
+}
+
+export type FeatureGroupId = 'always' | 'choose' | 'blocked';
+export const GROUP_TITLES: Record<FeatureGroupId, string> = { always: 'Always included', choose: 'Choose features', blocked: 'Cannot be chosen (with the reason)' };
+
+/** Three groups by what the administrator can do: nothing to decide, a real choice, or a feature that cannot be chosen (and why). */
+export function groupFeatures(catalog: PlanCatalog): Array<{ cls: FeatureGroupId; title: string; features: CatalogFeature[] }> {
+  const groupOf = (f: CatalogFeature): FeatureGroupId => {
+    const state = featureUiState(f).state;
+    return state === 'locked-on' ? 'always' : state === 'toggle' ? 'choose' : 'blocked';
+  };
+  const order: FeatureGroupId[] = ['always', 'choose', 'blocked'];
+  return order.map((cls) => ({ cls, title: GROUP_TITLES[cls], features: catalog.features.filter((f) => groupOf(f) === cls) })).filter((g) => g.features.length > 0);
 }
 
 export const selectableLimits = (catalog: PlanCatalog): CatalogLimit[] => catalog.limits.filter((l) => l.selectable);

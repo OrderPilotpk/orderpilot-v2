@@ -133,7 +133,10 @@ class FeatureOverrideHardeningTest extends TestCase
 
         $this->assertSame(4, $report['overrides_total']);
         $this->assertSame([['business_id' => $this->business->id, 'key' => 'legacy_typo', 'enabled' => false]], $report['stale_keys']);
-        $this->assertSame([['business_id' => $this->business->id, 'key' => 'web_ordering', 'reason' => '']], $report['switch_offs_newly_enforced']);
+        $this->assertCount(1, $report['switch_offs_newly_enforced']);
+        $this->assertSame(['business_id' => $this->business->id, 'key' => 'web_ordering', 'reason' => ''], array_intersect_key($report['switch_offs_newly_enforced'][0], array_flip(['business_id', 'key', 'reason'])));
+        $this->assertContains($report['switch_offs_newly_enforced'][0]['cohort'], ['monthly', 'payg', 'legacy_weekly']);
+        $this->assertStringContainsString('web ordering', $report['switch_offs_newly_enforced'][0]['newly_restricted_surfaces']);
         $this->assertSame(2, $report['overrides_without_reason']);
         $this->assertSame($before, DB::table('businesses')->orderBy('id')->pluck('metadata', 'id')->all(), 'the command writes nothing');
     }

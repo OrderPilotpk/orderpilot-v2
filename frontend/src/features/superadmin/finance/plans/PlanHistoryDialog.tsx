@@ -15,12 +15,12 @@ export function DiffList({ lines, emptyText }: { lines: string[]; emptyText: str
 }
 
 /** Version history of one plan (`GET /subscription-plans/{plan}` -> versions, newest first) with a readable diff against the previous version. */
-export function PlanHistoryDialog({ plan, catalog, onClose }: { plan: Plan | null; catalog?: PlanCatalog; onClose: () => void }) {
+export function PlanHistoryDialog({ plan, catalog, onClose, onCloseAutoFocus }: { plan: Plan | null; catalog?: PlanCatalog; onClose: () => void; onCloseAutoFocus?: (event: Event) => void }) {
   const query = usePlan(plan?.id ?? null);
   const versions = query.data?.versions ?? [];
   return (
     <Dialog open={!!plan} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" data-testid="plan-history">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" data-testid="plan-history" onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Version history{plan ? `: ${plan.internal_name}` : ''}</DialogTitle>
           <DialogDescription>Published versions never change. Each entry shows what changed from the version before it.</DialogDescription>

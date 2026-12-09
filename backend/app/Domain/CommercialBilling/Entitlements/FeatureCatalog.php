@@ -58,8 +58,8 @@ final class FeatureCatalog
         'analytics' => ['tier' => self::TIER_CORE, 'name' => 'Analytics', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => [], 'plan_selectable' => true, 'description' => 'Sales and customer reports.'],
         'knowledge_faqs' => ['tier' => self::TIER_CORE, 'name' => 'Knowledge and FAQs', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['ai_bot'], 'plan_selectable' => true, 'description' => 'Documents and FAQs the assistant answers from.'],
         'menu_flyer_processing' => ['tier' => self::TIER_CORE, 'name' => 'Menu flyers', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['catalog_sync'], 'plan_selectable' => true, 'description' => 'Upload menu flyers and send them to customers.'],
-        'table_ordering' => ['tier' => self::TIER_ADDON_CANDIDATE, 'name' => 'Table QR ordering', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['catalog_sync'], 'plan_selectable' => false, 'description' => 'Guests order from a QR code at the table.'],
-        'voice_ordering' => ['tier' => self::TIER_ADDON_CANDIDATE, 'name' => 'Voice-note ordering', 'class' => self::CLASS_INCLUDED, 'depends_on' => ['ai_bot'], 'plan_selectable' => false, 'description' => 'Customers order with WhatsApp voice notes. Included in every plan and not a choice: the current assistant does not transcribe voice notes (it asks the customer to type), so there is nothing a plan could switch on or off.'],
+        'table_ordering' => ['tier' => self::TIER_ADDON_CANDIDATE, 'name' => 'Table QR ordering', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['catalog_sync'], 'plan_selectable' => true, 'description' => 'Guests order from a QR code at the table.'],
+        'voice_ordering' => ['tier' => self::TIER_ADDON_CANDIDATE, 'name' => 'Voice-note ordering', 'class' => self::CLASS_INCLUDED, 'depends_on' => ['ai_bot'], 'plan_selectable' => false, 'description' => 'Not offered: the current assistant does not transcribe voice notes (it asks the customer to type), so there is nothing a plan could switch on or off and it is never advertised.'],
         'broadcast' => ['tier' => self::TIER_UNAVAILABLE, 'name' => 'WhatsApp broadcast campaigns', 'class' => self::CLASS_UNAVAILABLE, 'depends_on' => [], 'plan_selectable' => false, 'description' => 'Not available yet.'],
     ];
 
@@ -112,6 +112,36 @@ final class FeatureCatalog
     public static function isAlwaysIncluded(string $feature): bool
     {
         return self::isImplemented($feature) && in_array(self::featureClass($feature), [self::CLASS_MANDATORY, self::CLASS_INCLUDED], true);
+    }
+
+    /**
+     * May the feature be named to customers (builder preview, public plans API)? Only implemented mandatory/configurable features.
+     * `included` (voice ordering: the assistant does not transcribe voice notes), opt-in and unavailable ones are never advertised.
+     */
+    public static function isAdvertisable(string $feature): bool
+    {
+        return self::isImplemented($feature) && in_array(self::featureClass($feature), [self::CLASS_MANDATORY, self::CLASS_CONFIGURABLE], true);
+    }
+
+    /**
+     * Why a feature cannot be chosen for a plan, from catalog data only (null when it is a choice or is simply always included).
+     * Missing dependencies are a property of the selection, not of the feature; the editor derives those from `depends_on`.
+     *
+     * @return array{code: string, message: string}|null
+     */
+    public static function selectionBlocker(string $feature): ?array
+    {
+        if (! self::known($feature) || self::isPlanSelectable($feature)) {
+            return null;
+        }
+
+        return match (self::featureClass($feature)) {
+            self::CLASS_MANDATORY => null,
+            self::CLASS_OPT_IN => ['code' => 'opt_in', 'message' => 'Opt-in: the platform team switches it on for individual restaurants. A plan never grants it.'],
+            self::CLASS_UNAVAILABLE => ['code' => 'unavailable', 'message' => 'Not available: this has not been built yet.'],
+            self::CLASS_INCLUDED => ['code' => 'not_offered', 'message' => 'Not offered: it is not available to customers yet, so no plan lists it.'],
+            default => ['code' => 'not_yet_enforced', 'message' => 'Not yet enforced: this cannot be switched per plan until every place that uses it checks the plan.'],
+        };
     }
 
     /** @return list<string> the choices a plan editor may offer */
