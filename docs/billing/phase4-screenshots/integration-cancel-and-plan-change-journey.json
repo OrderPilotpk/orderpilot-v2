@@ -20,7 +20,7 @@
     {
       "step": "auto-exception",
       "result": "pass",
-      "detail": "After the immediate cancellation an exception row for the restaurant is open in the queue: \"d662cf2d Payment for an inactive subscriptionAutomatic Rs. 8,000 bank_transfer:SEEDLTYFKUBK Open Money was claimed for a subscription that can no longer be activated (subscription_cancelled). It is he\""
+      "detail": "After the immediate cancellation an exception row for the restaurant is open in the queue: \"53405f21 Payment for an inactive subscriptionAutomatic Rs. 8,000 bank_transfer:SEEDDLT4XATP Open Money was claimed for a subscription that can no longer be activated (subscription_cancelled). It is he\""
     },
     {
       "step": "left-pending",

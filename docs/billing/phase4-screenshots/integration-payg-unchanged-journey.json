@@ -1,0 +1,41 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "signup",
+      "result": "pass",
+      "detail": "Sign-up submitted (the plan step is shown, onboarding is on); the SuperAdmin will decide the model."
+    },
+    {
+      "step": "approval",
+      "result": "pass",
+      "detail": "SuperAdmin selects Pay as you go: the plan selector disappears; approval succeeds."
+    },
+    {
+      "step": "owner-page",
+      "result": "pass",
+      "detail": "Owner billing is the wallet page; no monthly subscription card."
+    },
+    {
+      "step": "wallet-page",
+      "result": "pass",
+      "detail": "Wallet card with the available balance; unchanged PAYG page."
+    },
+    {
+      "step": "topup-claim",
+      "result": "pass",
+      "detail": "Owner adds Rs. 1,000: three steps, proof attached, \"waiting for verification\"."
+    },
+    {
+      "step": "topup-verify",
+      "result": "pass",
+      "detail": "SuperAdmin verifies and the wallet is credited."
+    },
+    {
+      "step": "wallet-credited",
+      "result": "pass",
+      "detail": "The owner wallet now shows Rs. 1,000."
+    }
+  ]
+}

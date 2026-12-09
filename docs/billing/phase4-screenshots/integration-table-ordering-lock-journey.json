@@ -21,6 +21,11 @@
       "step": "entitled",
       "result": "pass",
       "detail": "Plan Pro includes table_ordering: no lock, the switch and Save are present; unavailable_reason is absent."
+    },
+    {
+      "step": "payg",
+      "result": "pass",
+      "detail": "PAYG restaurant: controls shown, unavailable_reason=OWNER_SETTING_OFF (owner switch only, never a plan lock)."
     }
   ]
 }
