@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Route;
 */
 $gate = EnsureSubscriptionServicingEnabled::class;
 
+Route::get('status', \App\Http\Controllers\Api\V1\SubscriptionPayments\SuperAdminSubscriptionBillingStatusController::class);
 Route::get('payments', [SuperAdminSubscriptionPaymentController::class, 'index']);
 Route::get('payments/{payment}', [SuperAdminSubscriptionPaymentController::class, 'show'])->whereUuid('payment');
 Route::get('payments/{payment}/proof', [SuperAdminSubscriptionPaymentController::class, 'proof'])->whereUuid('payment');

@@ -4,6 +4,7 @@ namespace Tests\Feature\MonthlyPhase3\Entitlements;
 
 use App\Domain\CommercialBilling\Entitlements\Entitlement;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
+use App\Domain\CommercialBilling\Entitlements\FeatureCatalog;
 use App\Domain\CommercialBilling\Subscriptions\FeatureGrantService;
 use App\Domain\CommercialBilling\Subscriptions\SubscriptionException;
 use App\Models\Business;
@@ -94,6 +95,13 @@ class FeatureGrantTest extends TestCase
         $this->assertTrue($this->e($b, 'order_placement')->allowed());
     }
 
+    /**
+     * Contract (spec 7.5, D-14): a grant adds an entitlement ONLY for a feature that is implemented, plan-selectable and not opt-in, and only while
+     * every dependency is entitled. This test pins the refusals against the catalog's classes: opt-in (baileys_gateway), unavailable (broadcast),
+     * unknown, `included` but not selectable (voice_ordering: not offered) and `mandatory` (catalog_sync: never a choice). table_ordering is
+     * deliberately NOT here any more: Phase 2 released it as configurable and plan-selectable, so refusing it would contradict the contract
+     * (see test_table_ordering_became_grantable_when_it_became_plan_selectable and the catalog sweep below).
+     */
     public function test_opt_in_unavailable_unknown_and_non_selectable_features_cannot_be_granted(): void
     {
         $b = $this->subscribed('active', ['ai_bot']);
@@ -105,13 +113,50 @@ class FeatureGrantTest extends TestCase
                 $this->assertSame('FEATURE_NOT_GRANTABLE', $e->errorCode, $feature);
             }
         }
-        // Even a row written around the service stays inert in the resolver.
-        foreach (['baileys_gateway', 'broadcast'] as $feature) {
+        // Even a row written around the service stays inert in the resolver: it never produces an admin grant.
+        foreach (['baileys_gateway', 'broadcast', 'voice_ordering', 'catalog_sync'] as $feature) {
             BusinessFeatureGrant::create(['business_id' => $b->id, 'feature_key' => $feature, 'reason' => 'forced row', 'expires_at' => now()->addDay(), 'granted_by_id' => $this->actor()]);
         }
         $this->assertFalse($this->e($b, 'baileys_gateway')->allowed());
         $this->assertSame(Entitlement::UNAVAILABLE, $this->e($b, 'broadcast')->state);
+        foreach (['voice_ordering', 'catalog_sync'] as $feature) {
+            $this->assertNotSame(Entitlement::ADMIN_GRANTED, $this->e($b, $feature)->state, "{$feature}: a forced row never becomes a grant");
+            $this->assertNotSame(Entitlement::SOURCE_ADMIN_GRANT, $this->e($b, $feature)->source, $feature);
+        }
+        $this->assertFalse($this->e($b, 'table_ordering')->allowed(), 'not in the plan and never granted: still not entitled');
+    }
+
+    public function test_table_ordering_became_grantable_when_it_became_plan_selectable(): void
+    {
+        $b = $this->subscribed('active', ['ai_bot']);
+        $this->assertTrue(FeatureCatalog::isPlanSelectable('table_ordering'), 'precondition: released by Phase 2 (configurable, selectable, implemented)');
         $this->assertFalse($this->e($b, 'table_ordering')->allowed());
+
+        $grant = $this->grant($b, 'table_ordering');
+
+        $e = $this->e($b, 'table_ordering');
+        $this->assertSame([Entitlement::ADMIN_GRANTED, Entitlement::SOURCE_ADMIN_GRANT], [$e->state, $e->source]);
+        $this->assertSame($grant->expires_at->toIso8601String(), $e->endsAt);
+        $this->assertTrue($b->fresh()->hasFeature('table_ordering'));
+        $this->travelTo(CarbonImmutable::now()->addDays(31));
+        $this->assertFalse($this->e($b, 'table_ordering')->allowed(), 'expired grants are inert');
+    }
+
+    /** The grantability rule stated once from the catalog: implemented AND plan-selectable AND not opt-in. Every catalog feature must obey it. */
+    public function test_grantability_follows_the_catalog_contract_for_every_feature(): void
+    {
+        $b = $this->subscribed('active', ['ai_bot']);
+        foreach (FeatureCatalog::keys() as $feature) {
+            $mustBeGrantable = FeatureCatalog::isImplemented($feature) && FeatureCatalog::isPlanSelectable($feature) && FeatureCatalog::featureClass($feature) !== FeatureCatalog::CLASS_OPT_IN;
+            try {
+                app(FeatureGrantService::class)->grant($b, $feature, 'contract sweep', CarbonImmutable::now()->addDays(5), $this->actor());
+                $granted = true;
+            } catch (SubscriptionException $e) {
+                $this->assertSame('FEATURE_NOT_GRANTABLE', $e->errorCode, $feature);
+                $granted = false;
+            }
+            $this->assertSame($mustBeGrantable, $granted, "{$feature}: grantable exactly when implemented, plan-selectable and not opt-in");
+        }
     }
 
     public function test_reason_and_future_expiry_are_required_and_a_live_grant_is_not_duplicated(): void

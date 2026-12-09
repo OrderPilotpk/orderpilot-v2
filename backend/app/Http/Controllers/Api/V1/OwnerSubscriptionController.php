@@ -34,7 +34,9 @@ class OwnerSubscriptionController extends Controller
         $subscription = $monthly ? $this->reader->subscriptionFor($business) : null;
         $status = $subscription ? $this->reader->statusOf($subscription) : null;
 
-        $payload = ['billing_model' => $monthly ? 'monthly_subscription' : ($this->modes->isPrepaid((string) $business->id) ? 'payg' : 'legacy_weekly'), 'subscription' => null];
+        $payload = ['billing_model' => $monthly ? 'monthly_subscription' : ($this->modes->isPrepaid((string) $business->id) ? 'payg' : 'legacy_weekly'), 'subscription' => null,
+            // Whether subscription money can be serviced right now (rollout control): lets the page explain a disabled Pay or Cancel up front instead of failing a request.
+            'servicing' => ['enabled' => (bool) config('commercial_billing.monthly.servicing_enabled')]];
         if ($subscription !== null && $status !== null) {
             $version = SubscriptionPlanVersion::query()->find($status->entitledVersionId);
             $scheduled = $subscription->scheduled_plan_version_id ? SubscriptionPlanVersion::query()->find($subscription->scheduled_plan_version_id) : null;
