@@ -42,3 +42,9 @@ Known limits that are not blockers but must be accepted: one model change per bu
 - Billing routes use their own named throttle bucket instead of one counter per user.
 - Purging a tenant records how many immutable model-history rows stay behind.
 - No code path deletes or updates retained financial records; no scheduled command touches them.
+
+## 4. Dependency review (2026-12-10, read-only git checks)
+- Chain: `phase-1 ⊂ phase-2 ⊂ phase-3 ⊂ phase-4 ⊂ phase-5` are strict ancestors of each other, so each PR contains exactly the next layer and nothing is missing from a prefix merge. `develop` has not moved since `phase-1` was cut (0 commits ahead), and a trial merge of the Phase 5 head into `develop` is conflict-free.
+- Migrations: three timestamp prefixes (`2026_12_10_000001`, `_12_000001`, `_13_000001`) are shared by two files each; the names differ and Laravel orders by full filename, so this is only cosmetic. No migration is edited after being merged anywhere.
+- The only commit order that matters for behaviour is #240 before #242: #240 alone lacks the Phase 2 closure fixes.
+- Phase 5 touches `routes/api.php` (throttle bucket names) and the SuperAdmin purge/anonymise contract (`totp_code`): any client other than the bundled dashboard that calls those two endpoints must send the code.
