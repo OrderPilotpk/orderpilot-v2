@@ -54,6 +54,24 @@ class GatewayEventIngestionTest extends TestCase
         $response->assertStatus(401);
     }
 
+    public function test_a_connection_that_keeps_restarting_shows_the_code_whatsapp_gave(): void
+    {
+        $response = $this->withHeader('X-Gateway-Secret', $this->secret)->postJson('/api/internal/v1/whatsapp/events', [
+            'event_id' => 'evt_reconnecting_1',
+            'event_type' => 'connection.reconnecting',
+            'session_id' => $this->business->id,
+            'occurred_at' => now()->toISOString(),
+            'payload' => ['statusCode' => 405],
+        ]);
+
+        $response->assertStatus(200);
+        $this->assertDatabaseHas('whatsapp_connections', [
+            'business_id' => $this->business->id,
+            'status' => 'reconnecting',
+            'last_error' => 'WhatsApp closed the connection (code 405).',
+        ]);
+    }
+
     public function test_inbound_message_creates_customer_conversation_and_message(): void
     {
         $payload = [

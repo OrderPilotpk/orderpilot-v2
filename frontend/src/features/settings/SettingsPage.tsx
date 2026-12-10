@@ -1491,7 +1491,7 @@ export function SettingsPage() {
                       : connection.status === 'connecting'
                       ? 'Connecting to WhatsApp gateway and preparing session...'
                       : connection.status === 'reconnecting'
-                      ? 'Attempting to restore existing WhatsApp session...'
+                      ? `Attempting to restore existing WhatsApp session...${connection.lastError ? ` ${connection.lastError}` : ''}`
                       : connection.status === 'failed' || connection.status === 'logged_out'
                       ? connection.lastError || 'Session expired. Please reconnect your WhatsApp account.'
                       : 'WhatsApp is currently not connected to OrderPilot.'}

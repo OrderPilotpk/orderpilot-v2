@@ -185,8 +185,12 @@ class GatewayEventProcessor
                         break;
 
                     case 'connection.reconnecting':
+                        // Keep why WhatsApp closed the connection (its status code), so a connection that keeps restarting can be
+                        // diagnosed from the dashboard without reading server logs.
+                        $code = $payload['statusCode'] ?? null;
                         $connection->update([
                             'status' => 'reconnecting',
+                            'last_error' => $code !== null ? 'WhatsApp closed the connection (code '.(int) $code.').' : $connection->last_error,
                         ]);
                         event(new WhatsAppConnectionUpdated($connection));
                         break;
