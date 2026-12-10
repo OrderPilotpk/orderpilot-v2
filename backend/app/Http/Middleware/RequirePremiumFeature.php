@@ -33,18 +33,24 @@ class RequirePremiumFeature
 
         $denial = $this->policy->premiumFeatureDenial($business, $feature);
         if ($denial !== null) {
-            return self::refusal($denial);
+            // A lapsed monthly subscription keeps its stored history readable (never writable): analytics and knowledge sources.
+            if ($denial === BusinessAccessPolicy::DENIED_NOT_ENTITLED && in_array($request->method(), ['GET', 'HEAD'], true)
+                && $this->policy->monthlyHistoryReadable($business, $feature)) {
+                return $next($request);
+            }
+
+            return self::refusal($denial, $denial === BusinessAccessPolicy::DENIED_NOT_ENTITLED ? $this->policy->denialCause($business, $feature) : 'admin_restricted', $feature);
         }
 
         return $next($request);
     }
 
-    public static function refusal(string $code): Response
+    public static function refusal(string $code, ?string $cause = null, ?string $feature = null): Response
     {
         $message = $code === BusinessAccessPolicy::DENIED_NOT_ENTITLED
             ? 'This feature is not included in your current plan.'
             : 'Premium access is paused. Add verified wallet funds to restore eligible features.';
 
-        return ApiResponse::error($code, $message, 403);
+        return ApiResponse::error($code, $message, 403, array_filter(['cause' => $cause, 'feature' => $feature]) ?: null);
     }
 }

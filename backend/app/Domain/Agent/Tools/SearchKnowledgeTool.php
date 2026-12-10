@@ -2,6 +2,7 @@
 
 namespace App\Domain\Agent\Tools;
 
+use App\Domain\CommercialBilling\Entitlements\EnforcementGate;
 use App\Domain\Knowledge\Services\FaqSearchService;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Models\KnowledgeChunk;
@@ -51,6 +52,10 @@ class SearchKnowledgeTool implements AgentTool
     public function execute(array $arguments, ToolContext $context): ToolResult
     {
         $businessId = $context->businessId();
+        // Re-checked at run time (a queued turn may outlive the plan): data is kept, the assistant just cannot read it.
+        if (! app(EnforcementGate::class)->allows($context->business, 'knowledge_faqs')) {
+            return ToolResult::notFound('The business knowledge base is not available.');
+        }
         $query = trim((string) $arguments['query']);
         $passages = [];
         $vectorUnavailable = false;

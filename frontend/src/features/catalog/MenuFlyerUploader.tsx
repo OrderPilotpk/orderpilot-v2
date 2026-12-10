@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { useMenuFlyers } from '../../hooks/useMenuFlyers';
 import { Button } from '../../components/ui/button';
 import { Trash2, AlertCircle, ExternalLink, Loader2, X, FileText } from 'lucide-react';
@@ -157,6 +158,7 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
 
   return (
     <div className="border border-line rounded-2xl bg-paper p-6 sm:p-7 space-y-5 animate-in fade-in slide-in-from-top-2 duration-200">
+      <ModuleLockNotice feature="menu_flyer_processing" />
       {/* Top Header Row */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3">

@@ -3,6 +3,7 @@
 namespace App\Domain\Business\Services;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Models\Business;
 use App\Models\Plan;
@@ -59,7 +60,7 @@ final class BusinessApprovalService
             // PAYG-only onboarding: a genuinely NEW restaurant (never approved, not prepaid) can only be approved onto wallet-funded PAYG.
             // When PAYG onboarding is not available it is refused here, before anything is written, instead of silently becoming a
             // weekly-billed restaurant. Restored and already-prepaid restaurants keep their existing behaviour.
-            if (! $payg && ! $trialAlreadyStarted && ! $this->modes->isPrepaid((string) $business->id)) {
+            if (! $payg && ! $trialAlreadyStarted && ! in_array($this->modes->modelOrNull((string) $business->id), [BusinessCommercialModel::MODEL_PAYG, BusinessCommercialModel::MODEL_MONTHLY], true)) {
                 throw new BusinessApprovalException('PAYG_ONBOARDING_UNAVAILABLE', $this->modes->prepaidEnabled()
                     ? 'The business was not approved: it already has billing history, so it cannot be onboarded as a new pay-as-you-go restaurant. Nothing was changed.'
                     : 'The business was not approved: new restaurants are onboarded on wallet-funded pay-as-you-go only, and PAYG onboarding is not enabled in this environment (COMMERCIAL_PREPAID_BILLING_ENABLED). Nothing was changed; enable it and approve again.');

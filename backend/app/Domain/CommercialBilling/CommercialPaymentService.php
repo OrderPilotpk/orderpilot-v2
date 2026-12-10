@@ -58,7 +58,9 @@ final class CommercialPaymentService
                 // look at the wallet top-ups. (Prepaid restaurants cannot submit here, so this is the only cross-path exposure.)
                 if ($externalReference !== null) {
                     $referenceKey = app(ReferenceClaimLock::class)->acquire($method, $externalReference);
-                    if (WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()) {
+                    if (WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()
+                        // Monthly billing: a transfer behind a subscription payment, refund or payment exception cannot fund a statement payment.
+                        || app(\App\Domain\CommercialBilling\Subscriptions\Payments\ReferenceClaims::class)->claimedBySubscriptionSide($referenceKey)) {
                         throw new CommercialAccountingException('COMMERCIAL_PAYMENT_REFERENCE_ALREADY_CLAIMED: This payment reference was already submitted.');
                     }
                 }

@@ -105,6 +105,11 @@ These are NOT read from the Secrets Manager secret (the ECS task definitions inj
 | `PROD_COMMERCIAL_PREPAID_BILLING_ENABLED` | `true` / `false` | `false` | Prepaid wallet for PAYG restaurants | |
 | `PROD_COMMERCIAL_PAYG_COMMISSION_V2` | `true` / `false` | `false` | New commission basis (5% of discounted items, no cap); off keeps the launch terms | |
 | `PROD_COMMERCIAL_ACCESS_LIFECYCLE_MODE` | `off` / `observe` / `enforce` | `off` | Healthy / grace / paused lifecycle after the trial | |
+| `PROD_COMMERCIAL_MONTHLY_ONBOARDING_ENABLED` | `true` / `false` | `false` | Monthly billing control (onboarding). Declared by Phase 1; nothing reads it until a later approved phase | |
+| `PROD_COMMERCIAL_MONTHLY_PLAN_PUBLICATION_ENABLED` | `true` / `false` | `false` | Monthly billing control (plan publication). Declared by Phase 1; nothing reads it until a later approved phase | |
+| `PROD_COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED` | `true` / `false` | `false` | Monthly billing control (model transitions, Phase 4). Gates the SuperAdmin PAYG/monthly switch, scheduling, reschedule and retry, and the `commercial:execute-transitions` job (which also needs `PROD_COMMERCIAL_MONTHLY_SERVICING_ENABLED`). Cancel and reads are never gated. Keep `false` until the transition runbook in `docs/billing/BILLING_MODEL_TRANSITIONS_API.md` is approved | |
+| `PROD_COMMERCIAL_MONTHLY_SERVICING_ENABLED` | `true` / `false` | `false` | Monthly billing control (servicing of existing monthly customers). Declared by Phase 1; nothing reads it until a later approved phase | |
+| `PROD_COMMERCIAL_MONTHLY_NOTICES_MODE` | `off` / `observe` / `on` | `off` | Monthly billing notices. Declared by Phase 1; nothing reads it yet | |
 | `PROD_COMMERCIAL_ACCESS_GRACE_HOURS` | whole hours 1 to 720 | unset | Grace before pausing; `enforce` acts as `observe` without it | |
 | `PROD_COMMERCIAL_ACCESS_FREE_CHANNELS_STAY_OPEN` | `true` / `false` | `false` | Free channels are never paused by an empty wallet | |
 | `PROD_WALLET_MINIMUM_TOPUP_MINOR` | digits (paisa) | `50000` | Minimum top-up (PKR 500) | |

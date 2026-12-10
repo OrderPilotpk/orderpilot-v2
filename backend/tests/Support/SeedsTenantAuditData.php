@@ -25,6 +25,11 @@ use App\Models\RestaurantOrderChangeRequest;
 use App\Models\RestaurantOrderItem;
 use App\Models\RestaurantTableServiceRequest;
 use App\Models\RestaurantTableSession;
+use App\Models\BusinessSubscription;
+use App\Models\SubscriptionInvoice;
+use App\Models\SubscriptionPayment;
+use App\Models\SubscriptionPlan;
+use App\Models\SubscriptionPlanVersion;
 use App\Models\User;
 use App\Models\WalletTopUp;
 use App\Models\WalletTransaction;
@@ -138,6 +143,22 @@ trait SeedsTenantAuditData
         $ids['payment'] = CommercialPayment::create([
             'business_id' => $bid, 'amount_minor' => 4000, 'currency' => 'PKR', 'payment_method' => 'bank_transfer', 'status' => CommercialPayment::STATUS_PENDING,
             'external_reference' => "{$marker}-PAYREF", 'submitted_at' => now(), 'submitted_by_type' => 'user', 'submitted_by_id' => (string) $owner->id,
+        ])->id;
+
+        // Monthly billing Phase 3: a subscription with an open invoice and a pending payment on it (read through the invoice and receipt routes).
+        $plan = SubscriptionPlan::create(['slug' => 'seed-'.Str::lower(Str::random(10)), 'internal_name' => "{$marker} Plan", 'status' => 'published', 'visibility' => 'private', 'display_order' => 1, 'is_recommended' => false, 'ever_published' => true]);
+        $version = SubscriptionPlanVersion::create(['plan_id' => $plan->id, 'version' => 1, 'name' => "{$marker} Plan", 'price_minor' => 250000, 'currency' => 'PKR', 'interval' => 'month', 'features' => [], 'limits' => [], 'status' => 'published', 'published_at' => now()]);
+        $subscription = BusinessSubscription::create(['business_id' => $bid, 'plan_id' => $plan->id, 'plan_version_id' => $version->id, 'started_at' => now()->subDay(), 'anchor_day' => 1, 'timezone' => 'UTC', 'current_guard' => 'current', 'lock_version' => 0]);
+        $invoice = SubscriptionInvoice::create([
+            'invoice_number' => 'OPS-'.$marker.'-'.random_int(100000, 999999), 'business_id' => $bid, 'subscription_id' => $subscription->id, 'plan_version_id' => $version->id,
+            'plan_snapshot' => ['name' => "{$marker} Plan", 'version' => 1, 'price_minor' => 250000], 'amount_minor' => 250000, 'currency' => 'PKR', 'kind' => 'initial',
+            'expected_period_start' => now(), 'issued_at' => now(), 'due_at' => now(), 'status' => 'open', 'terms_changed' => false, 'issue_key' => 'seed:'.Str::uuid(),
+        ]);
+        $ids['subscriptionInvoice'] = $invoice->id;
+        $ids['subscriptionPayment'] = SubscriptionPayment::create([
+            'business_id' => $bid, 'subscription_invoice_id' => $invoice->id, 'amount_minor' => 250000, 'currency' => 'PKR', 'payment_method' => 'bank_transfer', 'external_reference' => "{$marker}-SUBREF",
+            'reference_key' => "bank_transfer:{$marker}-SUBREF", 'status' => 'pending_verification', 'accepted_plan_version_id' => $version->id, 'accepted_amount_minor' => 250000, 'accepted_at' => now(),
+            'submitted_by_id' => (string) $owner->id, 'submitted_at' => now(), 'idempotency_key' => 'seed-'.Str::uuid(),
         ])->id;
         $billed = RestaurantOrder::create([
             'business_id' => $bid, 'customer_id' => $ids['customer'], 'order_number' => "{$marker}-BILLED", 'status' => 'completed', 'total' => '100.00', 'subtotal' => '100.00',

@@ -132,6 +132,24 @@ Schedule::command('commercial:process-payg-notifications')
     ->onOneServer()
     ->name('commercial-payg-notifications');
 
+// Monthly billing Phase 3: due reminders for open subscription invoices (3 and 1 days before due). A no-op unless servicing is enabled
+// and COMMERCIAL_MONTHLY_NOTICES_MODE is not off. Records outbox rows only; nothing is delivered.
+Schedule::command('subscriptions:notify-due')
+    ->everyThirtyMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(25)
+    ->onOneServer()
+    ->name('subscriptions-notify-due');
+
+// Monthly billing Phase 6: sends the recorded notices by e-mail. A no-op unless COMMERCIAL_MONTHLY_NOTICES_MODE=on AND
+// COMMERCIAL_MONTHLY_NOTICES_EMAIL_ENABLED=true, and only for copy the owner approved (COMMERCIAL_MONTHLY_NOTICES_APPROVED_COPY).
+Schedule::command('subscriptions:send-notices')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('subscriptions-send-notices');
+
 Schedule::command('bot:alert')
     ->everyFiveMinutes()
     ->timezone(config('app.timezone'))
@@ -169,3 +187,31 @@ Schedule::command('website:purge-banners')
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('website-purge-abandoned-banners');
+
+// Monthly billing Phase 3 (invoices): initial, renewal and reactivation invoices, issued inside the lead window. A no-op unless
+// COMMERCIAL_MONTHLY_SERVICING_ENABLED; idempotent and keyed per logical issuance, so overlapping runs never duplicate an invoice.
+Schedule::command('subscriptions:issue-invoices')
+    ->everyFifteenMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(15)
+    ->onOneServer()
+    ->name('subscriptions-issue-invoices');
+
+// Monthly billing Phase 3: record subscription state changes (grace, expired, reactivated, cancelled) once each. The state is derived
+// from coverage periods and the clock, so this job never decides access; it is a no-op while COMMERCIAL_MONTHLY_SERVICING_ENABLED is off.
+Schedule::command('subscriptions:reconcile')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('subscriptions-reconcile');
+
+// Monthly billing Phase 4: executes the scheduled monthly -> PAYG transitions whose paid period has ended. A no-op unless BOTH
+// COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED and COMMERCIAL_MONTHLY_SERVICING_ENABLED are on (rows then simply stay scheduled). Every minute so
+// the gap between the end of the paid period and the switch stays short. A transition that cannot run becomes `blocked`: never retried here.
+Schedule::command('commercial:execute-transitions')
+    ->everyMinute()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-execute-transitions');

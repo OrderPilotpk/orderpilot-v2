@@ -26,6 +26,11 @@ class EnsureBusinessRole
         }
 
         if ($user->isSuperAdmin()) {
+            // The SuperAdmin bypass of the role check needs the same second factor as the SuperAdmin area (P4d).
+            if ($user->superAdminNeedsTwoFactorSetup()) {
+                return ApiResponse::error('TWO_FACTOR_SETUP_REQUIRED', 'Set up two-factor sign-in (authenticator app) to act inside a restaurant workspace.', 403);
+            }
+
             return $next($request);
         }
 

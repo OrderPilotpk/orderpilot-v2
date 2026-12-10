@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Onboarding\OnboardingException;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
@@ -181,8 +183,18 @@ class AuthController extends Controller
             $validated['address'] = trim($validated['address']);
         }
 
+        // Monthly onboarding (off by default): only while the rollout control is on does a plan choice and its pricing consent take part.
+        // With the control off none of these fields is read, so the sign-up is exactly what it always was.
+        $planConsents = app(SignupPlanConsentService::class);
+        if ($planConsents->enabled() && $planConsents->requested($request->all())) {
+            $validated['plan_choice'] = $request->only(['plan_slug', 'plan_version', 'price_minor', 'currency', 'pricing_consent', 'pricing_terms_version']);
+            $validated['plan_choice_ip'] = $request->ip();
+        }
+
         try {
             $result = $this->authService->signup($validated);
+        } catch (OnboardingException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
         } catch (QueryException $e) {
             $msg = strtolower($e->getMessage());
             $isUniqueViolation = str_contains($msg, 'unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true);
@@ -369,6 +381,12 @@ class AuthController extends Controller
         return ApiResponse::success(['recovery_codes' => $codes]);
     }
 
+    /** @return array<string, array<string, mixed>> every visible catalog feature keyed by its key (`allowed`, `state`, `reason_code`, ...) */
+    private function entitlementMap(\App\Models\Business $business): array
+    {
+        return array_map(fn (\App\Domain\CommercialBilling\Entitlements\Entitlement $e) => $e->toArray(), app(\App\Domain\CommercialBilling\Entitlements\EntitlementResolver::class)->visibleTo($business));
+    }
+
     private function sessionResponse(array $result, bool $rememberMe): JsonResponse
     {
         $response = ApiResponse::success([
@@ -395,6 +413,8 @@ class AuthController extends Controller
                     'meta_cloud_api' => $result['business']->hasFeature('meta_cloud_api'),
                     'whatsapp_gateway' => $result['business']->hasFeature('baileys_gateway') || $result['business']->hasFeature('meta_cloud_api'),
                 ],
+                // The full canonical entitlement map (every catalog feature the restaurant may see), the same decisions the API enforces.
+                'entitlements' => $this->entitlementMap($result['business']),
             ] : null,
             'token' => $result['token'],
         ]);
@@ -457,56 +477,60 @@ class AuthController extends Controller
             }
         }
 
-        $businesses = $user->businesses()
-            ->wherePivot('is_active', true)
-            ->where('businesses.is_active', true)
-            ->where('businesses.approval_status', 'approved')
-            ->get()
-            ->filter(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b) || $user->isSuperAdmin())
-            ->values();
+        // One read snapshot for the whole response: every feature of every restaurant is resolved from lookups made once (not per feature).
+        return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::run(function () use ($request, $user): JsonResponse {
+            $businesses = $user->businesses()
+                ->wherePivot('is_active', true)
+                ->where('businesses.is_active', true)
+                ->where('businesses.approval_status', 'approved')
+                ->get()
+                ->filter(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b) || $user->isSuperAdmin())
+                ->values();
 
-        // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
-        $targetBusinessId = $request->header('X-Business-Id')
-            ?? $request->header('X-Workspace-Id')
-            ?? $request->query('business_id');
+            // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
+            $targetBusinessId = $request->header('X-Business-Id')
+                ?? $request->header('X-Workspace-Id')
+                ?? $request->query('business_id');
 
-        if ($user->isSuperAdmin() && $targetBusinessId) {
-            $targetBusiness = Business::find($targetBusinessId);
-            if ($targetBusiness && ! $businesses->contains('id', $targetBusiness->id)) {
-                $businesses->prepend($targetBusiness);
+            if ($user->isSuperAdmin() && $targetBusinessId) {
+                $targetBusiness = Business::find($targetBusinessId);
+                if ($targetBusiness && ! $businesses->contains('id', $targetBusiness->id)) {
+                    $businesses->prepend($targetBusiness);
+                }
             }
-        }
 
-        return ApiResponse::success([
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone,
-                'avatar_url' => $user->avatar_url,
-                'is_superadmin' => (bool) $user->is_superadmin,
-                'two_factor_enabled' => $user->hasTwoFactorEnabled(),
-                'two_factor_setup_required' => $user->isSuperAdmin() && $this->twoFactor->required() && ! $user->hasTwoFactorEnabled(),
-            ],
-            'businesses' => $businesses->map(fn ($b) => [
-                'id' => $b->id,
-                'access' => app(BusinessAccessPolicy::class)->status($b),
-                'name' => $b->name,
-                'type' => $b->type->value,
-                'role' => $b->pivot?->role ?? 'owner',
-                'is_active' => (bool) $b->is_active,
-                'currency' => $b->currency,
-                'features' => [
-                    'broadcast' => $b->hasFeature('broadcast'),
-                    'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'analytics'),
-                    'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'knowledge_faqs'),
-                    'ai_bot' => $b->hasFeature('ai_bot'),
-                    'baileys_gateway' => $b->hasFeature('baileys_gateway'),
-                    'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
-                    'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
+            return ApiResponse::success([
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'phone' => $user->phone,
+                    'avatar_url' => $user->avatar_url,
+                    'is_superadmin' => (bool) $user->is_superadmin,
+                    'two_factor_enabled' => $user->hasTwoFactorEnabled(),
+                    'two_factor_setup_required' => $user->isSuperAdmin() && $this->twoFactor->required() && ! $user->hasTwoFactorEnabled(),
                 ],
-            ]),
-        ]);
+                'businesses' => $businesses->map(fn ($b) => [
+                    'id' => $b->id,
+                    'access' => app(BusinessAccessPolicy::class)->status($b),
+                    'name' => $b->name,
+                    'type' => $b->type->value,
+                    'role' => $b->pivot?->role ?? 'owner',
+                    'is_active' => (bool) $b->is_active,
+                    'currency' => $b->currency,
+                    'features' => [
+                        'broadcast' => $b->hasFeature('broadcast'),
+                        'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'analytics'),
+                        'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'knowledge_faqs'),
+                        'ai_bot' => $b->hasFeature('ai_bot'),
+                        'baileys_gateway' => $b->hasFeature('baileys_gateway'),
+                        'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
+                        'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
+                    ],
+                    'entitlements' => $this->entitlementMap($b),
+                ]),
+            ]);
+        });
     }
 
     public function updateProfile(Request $request): JsonResponse

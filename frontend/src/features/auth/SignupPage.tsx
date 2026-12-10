@@ -9,6 +9,8 @@ import { Input } from '../../components/ui/input';
 import { AuthField, AuthNotice, AuthShell, authLinkClass } from './AuthShell';
 import { authApi } from '../../api/auth.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
+import { SignupPlanStep } from './SignupPlanStep';
+import { useMonthlyOnboarding } from './useMonthlyOnboarding';
 
 // ─── Password Strength Helpers ────────────────────────────────────────────────
 
@@ -84,6 +86,18 @@ export function SignupPage() {
   const businessTypeInput = 'restaurant';
 
   const [city, setCity] = useState('');
+
+  // Monthly onboarding (only while the backend reports the control on; otherwise none of this renders or is sent).
+  const onboarding = useMonthlyOnboarding();
+  // A pricing card on the marketing site links here with ?plan=<slug>: that plan starts selected. The consent box is never pre-ticked, and an
+  // unknown or withdrawn slug simply selects nothing (the plan is matched against the live published list before anything is sent).
+  const [planSlug, setPlanSlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const wanted = new URLSearchParams(window.location.search).get('plan');
+    return wanted && /^[a-z0-9][a-z0-9-]{0,80}$/.test(wanted) ? wanted : null;
+  });
+  const [planConsent, setPlanConsent] = useState(false);
+  const [planNotice, setPlanNotice] = useState<string | null>(null);
 
   const [isPendingSubmitted, setIsPendingSubmitted] = useState(false);
   const [submittedBizName, setSubmittedBizName] = useState('');
@@ -170,6 +184,13 @@ export function SignupPage() {
       return;
     }
 
+    const chosenPlan = onboarding.enabled ? onboarding.plans.find((p) => p.slug === planSlug) ?? null : null;
+    if (onboarding.enabled && (!chosenPlan || !planConsent)) {
+      setPlanNotice(!chosenPlan ? 'Choose a plan to continue.' : 'Accept the plan and its price to continue.');
+      return;
+    }
+    setPlanNotice(null);
+
     try {
       const cleanPhone = normalizePakistaniPhone(data.phone);
       if (!cleanPhone) {
@@ -187,6 +208,14 @@ export function SignupPage() {
         business_type: businessTypeInput,
         address: finalAddress,
         city: city.trim() || undefined,
+        ...(chosenPlan ? {
+          plan_slug: chosenPlan.slug,
+          plan_version: chosenPlan.version,
+          price_minor: chosenPlan.price.amount_minor,
+          currency: chosenPlan.price.currency,
+          pricing_consent: true,
+          pricing_terms_version: onboarding.termsVersion ?? undefined,
+        } : {}),
       });
 
       if (result.approval_pending) {
@@ -208,6 +237,16 @@ export function SignupPage() {
 
       navigate('/onboarding');
     } catch (err: any) {
+      if (chosenPlan && (err?.code === 'PLAN_TERMS_CHANGED' || err?.code === 'PRICING_TERMS_CHANGED' || err?.code === 'PLAN_NOT_AVAILABLE')) {
+        // The price, version or wording changed (or the plan was withdrawn) since it was shown: show the current plans and ask again.
+        setPlanConsent(false);
+        if (err.code === 'PLAN_NOT_AVAILABLE') setPlanSlug(null);
+        await onboarding.refresh();
+        setPlanNotice(err.code === 'PLAN_NOT_AVAILABLE'
+          ? 'That plan is no longer available. Choose one of the plans shown.'
+          : 'The price or terms of this plan changed. Check the current price below and accept it again.');
+        return;
+      }
       setApiError(err.message || 'Registration failed. Please check your details and try again.');
     }
   };
@@ -430,6 +469,17 @@ export function SignupPage() {
             </div>
           )}
         </fieldset>
+
+        {onboarding.enabled && (
+          <SignupPlanStep
+            plans={onboarding.plans}
+            selectedSlug={planSlug}
+            onSelect={(slug) => { setPlanSlug(slug); setPlanConsent(false); setPlanNotice(null); }}
+            consent={planConsent}
+            onConsent={(accepted) => { setPlanConsent(accepted); setPlanNotice(null); }}
+            notice={planNotice}
+          />
+        )}
 
         <div className="space-y-1.5">
           <div className="flex items-start gap-3">

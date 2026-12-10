@@ -269,6 +269,10 @@ try {
         })(),
         // B2: the whole scheduled pass in many processes; the transport only records a row (nothing is ever sent).
         'notify_run' => (function () {
+            // Deliveries are dispatched as queued jobs: run them inline in this process. The worker must not depend on the caller's
+            // QUEUE_CONNECTION (a worker started without a .env.pgsql.testing file falls back to the `database` queue, where the
+            // job would sit unprocessed and the delivery would stay pending).
+            config(['queue.default' => 'sync']);
             app()->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, fn () => new class implements \App\Domain\CommercialBilling\Notifications\PaygNoticeTransport
             {
                 public function send(\App\Models\CommercialNotificationDelivery $delivery, \App\Models\CommercialNotificationEvent $event, \App\Models\User $recipient, string $businessName): void

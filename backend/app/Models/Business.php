@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
@@ -71,7 +72,13 @@ class Business extends Model
      */
     private function trialIgnoresSubscriptions(): bool
     {
-        return $this->exists && app(BillingModeService::class)->isPrepaid((string) $this->id);
+        if (! $this->exists) {
+            return false;
+        }
+        $modes = app(BillingModeService::class);
+
+        // A monthly restaurant has no legacy subscription either: its trial is governed by its dates alone.
+        return in_array($modes->modelOrNull((string) $this->id), [BusinessCommercialModel::MODEL_PAYG, BusinessCommercialModel::MODEL_MONTHLY], true);
     }
 
     public function isPendingApproval(): bool
@@ -94,9 +101,7 @@ class Business extends Model
         }
 
         // Legacy weekly businesses only: an active paid subscription means trial expiration doesn't block access
-        $activeSub = $this->relationLoaded('activeSubscription')
-            ? $this->activeSubscription
-            : $this->activeSubscription()->with('plan')->first();
+        $activeSub = $this->resolvedActiveSubscription();
 
         if ($activeSub && $activeSub->status === 'active' && $activeSub->amount > 0) {
             return false;
@@ -150,9 +155,7 @@ class Business extends Model
             return now()->lessThan($this->trial_ends_at);
         }
 
-        $activeSub = $this->relationLoaded('activeSubscription')
-            ? $this->activeSubscription
-            : $this->activeSubscription()->with('plan')->first();
+        $activeSub = $this->resolvedActiveSubscription();
 
         if ($activeSub && $activeSub->status === 'active' && $activeSub->amount > 0) {
             return false;
@@ -300,6 +303,16 @@ class Business extends Model
         return $this->hasOne(Subscription::class)->latest('created_at');
     }
 
+    /** The legacy active subscription (with its plan): the loaded relation, else one lookup per read snapshot (EntitlementSnapshot). */
+    private function resolvedActiveSubscription(): ?Subscription
+    {
+        if ($this->relationLoaded('activeSubscription')) {
+            return $this->activeSubscription;
+        }
+
+        return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::remember('legacy-sub:'.$this->id, fn () => $this->activeSubscription()->with('plan')->first());
+    }
+
     public function activeSubscription(): HasOne
     {
         return $this->hasOne(Subscription::class)
@@ -329,10 +342,14 @@ class Business extends Model
             return $override;
         }
 
+        // The online ordering page was never plan-gated for weekly restaurants: it stays open to them (Phase 2 adds the key).
+        // Phase 7: the public page and its customization were never plan-gated for weekly restaurants either.
+        if (in_array($featureKey, ['web_ordering', 'public_storefront', 'website_customization', 'whatsapp_gateway'], true)) {
+            return true;
+        }
+
         // 2. Dynamic DB Active Subscription Plan check
-        $activeSub = $this->relationLoaded('activeSubscription')
-            ? $this->activeSubscription
-            : $this->activeSubscription()->with('plan')->first();
+        $activeSub = $this->resolvedActiveSubscription();
 
         if ($activeSub && $activeSub->plan) {
             return $activeSub->plan->hasFeature($featureKey);
@@ -363,10 +380,18 @@ class Business extends Model
 
     public function isAiEnabled(): bool
     {
+        // A monthly restaurant (spec §10.2): the bot runs while the subscription is entitled (trialing, active, grace) and `ai_bot` is in the
+        // plan, and stops when it is expired or cancelled. No wallet admission and no legacy subscription row is consulted. A monthly
+        // restaurant without a subscription keeps the Phase 1 compatibility behaviour through hasFeature().
+        if ($this->exists && app(BillingModeService::class)->isMonthly((string) $this->id)) {
+            return $this->hasFeature('ai_bot') && $this->aiRequestedActive();
+        }
+
         // A prepaid restaurant whose trial ended keeps the bot while its verified wallet funds cover an order. That is the one
         // case in which an old expired-subscription record or the expired trial does not pause it; weekly restaurants never get it.
         $trialExpired = $this->isTrialExpired();
-        $prepaidFunded = $trialExpired && app(BusinessAccessPolicy::class)->expiredPrepaidMayTakeAiOrders($this);
+        $policy = app(BusinessAccessPolicy::class);
+        $prepaidFunded = $trialExpired && ($policy->expiredPrepaidMayTakeAiOrders($this) || $policy->monthlyCompatibilityOpen($this));
 
         // 1. A legacy (weekly) restaurant whose subscription expired: auto-pause the AI bot. A PAYG restaurant never depends on
         // a subscription record or its expiry (contract S-5); its trial and wallet admission decide below.

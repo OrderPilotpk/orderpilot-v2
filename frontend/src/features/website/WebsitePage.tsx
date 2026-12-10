@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { createPortal } from 'react-dom';
 import { Navigate, UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -107,7 +108,9 @@ function WebsitePageContent() {
   const website = useWebsiteDraft();
   const { draft } = website;
   const inDataRouter = useContext(UNSAFE_DataRouterContext) !== null;
-  const [hexText, setHexText] = useState('');
+  // What the owner is typing in the colour box, or null while the box simply shows the draft colour (so it is never empty on first paint).
+  const [typedHex, setTypedHex] = useState<string | null>(null);
+  const hexText = typedHex ?? draft?.accent ?? '';
   const isDesktop = useIsDesktop();
   // Wide screens: Reset and Save sit in the top bar (see Topbar), once it has rendered.
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
@@ -116,7 +119,7 @@ function WebsitePageContent() {
 
   // The text box follows the saved or reset colour; a half-typed value is never overwritten (it is not a valid colour yet).
   useEffect(() => {
-    if (draft) setHexText(draft.accent);
+    setTypedHex(null);
   }, [draft?.accent]);
 
   // The browser's own "leave this page?" box for a reload or closing the tab.
@@ -147,7 +150,7 @@ function WebsitePageContent() {
   const hexValid = HEX.test(hexText);
 
   const setColour = (value: string) => {
-    setHexText(value);
+    setTypedHex(value);
     if (HEX.test(value)) website.setField('accent', value.toLowerCase());
   };
 
@@ -170,6 +173,7 @@ function WebsitePageContent() {
   return (
     <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
       {inDataRouter ? <LeaveGuard when={website.dirty} /> : null}
+      <div className="mb-4 space-y-3 empty:hidden"><ModuleLockNotice feature="public_storefront" /><ModuleLockNotice feature="web_ordering" /></div>
 
       {isDesktop && actionsSlot ? (
         createPortal(actions, actionsSlot)

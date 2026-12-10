@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Exceptions\RegistrationPendingException;
@@ -32,6 +33,14 @@ class AuthService
     public function signup(array $data): array
     {
         $result = DB::transaction(function () use ($data) {
+            // Monthly onboarding only (the controller sets this key only while the rollout control is on): the applicant's plan choice is
+            // validated against the live public plan before anything is created, so a refusal leaves no account behind.
+            $planChoice = null;
+            if (! empty($data['plan_choice'])) {
+                $consents = app(SignupPlanConsentService::class);
+                $planChoice = $consents->validate($data['plan_choice']);
+            }
+
             $user = User::create([
                 'name' => $data['name'],
                 'email' => $data['email'],
@@ -77,6 +86,10 @@ class AuthService
                 'role' => 'owner',
                 'is_active' => true,
             ]);
+
+            if ($planChoice !== null) {
+                app(SignupPlanConsentService::class)->record((string) $business->id, $planChoice, $data['plan_choice_ip'] ?? null);
+            }
 
             // Sign-up does not ask for opening hours. Without any schedule a restaurant counts as closed and cannot take
             // an order, so it starts with the default week (12:00 PM to 12:00 AM, every day), flagged as a default so

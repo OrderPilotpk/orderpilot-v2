@@ -42,6 +42,31 @@ export function activeTableQrCredentials(
   return credentials.filter((credential) => edited.has(credential.number));
 }
 
+export type TableOrderingLock = { locked: false } | { locked: true; code: string; title: string; message: string };
+
+/**
+ * The entitlement layer's refusal of table QR ordering, read from `unavailable_reason` of GET /table-ordering/settings.
+ * Absent and OWNER_SETTING_OFF (the owner's own switch) are NOT a lock: the controls stay usable. Any other code is the platform
+ * refusing the feature (plan, account state, platform switch-off, not available), so the page must not offer dead controls.
+ * PAYG and legacy restaurants that are entitled get no `unavailable_reason` from the server, so for them nothing changes.
+ */
+export function tableOrderingLock(data: unknown): TableOrderingLock {
+  const code = (data as { unavailable_reason?: unknown } | null | undefined)?.unavailable_reason;
+  if (typeof code !== 'string' || code === '' || code === 'OWNER_SETTING_OFF') return { locked: false };
+
+  switch (code) {
+    case 'FEATURE_NOT_IN_PLAN':
+      return { locked: true, code, title: 'Table QR ordering is not part of your plan', message: 'Your current OrderPilot plan does not include table QR ordering, so table QR codes cannot be created or used. Contact OrderPilot to change your plan.' };
+    case 'ACCOUNT_NOT_OPERATIONAL':
+      return { locked: true, code, title: 'Table QR ordering is paused', message: 'Your account is not active right now, so table QR ordering is paused. Table QR codes will not take orders until the account is active again.' };
+    case 'ADDON_NOT_PURCHASED':
+    case 'ADMIN_OPT_IN_REQUIRED':
+      return { locked: true, code, title: 'Table QR ordering is not switched on for your restaurant', message: 'Table QR ordering has not been switched on for your restaurant. Contact OrderPilot to have it enabled.' };
+    default:
+      return { locked: true, code, title: 'Table QR ordering is not available', message: 'Table QR ordering is not available for your restaurant right now. Contact OrderPilot if you think this is a mistake.' };
+  }
+}
+
 export function isPersistedActiveTable(
   tableNumber: string,
   credentials: TableQrCredential[],

@@ -88,6 +88,11 @@ class StorefrontController extends Controller
         if (! $business) {
             return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         }
+        // Phase 7: a plan without the public page (for example WhatsApp-only) has no public page. The same answer as an unknown slug,
+        // so nothing about the restaurant's plan is exposed. A lapsed subscription does not close it (the menu stays readable).
+        if (app(BusinessAccessPolicy::class)->publicStorefrontClosed($business)) {
+            return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        }
 
         $profileService = app(BusinessProfileService::class);
         $hoursService = app(BusinessOperatingHoursService::class);
@@ -135,7 +140,7 @@ class StorefrontController extends Controller
             'paymentInstructions' => $payments['instructions'],
             'bankDetails' => $bankDetails,
             'webOnlinePayments' => BusinessPaymentMethodService::webOnlinePaymentsEnabled($business),
-            'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
+            'tableOrderingEnabled' => $this->tableOrderingAvailability->isAvailable($business, $tableOrdering) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
             'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
             'deliveryZones' => $this->publicDeliveryZones($meta['delivery_zones'] ?? null),
             'takeawayEnabled' => array_key_exists('takeaway_enabled', $meta)
@@ -149,7 +154,9 @@ class StorefrontController extends Controller
         // is never paused by an empty wallet. The guest only ever sees "paused", never why.
         $payg = app(BusinessAccessPolicy::class);
         $tableQrOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_TABLE_QR, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_TABLE_QR));
-        $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB));
+        $tableQrOpen = $tableQrOpen && ! $payg->monthlyNewOrdersStopped($business);   // a lapsed monthly subscription pauses new table orders (open sessions can still settle)
+        $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB))
+            && $business->hasFeature('web_ordering');
         $restaurant['onlineOrdering'] = [
             'tableQr' => $tableQrOpen,
             'web' => $webOpen,
@@ -704,6 +711,7 @@ class StorefrontController extends Controller
                 // Table QR orders always require an operator to explicitly confirm them.
                 $order = RestaurantOrder::create([
                     'business_id' => $business->id,
+                    'commercial_model' => app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $business->id),
                     'order_number' => $orderNumber,
                     'customer_id' => $customerId,
                     'conversation_id' => null,
@@ -1011,6 +1019,10 @@ class StorefrontController extends Controller
                 if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
                     $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
                 }
+                // Plan / platform entitlement for NEW web orders only (a retry of an accepted order returned above; tracking never lands here).
+                if (! $business->hasFeature('web_ordering')) {
+                    throw new CommercialAccessPausedException(CommercialAccessPolicySettings::CHANNEL_WEB);
+                }
                 $meta = $business->metadata ?? [];
                 if ($data['fulfillment_type'] === 'delivery') {
                     $enabled = array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true;
@@ -1039,7 +1051,7 @@ class StorefrontController extends Controller
                 if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
                 $customer->save();
                 $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
-                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'commercial_model'=>app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $business->id),'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
                 foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
                 app(RestaurantOrderService::class)->holdCommissionForPublicOrder($order); // only when the web channel is charged; paused when the wallet cannot cover it
                 CustomerMetricsService::recalculate($customer); return $order;
@@ -1223,6 +1235,9 @@ class StorefrontController extends Controller
 
         return ApiResponse::success([
             'enabled' => (bool) ($tableOrdering['enabled'] ?? false),
+            // Which layer makes table ordering unavailable (null while it is available): the UI says "not in your plan" only for
+            // FEATURE_NOT_IN_PLAN and never for OWNER_SETTING_OFF.
+            'unavailable_reason' => $this->tableOrderingAvailability->refusalCode($business, $tableOrdering),
             'tables' => $tables,
             'require_customer_name' => (bool) ($tableOrdering['require_customer_name'] ?? false),
             'require_customer_phone' => (bool) ($tableOrdering['require_customer_phone'] ?? false),

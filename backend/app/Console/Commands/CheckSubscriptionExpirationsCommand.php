@@ -2,7 +2,8 @@
 
 namespace App\Console\Commands;
 
-use App\Models\BusinessBillingMode;
+use App\Domain\CommercialBilling\CommercialModelScope;
+use Illuminate\Support\Facades\DB;
 use App\Models\Subscription;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -17,13 +18,14 @@ class CheckSubscriptionExpirationsCommand extends Command
     {
         $now = now();
         $graceDays = 3;
-        // PAYG (prepaid) businesses keep only a zero-amount compatibility record (billing contract §5, D4). Expiring it would
-        // switch off plan-based features such as the AI bot after day 14, so this legacy job never touches them.
-        $prepaid = BusinessBillingMode::query()->where('mode', BusinessBillingMode::MODE_PREPAID)->select('business_id');
+        // Only restaurants on the legacy weekly model are touched. PAYG (prepaid) businesses keep only a zero-amount compatibility record
+        // (billing contract §5, D4) and monthly restaurants have no legacy subscription at all: expiring either would switch off plan-based
+        // features such as the AI bot after day 14. A restaurant whose model cannot be resolved is left alone too.
+        $legacyOnly = CommercialModelScope::whereLegacyWeekly(DB::table('businesses')->select('businesses.id'), 'businesses.id');
 
         // 1. Active / trialing subscriptions whose period ended within the last 3 days -> grace_period
         $toGrace = Subscription::whereIn('status', ['active', 'trialing'])
-            ->whereNotIn('business_id', $prepaid)
+            ->whereIn('business_id', $legacyOnly)
             ->whereNotNull('current_period_ends_at')
             ->where('current_period_ends_at', '<', $now)
             ->where('current_period_ends_at', '>=', $now->copy()->subDays($graceDays))
@@ -36,7 +38,7 @@ class CheckSubscriptionExpirationsCommand extends Command
 
         // 2. Active, trialing, or grace_period subscriptions past 3 days -> expired
         $toExpire = Subscription::whereIn('status', ['active', 'trialing', 'grace_period'])
-            ->whereNotIn('business_id', $prepaid)
+            ->whereIn('business_id', $legacyOnly)
             ->whereNotNull('current_period_ends_at')
             ->where('current_period_ends_at', '<', $now->copy()->subDays($graceDays))
             ->get();

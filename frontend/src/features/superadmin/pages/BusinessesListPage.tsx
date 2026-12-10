@@ -28,6 +28,7 @@ import { ChangePlanModal } from '../modals/ChangePlanModal';
 import { ResetWhatsAppModal } from '../modals/ResetWhatsAppModal';
 import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
 import { ConfirmModal } from '../../../components/ui/confirm-modal';
+import { ApproveBusinessDialog, useMonthlyOnboardingEnabled } from '../onboarding/ApproveBusinessDialog';
 import {
   Business,
   BusinessType,
@@ -114,6 +115,7 @@ export function BusinessesListPage() {
     toggleStatus,
     toggleAi,
     approveBusiness,
+    isApprovingBusiness,
     rejectBusiness,
     createBusiness,
     archiveBusiness,
@@ -126,6 +128,10 @@ export function BusinessesListPage() {
   // Active Action Menu Dropdown State
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<{ id: string; name: string } | null>(null);
+  // Monthly onboarding control on: approving asks for the commercial model and plan first (the dialog). Off: the approval is exactly as before.
+  const monthlyOnboardingOn = useMonthlyOnboardingEnabled();
+  const [approveTarget, setApproveTarget] = useState<{ id: string; name: string } | null>(null);
+  const [approveError, setApproveError] = useState<string | null>(null);
 
   // Modal States
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -250,11 +256,11 @@ export function BusinessesListPage() {
     }
   };
 
-  const handleArchiveConfirm = async (businessId: string) => {
+  const handleArchiveConfirm = async (businessId: string, reason?: string, totpCode?: string) => {
     if (!deleteModalTarget) return;
     try {
       if (deleteModalTarget.mode === 'purge') {
-        await purgeBusiness(businessId);
+        await purgeBusiness({ id: businessId, reason: reason ?? '', totpCode });
       } else {
         await archiveBusiness(businessId);
       }
@@ -472,7 +478,7 @@ export function BusinessesListPage() {
                       <>
                         {b.approvalStatus === 'pending' && (
                           <>
-                            <button type="button" role="menuitem" onClick={() => handleApproveBusiness(b.id, b.requestedPlan || 'business')} className={menuItem}>
+                            <button type="button" role="menuitem" onClick={() => (monthlyOnboardingOn ? (setActiveMenuId(null), setApproveError(null), setApproveTarget({ id: b.id, name: b.name })) : handleApproveBusiness(b.id, b.requestedPlan || 'business'))} className={menuItem}>
                               <Check className="h-4 w-4 text-success" aria-hidden="true" />
                               Approve with a free trial
                             </button>
@@ -580,6 +586,23 @@ export function BusinessesListPage() {
           </tr>
         ))}
       </AdminDataTable>
+
+      <ApproveBusinessDialog
+        business={approveTarget}
+        pending={isApprovingBusiness}
+        error={approveError}
+        onCancel={() => { setApproveTarget(null); setApproveError(null); }}
+        onConfirm={async (input) => {
+          if (!approveTarget) return;
+          try {
+            await approveBusiness({ id: approveTarget.id, plan_id: 'business', ...input });
+            setApproveTarget(null);
+            setApproveError(null);
+          } catch (e) {
+            setApproveError(e instanceof Error && e.message ? e.message : 'The business could not be approved.');
+          }
+        }}
+      />
 
       {/* Rejecting a sign-up asks first. */}
       <ConfirmModal

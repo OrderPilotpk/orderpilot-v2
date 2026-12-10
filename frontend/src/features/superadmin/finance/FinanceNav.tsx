@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { PRIMARY_DESTINATIONS, navSectionFor, type FinanceSection } from './financeRoutes';
 
 /**
- * The only Finance navigation: seven destinations. Plain links, so the back
+ * The only Finance navigation: eight destinations. Plain links, so the back
  * button, bookmarks and open-in-new-tab all work. There is nothing nested below these.
  */
 export function FinanceNav({ active, badges = {} }: { active: FinanceSection; badges?: Partial<Record<FinanceSection, number>> }) {

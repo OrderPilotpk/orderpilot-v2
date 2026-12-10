@@ -102,7 +102,7 @@ class WorkspaceService
             'name' => $business->name,
             'slug' => $business->slug,
             'plan' => $payg ? 'payg' : $business->plan,
-            'billing_model' => $payg ? 'payg' : 'legacy_weekly',
+            'billing_model' => $payg ? 'payg' : (app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->isMonthly($business) ? 'monthly_subscription' : 'legacy_weekly'),
             'vertical' => $profile['vertical'],
             'business_type' => $profile['vertical'],
             'phone' => $profile['phone'],

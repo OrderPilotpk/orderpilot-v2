@@ -50,6 +50,7 @@ class AiBillingApiService
             'business' => $this->business($business),
             'ai' => ['enabled' => $business->isAiEnabled(), 'provider' => $this->provider($setting, $credential)],
             'billing' => $this->billing($billing, $account),
+            'ai_daily_limit' => app(\App\Domain\Agent\Integration\AiDailyRunQuota::class)->snapshot($business),
             'recent_provider_calls' => $this->calls($calls),
             'recent_statements' => $this->statements($statements),
         ];

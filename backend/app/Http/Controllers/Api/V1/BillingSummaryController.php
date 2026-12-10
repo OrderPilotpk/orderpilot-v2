@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\CommercialBilling\Access\AiOrderStatusResolver;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
+use App\Domain\CommercialBilling\BillingModeService;
 use App\Domain\CommercialBilling\Entitlements\AddonCatalogService;
 use App\Domain\CommercialBilling\Entitlements\Entitlement;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
@@ -54,7 +55,7 @@ class BillingSummaryController extends Controller
 
         $summary = [
             'server_time' => $now->toIso8601String(),
-            'billing_model' => $prepaid ? 'payg' : 'legacy_weekly',
+            'billing_model' => $prepaid ? 'payg' : (app(BillingModeService::class)->isMonthly((string) $business->id) ? 'monthly_subscription' : 'legacy_weekly'),
             'timezone' => $timezone,
             'trial' => [
                 'state' => $endsAt === null ? 'none' : ($trialActive ? 'active' : 'ended'),

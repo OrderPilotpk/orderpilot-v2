@@ -1,0 +1,31 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "locked-ui",
+      "result": "pass",
+      "detail": "Table & QR shows data-reason=FEATURE_NOT_IN_PLAN, the title \"Table QR ordering is not part of your plan\" and the contact-OrderPilot message; no switch, save, print, add-table or rotate control exists."
+    },
+    {
+      "step": "locked-api",
+      "result": "pass",
+      "detail": "GET /table-ordering/settings -> unavailable_reason=FEATURE_NOT_IN_PLAN."
+    },
+    {
+      "step": "locked-api-write",
+      "result": "pass",
+      "detail": "PUT /table-ordering/settings enabling the feature is refused: HTTP 422 VALIDATION_ERROR."
+    },
+    {
+      "step": "entitled",
+      "result": "pass",
+      "detail": "Plan Pro includes table_ordering: no lock, the switch and Save are present; unavailable_reason is absent."
+    },
+    {
+      "step": "payg",
+      "result": "pass",
+      "detail": "PAYG restaurant: controls shown, unavailable_reason=OWNER_SETTING_OFF (owner switch only, never a plan lock)."
+    }
+  ]
+}

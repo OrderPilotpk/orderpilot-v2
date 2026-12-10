@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { catalogApi } from '../../api/catalog.api';
 import { workspaceApi } from '../../api/workspace.api';
+import { tableOrderingLock } from '../../lib/tableOrderingState';
 import { buildGoLive, type GoLiveSummary } from './goLive';
 
 const storageKey = (businessId: string) => `orderpilot.golive.hidden.${businessId}`;
@@ -48,6 +49,9 @@ export function useGoLive({ businessId, enabled, whatsappConnected, dineInEnable
     queryKey: ['golive-table-count', businessId],
     queryFn: async () => {
       const settings = await workspaceApi.getTableOrderingSettings();
+
+      // A restaurant whose plan refuses table ordering has no table step: null leaves it out of the checklist (no dead "Make a QR code").
+      if (tableOrderingLock(settings).locked) return null;
 
       return Array.isArray(settings?.tables) ? settings.tables.length : 0;
     },

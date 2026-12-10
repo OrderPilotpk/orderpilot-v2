@@ -92,6 +92,12 @@ export const authApi = {
     business_name?: string;
     business_type?: string;
     requested_plan?: string;
+    /** Monthly onboarding only (the sign-up page sends these only while the backend reports the control on). */
+    plan_slug?: string;
+    plan_version?: number;
+    price_minor?: number;
+    pricing_consent?: boolean;
+    pricing_terms_version?: string;
     city?: string;
     area?: string;
     cuisine?: string;

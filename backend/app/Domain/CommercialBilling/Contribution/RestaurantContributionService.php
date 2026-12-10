@@ -4,6 +4,7 @@ namespace App\Domain\CommercialBilling\Contribution;
 
 use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\Wallet\WalletService;
 use App\Domain\WhatsApp\Billing\WhatsAppUsageLedger;
@@ -81,7 +82,11 @@ final class RestaurantContributionService
                 $hasPayg && $hasWeekly => 'mixed',
                 $hasWeekly => 'weekly',
                 $hasPayg => 'payg',
-                default => $this->modes->isPrepaid($id) ? 'payg' : 'weekly',
+                default => match ($this->modes->modelOrNull($id)) {
+                    BusinessCommercialModel::MODEL_PAYG => 'payg',
+                    BusinessCommercialModel::MODEL_MONTHLY => 'monthly',
+                    default => 'weekly',
+                },
             };
             $rows[] = $this->row($id, $names[$id] ?? null, $model, $paygGross[$id] ?? 0, $refunded[$id] ?? 0, $weeklyGross[$id] ?? 0, $adjustments[$id] ?? null, $topUps[$id] ?? 0, $ai[$id] ?? null, $meta[$id] ?? $metaEmpty);
         }
