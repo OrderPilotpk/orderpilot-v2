@@ -1,6 +1,6 @@
 # Phase 5 closure: merge sequence and production activation blockers
 
-Status: draft for owner review. Nothing here authorises a merge, a deployment or activating any control.
+Status: draft for owner review. SUPERSEDED for the merge route by [CONSOLIDATED_INTEGRATION_PR_EVALUATION.md](CONSOLIDATED_INTEGRATION_PR_EVALUATION.md) (one consolidated PR is recommended; merging to `develop` auto-deploys staging) and [RELEASE_CHECKLIST_MONTHLY_BILLING.md](RELEASE_CHECKLIST_MONTHLY_BILLING.md). Nothing here authorises a merge, a deployment or activating any control.
 
 ## 1. Stacked pull requests (checked 2026-12-10, all draft, all mergeable)
 
