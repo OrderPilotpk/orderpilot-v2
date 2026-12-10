@@ -61,6 +61,7 @@ class TenantIsolationRouteAuditTest extends TestCase
         'POST api/v1/billing/addons/{}/purchase' => 'global add-on catalogue SKU, not a tenant record',
         'POST api/v1/table-ordering/tables/{}/rotate-token' => 'a table number inside the caller\'s own settings, not a record id',
         // Monthly subscription payments: attacked with real cross-tenant data in MonthlyPhase3/Payments/SubscriptionPaymentSubmissionTest.
+        'DELETE api/v1/billing/subscription/upgrade-requests/{}' => 'attacked in UpgradeRequestTest (404 for another restaurant)',
         'GET api/v1/billing/subscription/payments/{}' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant)',
         'GET api/v1/billing/subscription/payments/{}/proof' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant)',
         'POST api/v1/billing/subscription/invoices/{}/payments' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant\'s invoice)',

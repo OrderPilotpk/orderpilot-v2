@@ -19,7 +19,7 @@ import { aiStatusLabel } from '../features/settings/SettingsPage';
 
 vi.mock('../features/billing/subscription/subscriptionBillingApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/billing/subscription/subscriptionBillingApi')>();
-  return { ...actual, subscriptionBillingApi: { ...actual.subscriptionBillingApi, getOverview: vi.fn() } };
+  return { ...actual, subscriptionBillingApi: { ...actual.subscriptionBillingApi, getOverview: vi.fn(), getRecommendations: vi.fn().mockRejectedValue(new Error('offline')) } };
 });
 vi.mock('../hooks/useInbox', () => ({ useInbox: () => ({ conversations: [] }) }));
 vi.mock('../components/layout/WhatsAppReconnectBanner', () => ({ WhatsAppReconnectBanner: () => null }));
@@ -242,14 +242,14 @@ describe('locked feature screen', () => {
 
   it('monthly: not-in-plan and inactive-subscription say so, with no wallet or add-on wording', () => {
     setStore('monthly', 'owner', lockedEntitlement('FEATURE_NOT_IN_PLAN'));
-    const first = render(<MemoryRouter><PremiumLockedScreen feature="analytics" lock="not_purchased" /></MemoryRouter>);
+    const first = render(<QueryClientProvider client={client()}><MemoryRouter><PremiumLockedScreen feature="analytics" lock="not_purchased" /></MemoryRouter></QueryClientProvider>);
     expect(screen.getByTestId('premium-locked').getAttribute('data-monthly-reason')).toBe('not_in_plan');
     expect(first.container.textContent).toContain('not included in your current plan');
     expect(first.container.textContent).not.toMatch(WALLET_WORDS);
     first.unmount();
 
     setStore('monthly', 'owner', lockedEntitlement('SUBSCRIPTION_INACTIVE'));
-    const second = render(<MemoryRouter><PremiumLockedScreen feature="analytics" lock="not_purchased" /></MemoryRouter>);
+    const second = render(<QueryClientProvider client={client()}><MemoryRouter><PremiumLockedScreen feature="analytics" lock="not_purchased" /></MemoryRouter></QueryClientProvider>);
     expect(second.container.textContent).toContain('subscription is not active');
     expect(screen.getByRole('link', { name: 'Open billing' }).getAttribute('href')).toBe('/billing');
   });

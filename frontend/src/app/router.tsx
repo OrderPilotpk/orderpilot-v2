@@ -503,7 +503,7 @@ export const router = createBrowserRouter([{
         path: 'website',
         element: (
           <CapabilityGuard requiredCapability="menu">
-            <WebsitePage />
+            <PremiumFeatureGuard feature="website_customization"><WebsitePage /></PremiumFeatureGuard>
           </CapabilityGuard>
         ),
       },
@@ -643,7 +643,7 @@ export const router = createBrowserRouter([{
             path: 'website',
             element: (
               <CapabilityGuard requiredCapability="menu">
-                <WebsitePage />
+                <PremiumFeatureGuard feature="website_customization"><WebsitePage /></PremiumFeatureGuard>
               </CapabilityGuard>
             ),
           },

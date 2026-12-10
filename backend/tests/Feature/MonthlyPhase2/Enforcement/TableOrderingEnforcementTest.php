@@ -50,7 +50,7 @@ class TableOrderingEnforcementTest extends TestCase
         $off = $this->restaurant('monthly', ['table_ordering'], 'Business', ['table_ordering' => ['enabled' => false, 'tables' => ['1']]]);
         $this->getJson("/api/v1/storefront/{$off->slug}/menu")->assertJsonPath('data.restaurant.tableOrderingEnabled', false);
 
-        $out = $this->restaurant('monthly', []);
+        $out = $this->restaurant('monthly', ['public_storefront']);
         $this->getJson("/api/v1/storefront/{$out->slug}/menu")->assertJsonPath('data.restaurant.tableOrderingEnabled', false);
     }
 

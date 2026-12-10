@@ -55,8 +55,13 @@ final class EntitlementResolver
     /** A monthly subscription that is expired or cancelled (spec §10.1 step 6): the plan no longer applies. */
     public const REASON_SUBSCRIPTION_INACTIVE = 'SUBSCRIPTION_INACTIVE';
 
+    /** A feature the plan lists whose WhatsApp connection or inbox is not available (switched off, or not in the plan). */
+    public const REASON_DEPENDENCY_UNMET = 'FEATURE_DEPENDENCY_UNMET';
+
     /** Features that are off until a SuperAdmin explicitly switches them on for a restaurant. */
     public const OPT_IN_FEATURES = ['baileys_gateway'];
+
+    private const WHATSAPP_FOUNDATION = ['meta_cloud_api', 'whatsapp_gateway'];
 
     public function __construct(
         private readonly BillingModeService $modes,
@@ -147,11 +152,26 @@ final class EntitlementResolver
         if (FeatureCatalog::featureClass($feature) === FeatureCatalog::CLASS_MANDATORY && FeatureCatalog::isImplemented($feature)) {
             return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);    // step 5: stays open after expiry (§10.3)
         }
+        if ($status !== null && $status->inactive() && in_array($feature, self::WHATSAPP_FOUNDATION, true)
+            && (in_array($feature, $planFeatures, true) || array_intersect(FeatureCatalog::impliedBy($feature), $planFeatures) !== [])) {
+            // Contract MA-3: after expiry the human inbox stays available (read, reply, take over) for a plan that included the WhatsApp
+            // connection and inbox. The AI, new WhatsApp orders and every other paid module stop (the branch below). A plan that never
+            // included WhatsApp has no inbox to keep.
+            return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);
+        }
         if ($status !== null && $status->inactive()) {
             // Step 6: an expired or cancelled subscription (not covered, past any grace) loses the plan, and a grant cannot revive it.
             return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_MONTHLY_PLAN, self::REASON_SUBSCRIPTION_INACTIVE);
         }
-        if (FeatureCatalog::isAlwaysIncluded($feature) || in_array($feature, $planFeatures, true)) {
+        if (FeatureCatalog::isAlwaysIncluded($feature) || in_array($feature, $planFeatures, true) || array_intersect(FeatureCatalog::impliedBy($feature), $planFeatures) !== []) {
+            // The WhatsApp connection and inbox carry everything that runs on them: without them (not in the plan, or switched off by
+            // OrderPilot) the AI, ordering and knowledge cannot run either, whatever the plan lists.
+            foreach (array_intersect(FeatureCatalog::dependenciesOf($feature), self::WHATSAPP_FOUNDATION) as $dependency) {
+                if (! $this->monthly($business, $dependency, $context)->allowed()) {
+                    return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_MONTHLY_PLAN, self::REASON_DEPENDENCY_UNMET);
+                }
+            }
+
             return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);
         }
         if ($status !== null && isset($context['grants'][$feature]) && FeatureCatalog::isPlanSelectable($feature)

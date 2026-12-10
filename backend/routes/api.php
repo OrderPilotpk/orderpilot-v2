@@ -400,11 +400,12 @@ Route::prefix('v1')->group(function () {
             Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo'])->middleware('business.role:owner,manager');
 
             // Website tab: colour, fonts, slider banners and announcement bar of the public storefront.
+            // Phase 7: reading stays open (saved settings are history); every change needs the website_customization module.
             Route::middleware('business.role:owner,manager')->prefix('website-settings')->group(function () {
                 Route::get('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'show']);
-                Route::put('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'update']);
-                Route::post('banners', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'uploadBanner']);
-                Route::delete('banners/{id}', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'deleteBanner']);
+                Route::put('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'update'])->middleware('premium:website_customization');
+                Route::post('banners', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'uploadBanner'])->middleware('premium:website_customization');
+                Route::delete('banners/{id}', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'deleteBanner'])->middleware('premium:website_customization');
             });
 
             Route::middleware('business.role:owner,manager')->prefix('kitchen-stations')->group(function () {
@@ -417,8 +418,8 @@ Route::prefix('v1')->group(function () {
             // Table Ordering Settings (Restaurant QR Menu)
             Route::get('table-ordering/settings', [StorefrontController::class, 'tableSettings']);
             Route::get('table-ordering/domain', [StorefrontController::class, 'storefrontDomain']);
-            Route::put('table-ordering/domain', [StorefrontController::class, 'updateStorefrontDomain'])->middleware('business.role:owner,manager');
-            Route::post('table-ordering/domain/verify', [StorefrontController::class, 'verifyStorefrontDomain'])->middleware('business.role:owner,manager');
+            Route::put('table-ordering/domain', [StorefrontController::class, 'updateStorefrontDomain'])->middleware(['business.role:owner,manager', 'premium:public_storefront']);
+            Route::post('table-ordering/domain/verify', [StorefrontController::class, 'verifyStorefrontDomain'])->middleware(['business.role:owner,manager', 'premium:public_storefront']);
             Route::put('table-ordering/settings', [StorefrontController::class, 'updateTableSettings'])->middleware('business.role:owner,manager');
             Route::post('table-ordering/tables/{tableNumber}/rotate-token', [StorefrontController::class, 'rotateTableToken'])->middleware('business.role:owner,manager');
 
@@ -441,18 +442,18 @@ Route::prefix('v1')->group(function () {
             // Live WhatsApp Conversations & Inbox (requires 'inbox' capability)
             Route::middleware('capability:inbox')->group(function () {
                 Route::get('conversations', [ConversationController::class, 'index']);
-                Route::post('conversations/test', [ConversationController::class, 'createTestConversation'])->middleware(['business.role:owner,manager', 'throttle:10,1']);
+                Route::post('conversations/test', [ConversationController::class, 'createTestConversation'])->middleware(['business.role:owner,manager', 'throttle:10,1', 'premium:whatsapp_gateway']);
                 Route::get('conversations/{id}', [ConversationController::class, 'show']);
                 Route::get('conversations/{id}/messages', [ConversationController::class, 'messages']);
                 Route::get('conversations/{id}/messages/search', [ConversationController::class, 'searchMessages']);
                 Route::get('conversations/{id}/search-messages', [ConversationController::class, 'searchMessages']);
                 Route::get('conversations/{id}/messages/{messageId}/context', [ConversationController::class, 'messageContext']);
                 Route::get('conversations/{id}/messages/{messageId}/media', [ConversationController::class, 'showMedia']);
-                Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage'])->middleware('throttle:60,1');
-                Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover'])->middleware('throttle:30,1');
-                Route::post('conversations/{id}/return-to-ai', [ConversationController::class, 'returnToAi'])->middleware('throttle:30,1');
-                Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi'])->middleware('throttle:30,1');
-                Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi'])->middleware('throttle:30,1');
+                Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage'])->middleware(['throttle:60,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/return-to-ai', [ConversationController::class, 'returnToAi'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
                 Route::post('conversations/{id}/read', [ConversationController::class, 'markAsRead']);
                 Route::post('conversations/{id}/unread', [ConversationController::class, 'markAsUnread']);
                 Route::post('conversations/{id}/pin', [ConversationController::class, 'pin']);

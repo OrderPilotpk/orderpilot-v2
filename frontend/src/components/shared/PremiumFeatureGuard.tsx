@@ -5,6 +5,7 @@ import { Button } from '../ui/button';
 import { workspaceApi } from '../../api/workspace.api';
 import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
 import { MONTHLY_LOCK_COPY, isMonthlyAccess, monthlyLockFor } from '../../lib/monthlyShell';
+import { UnlockPlans } from './UnlockPlans';
 import { PREMIUM_FEATURE_LABELS, premiumLockFor, type PremiumFeature, type PremiumLock } from '../../lib/premiumAccess';
 
 const COPY: Record<PremiumLock, string> = {
@@ -57,7 +58,8 @@ export function PremiumLockedScreen({ feature, lock }: { feature: PremiumFeature
         </h2>
         <p className="text-base text-ink">{MONTHLY_LOCK_COPY[reason]}</p>
         {inactive && <Link to="/billing" className="inline-flex min-h-11 items-center rounded-lg bg-accent px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2">Open billing</Link>}
-        {(reason === 'not_in_plan' || reason === 'admin_switch' || reason === 'account_not_operational') && <p className="text-sm text-ink-muted">To ask about this, contact OrderPilot support.</p>}
+        {reason === 'not_in_plan' && <UnlockPlans feature={feature} />}
+        {(reason === 'admin_switch' || reason === 'account_not_operational' || reason === 'not_in_plan') && <p className="text-sm text-ink-muted">To ask about this, contact OrderPilot support.</p>}
         {reason === 'unknown' && (
           <Button variant="outline" disabled={retrying} onClick={retry} className="h-11">
             Try again

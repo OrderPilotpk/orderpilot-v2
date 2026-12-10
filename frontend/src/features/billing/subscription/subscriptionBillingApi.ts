@@ -98,7 +98,24 @@ export interface SubmitSubscriptionPaymentInput {
 export type NoticeLanguage = 'en' | 'ur';
 export interface NoticeLanguageSetting { language: NoticeLanguage; available: NoticeLanguage[] }
 
+/** A published plan that includes a locked feature and everything it needs (Phase 7). Computed by Laravel from the published plans. */
+export interface RecommendedPlan {
+  slug: string; name: string; description: string | null; plan_id: string; plan_version_id: string; is_current: boolean;
+  price: { amount_minor: number; currency: string; interval: string };
+  features: { key: string; label: string }[];
+}
+export interface UpgradeRequest {
+  id: string; feature: string; plan_version_id: string; status: 'pending' | 'handled' | 'declined' | 'withdrawn'; note: string | null; resolution_note: string | null;
+}
+export interface FeatureRecommendations { feature: string; label: string | null; description: string | null; plans: RecommendedPlan[]; pending_request: UpgradeRequest | null }
+
 export const subscriptionBillingApi = {
+  getRecommendations: async (feature: string): Promise<FeatureRecommendations> =>
+    (await apiClient<Envelope<FeatureRecommendations>>(`/billing/subscription/recommendations?feature=${encodeURIComponent(feature)}`)).data,
+  requestUpgrade: async (feature: string, planVersionId: string): Promise<UpgradeRequest> =>
+    (await apiClient<Envelope<UpgradeRequest>>('/billing/subscription/upgrade-requests', { method: 'POST', body: JSON.stringify({ feature, plan_version_id: planVersionId }) })).data,
+  withdrawUpgrade: async (id: string): Promise<UpgradeRequest> =>
+    (await apiClient<Envelope<UpgradeRequest>>(`/billing/subscription/upgrade-requests/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
   getNoticeLanguage: async (): Promise<NoticeLanguageSetting> => (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language')).data,
   setNoticeLanguage: async (language: NoticeLanguage): Promise<NoticeLanguageSetting> =>
     (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language', { method: 'PUT', body: JSON.stringify({ language }) })).data,

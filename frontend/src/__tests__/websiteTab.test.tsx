@@ -63,6 +63,21 @@ describe('Website tab: controls, save, reset and the unsaved warning', () => {
     expect(screen.getByRole('switch', { name: 'Show announcement bar' }).getAttribute('aria-checked')).toBe('true');
   });
 
+  it('never paints the colour box empty before it shows the saved colour (the cause of the intermittent failure above)', async () => {
+    vi.mocked(websiteApi.get).mockResolvedValue(serverState({ accent: '#6b21a8' }) as any);
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => {
+      const el = document.querySelector('[aria-label="Brand colour (hex)"]') as HTMLInputElement | null;
+      if (el) seen.push(el.value);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+    renderPage();
+    await screen.findByLabelText('Brand colour (hex)');
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    observer.disconnect();
+    expect(seen.every((value) => value === '#6b21a8')).toBe(true);
+  });
+
   it('enables Save once something changes and saves the new colour', async () => {
     vi.mocked(websiteApi.get).mockResolvedValue(serverState() as any);
     vi.mocked(websiteApi.save).mockResolvedValue(serverState({ accent: '#1d4ed8' }) as any);

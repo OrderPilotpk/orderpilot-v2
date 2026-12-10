@@ -47,6 +47,12 @@ export function Sidebar() {
   const config = getVerticalConfig(currentWorkspace.vertical);
   const access = useWorkspaceStore(selectCurrentAccess);
   const navLabel = (item: { label: string; href: string }) => billingNavLabel(item.label, item.href, access);
+  // Entries of paid modules (Table & QR, Website) stay visible in their own section; a lock marks the ones the plan does not include.
+  const moduleLock = (href: string, isActive: boolean) => {
+    const feature = PREMIUM_FEATURE_BY_PATH[href];
+    if (!feature || premiumLockFor(feature, currentWorkspace.features, Boolean(currentUser?.is_superadmin), currentWorkspace.entitlements) === null) return null;
+    return <Lock aria-label="Locked" data-testid={`lock-${href.slice(1)}`} className={cn('w-3.5 h-3.5 shrink-0 stroke-[1.75]', sidebarCollapsed && 'lg:hidden', isActive ? 'text-ink-muted' : 'text-ink-subtle')} />;
+  };
   const waConnected = Boolean(currentWorkspace.whatsappConnected);
   const waDotClass = waConnected ? 'bg-success' : 'bg-danger';
   const waStatusTitle = waConnected ? 'WhatsApp connected' : 'WhatsApp disconnected';
@@ -171,6 +177,7 @@ export function Sidebar() {
                                   )}
                                 </span>
                                 <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
+                                {moduleLock(item.href, isActive)}
                               </div>
                               {item.href === '/orders' && unreadOrderCount > 0 && (
                                 <span
@@ -232,6 +239,7 @@ export function Sidebar() {
                                   )}
                                 </span>
                                 <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
+                                {moduleLock(item.href, isActive)}
                               </div>
                               {item.href === '/inbox' && repliedChats > 0 && (
                                 <span
@@ -347,6 +355,7 @@ export function Sidebar() {
                                 )}
                               />
                               <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
+                              {moduleLock(item.href, isActive)}
                             </div>
                           )}
                         </NavLink>

@@ -130,6 +130,12 @@ class WebsiteSettingsService
     public function publicPayload(Business $business): array
     {
         $settings = $this->get($business);
+        // Phase 7: without the website_customization module the page shows the default look. Saved settings are kept untouched and come
+        // back as soon as the module does. A lapsed subscription keeps the saved look (it only pauses ordering).
+        $cause = app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->denialCause($business, 'website_customization');
+        if ($cause !== null && $cause !== 'subscription_inactive') {
+            $settings = $this->defaultsOnly($settings);
+        }
         $service = app(WebsiteBannerService::class);
         $banners = array_map(fn ($b) => $service->urlFor($business, $b['id']), $settings['banners']);
 
@@ -148,6 +154,12 @@ class WebsiteSettingsService
             'banners' => $banners,
             'announcement' => $announcement['enabled'] && $announcement['text'] !== '' ? ['text' => $announcement['text']] : null,
         ];
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function defaultsOnly(array $settings): array
+    {
+        return self::DEFAULTS + $settings;
     }
 
     private function accent(mixed $value): string
