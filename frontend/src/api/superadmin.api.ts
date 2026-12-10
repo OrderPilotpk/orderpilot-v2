@@ -430,19 +430,19 @@ export const superAdminApi = {
   },
 
   // A purge needs a recorded reason; a business with retained financial records is refused (409) and must be closed with anonymiseBusiness.
-  purgeBusiness: async (id: string, reason: string) => {
+  purgeBusiness: async (id: string, reason: string, totpCode?: string) => {
     const res = await apiClient<ApiResponse<{ message: string }>>(
       `/superadmin/businesses/${id}/purge`,
-      { method: 'DELETE', body: JSON.stringify({ reason }) }
+      { method: 'DELETE', body: JSON.stringify({ reason, totp_code: totpCode }) }
     );
     return res.data;
   },
 
   // Close and anonymise: keeps the immutable financial ledger, removes or scrubs personal and operational data.
-  anonymiseBusiness: async (params: { id: string; reason: string; confirmName?: string; dryRun?: boolean }) => {
+  anonymiseBusiness: async (params: { id: string; reason: string; confirmName?: string; dryRun?: boolean; totpCode?: string }) => {
     const res = await apiClient<ApiResponse<Record<string, unknown>>>(
       `/superadmin/businesses/${params.id}/anonymise`,
-      { method: 'POST', body: JSON.stringify({ reason: params.reason, confirm_name: params.confirmName, dry_run: params.dryRun ?? false }) }
+      { method: 'POST', body: JSON.stringify({ reason: params.reason, confirm_name: params.confirmName, dry_run: params.dryRun ?? false, totp_code: params.totpCode }) }
     );
     return res.data;
   },

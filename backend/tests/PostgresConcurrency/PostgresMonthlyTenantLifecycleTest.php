@@ -15,6 +15,7 @@ use App\Models\SubscriptionPlanVersion;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Support\SuperAdminStepUp;
 use Tests\TestCase;
 
 /**
@@ -24,6 +25,7 @@ use Tests\TestCase;
  */
 class PostgresMonthlyTenantLifecycleTest extends TestCase
 {
+    use SuperAdminStepUp;
     private const REASON = 'closure requested by the owner, ticket 4711';
 
     protected function setUp(): void
@@ -57,9 +59,16 @@ class PostgresMonthlyTenantLifecycleTest extends TestCase
         return [$business, $owner, $invoice];
     }
 
+    private ?User $adminUser = null;
+
     private function admin(): User
     {
-        return User::factory()->create(['is_superadmin' => true]);
+        return $this->adminUser ??= $this->withTwoFactor(User::factory()->create(['is_superadmin' => true]));
+    }
+
+    private function code(): string
+    {
+        return $this->freshCode($this->admin());
     }
 
     /** @return array<string, int> */
@@ -96,7 +105,7 @@ class PostgresMonthlyTenantLifecycleTest extends TestCase
         [$business, $owner] = $this->tenant();
         $before = $this->ledger($business);
 
-        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['reason' => self::REASON, 'force' => true])
+        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['totp_code' => $this->code(), 'reason' => self::REASON, 'force' => true])
             ->assertStatus(409)->assertJsonPath('error.code', 'BUSINESS_PURGE_RETAINED_FINANCIAL_RECORDS');
 
         $this->assertNotNull(Business::withTrashed()->find($business->id));
@@ -116,7 +125,7 @@ class PostgresMonthlyTenantLifecycleTest extends TestCase
             ->assertOk()->assertJsonPath('data.dry_run', true);
         $this->assertSame(1, DB::table('messages')->where('business_id', $business->id)->count());
 
-        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/anonymise", ['reason' => self::REASON, 'confirm_name' => $business->name])->assertOk();
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/anonymise", ['totp_code' => $this->code(), 'reason' => self::REASON, 'confirm_name' => $business->name])->assertOk();
 
         $fresh = Business::withTrashed()->find($business->id);
         $this->assertNotNull($fresh->deleted_at);
@@ -131,16 +140,16 @@ class PostgresMonthlyTenantLifecycleTest extends TestCase
         $this->assertSame(1, DB::table('tenant_lifecycle_events')->where('business_id', $business->id)->where('action', 'anonymise')->where('outcome', 'completed')->count());
 
         // idempotent, and a later purge stays refused
-        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/anonymise", ['reason' => self::REASON, 'confirm_name' => 'x'])
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/anonymise", ['totp_code' => $this->code(), 'reason' => self::REASON, 'confirm_name' => 'x'])
             ->assertOk()->assertJsonPath('data.already_anonymised', true);
-        $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['reason' => self::REASON])->assertStatus(409);
+        $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['totp_code' => $this->code(), 'reason' => self::REASON])->assertStatus(409);
     }
 
     public function test_a_tenant_without_financial_records_is_still_purgeable(): void
     {
         $business = Business::create(['name' => 'PG Plain '.uniqid(), 'slug' => 'pg-plain-'.uniqid(), 'type' => 'restaurant', 'currency' => 'PKR', 'timezone' => 'UTC', 'is_active' => true, 'approval_status' => 'approved']);
 
-        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['reason' => self::REASON])->assertOk();
+        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['totp_code' => $this->code(), 'reason' => self::REASON])->assertOk();
 
         $this->assertNull(Business::withTrashed()->find($business->id));
         $this->assertSame(1, DB::table('tenant_lifecycle_events')->where('business_id', $business->id)->where('action', 'purge')->where('outcome', 'completed')->count(), 'the audit row outlives the business');

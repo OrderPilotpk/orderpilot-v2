@@ -17,8 +17,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // SuperAdmin: complimentary feature grants (reason and expiry required; audited; refused while monthly servicing is off).
     Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin/subscription-billing')->group(function () {
         Route::get('businesses/{business}/feature-grants', [SubscriptionFeatureGrantController::class, 'index'])->whereUuid('business');
-        Route::post('businesses/{business}/feature-grants', [SubscriptionFeatureGrantController::class, 'store'])->whereUuid('business')->middleware('throttle:30,1');
-        Route::delete('businesses/{business}/feature-grants/{grant?}', [SubscriptionFeatureGrantController::class, 'destroy'])->whereUuid(['business', 'grant'])->middleware('throttle:30,1');
+        Route::post('businesses/{business}/feature-grants', [SubscriptionFeatureGrantController::class, 'store'])->whereUuid('business')->middleware('throttle:30,1,subscription-lifec-post-businesses-business-featu');
+        Route::delete('businesses/{business}/feature-grants/{grant?}', [SubscriptionFeatureGrantController::class, 'destroy'])->whereUuid(['business', 'grant'])->middleware('throttle:30,1,subscription-lifec-delete-businesses-business-fea');
 
         // Phase 4 SuperAdmin subscription controls (docs/billing/SUBSCRIPTION_ADMIN_API.md). The detail read always works; every mutation needs servicing.
         $gate = EnsureSubscriptionServicingEnabled::class;
@@ -26,12 +26,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::prefix('businesses/{business}/subscription')->whereUuid('business')->group(function () use ($gate, $control) {
             Route::get('/', [$control, 'show']);
             Route::get('plan-change/preview', [$control, 'planChangePreview']);
-            Route::post('/', [$control, 'assign'])->middleware([$gate, 'throttle:30,1']);
-            Route::post('cancel', [$control, 'cancel'])->middleware([$gate, 'throttle:30,1']);
-            Route::post('uncancel', [$control, 'uncancel'])->middleware([$gate, 'throttle:30,1']);
-            Route::post('complimentary', [$control, 'complimentary'])->middleware([$gate, 'throttle:30,1']);
-            Route::post('plan-change', [$control, 'schedulePlanChange'])->middleware([$gate, 'throttle:30,1']);
-            Route::delete('plan-change', [$control, 'cancelPlanChange'])->middleware([$gate, 'throttle:30,1']);
+            Route::post('/', [$control, 'assign'])->middleware([$gate, 'throttle:30,1,subscription-lifec-post']);
+            Route::post('cancel', [$control, 'cancel'])->middleware([$gate, 'throttle:30,1,subscription-lifec-post-cancel']);
+            Route::post('uncancel', [$control, 'uncancel'])->middleware([$gate, 'throttle:30,1,subscription-lifec-post-uncancel']);
+            Route::post('complimentary', [$control, 'complimentary'])->middleware([$gate, 'throttle:30,1,subscription-lifec-post-complimentary']);
+            Route::post('plan-change', [$control, 'schedulePlanChange'])->middleware([$gate, 'throttle:30,1,subscription-lifec-post-plan-change']);
+            Route::delete('plan-change', [$control, 'cancelPlanChange'])->middleware([$gate, 'throttle:30,1,subscription-lifec-delete-plan-change']);
         });
     });
 

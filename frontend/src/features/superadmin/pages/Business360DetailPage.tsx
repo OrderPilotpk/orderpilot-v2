@@ -354,11 +354,11 @@ export function Business360DetailPage() {
     return [];
   }, [apiDetail]);
 
-  const handleDeleteConfirm = async (id: string, reason?: string) => {
+  const handleDeleteConfirm = async (id: string, reason?: string, totpCode?: string) => {
     if (!deleteModalTarget) return;
     try {
       if (deleteModalTarget === 'purge') {
-        await purgeBusiness({ id, reason: reason ?? '' });
+        await purgeBusiness({ id, reason: reason ?? '', totpCode });
       } else {
         await archiveBusiness(id);
       }

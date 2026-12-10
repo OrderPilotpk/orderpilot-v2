@@ -901,7 +901,7 @@ class SuperAdminController extends Controller
         $force = $request->boolean('force');
 
         // P4d: a purge needs a recorded reason, and a business with retained financial records can never be hard-deleted by code.
-        $data = $request->validate(['reason' => 'required|string|min:10|max:500', 'dry_run' => 'sometimes|boolean']);
+        $data = $request->validate(['reason' => 'required|string|min:10|max:500', 'dry_run' => 'sometimes|boolean', 'totp_code' => 'nullable|string|max:32']);
         $retention = app(TenantRetentionService::class);
         $actorId = (string) $request->user()?->id;
         $retained = $retention->retainedRecords((string) $business->id);
@@ -920,6 +920,9 @@ class SuperAdminController extends Controller
 
             return ApiResponse::success(['dry_run' => true, 'would_purge' => true, 'retained_records' => []]);
         }
+        if ($denied = $this->destructiveStepUp($request, $data['totp_code'] ?? null, 'purge', $business, $data['reason'])) {
+            return $denied;
+        }
 
         // DB-005: money must not vanish silently. A wallet with a balance or an active hold needs an explicit force.
         $wallet = Schema::hasTable('business_wallets')
@@ -937,6 +940,8 @@ class SuperAdminController extends Controller
                 ['balance_minor' => $balanceMinor, 'active_holds' => $activeHolds],
             );
         }
+
+        $orphanedHistory = Schema::hasTable('business_commercial_models') ? DB::table('business_commercial_models')->where('business_id', $business->id)->count() : 0;
 
         // Files are removed only after the database transaction has committed, so a rollback never leaves a business
         // whose rows survive but whose files are gone.
@@ -1132,7 +1137,9 @@ class SuperAdminController extends Controller
 
             // CommercialAuditService rows reference the business and are cascade-deleted with it, so the trail of a purge
             // lives in the application log (who, what was left in the wallet, forced or not).
-            $retention->event((string) $id, (string) $name, 'purge', 'completed', $actorId, $data['reason'], ['forced' => $force, 'wallet_balance_minor' => $balanceMinor]);
+            // Commercial-model history is append-only (trigger) and has no foreign key: its rows outlive the purge by design. They are
+            // counted here so the orphans are accounted for in the append-only lifecycle trail instead of silently left behind.
+            $retention->event((string) $id, (string) $name, 'purge', 'completed', $actorId, $data['reason'], ['forced' => $force, 'wallet_balance_minor' => $balanceMinor, 'orphaned_model_history_rows' => $orphanedHistory]);
             Log::warning('Business purged by SuperAdmin', [
                 'business_id' => $id,
                 'business_name' => $name,
@@ -1162,6 +1169,20 @@ class SuperAdminController extends Controller
         }
     }
 
+    /** Fresh TOTP for a destructive tenant action; a refusal is written to the append-only lifecycle trail and returned as the response. */
+    private function destructiveStepUp(Request $request, ?string $code, string $action, Business $business, string $reason): ?JsonResponse
+    {
+        $user = $request->user();
+        $error = app(\App\Services\SuperAdminTwoFactorService::class)->stepUp($user, $code);
+        if ($error === null) {
+            return null;
+        }
+        app(TenantRetentionService::class)->event((string) $business->id, (string) $business->name, $action.'_step_up_refused', 'refused', (string) $user?->id, $reason, ['error' => $error]);
+        $status = $error === 'STEP_UP_LOCKED' ? 429 : 403;
+
+        return ApiResponse::error($error, 'A fresh authenticator code is required for this destructive action (field totp_code).', $status);
+    }
+
     /**
      * Close and anonymise a business (P4d): deactivate, archive, remove or scrub personal and operational data, and keep the
      * immutable financial ledger and invoice/receipt snapshots. This is the only supported way to end a tenant that has
@@ -1174,9 +1195,14 @@ class SuperAdminController extends Controller
             'reason' => 'required|string|min:10|max:500',
             'dry_run' => 'sometimes|boolean',
             'confirm_name' => 'required_unless:dry_run,true,1|nullable|string|max:255',
+            'totp_code' => 'nullable|string|max:32',
         ]);
         $dryRun = $request->boolean('dry_run');
         $retention = app(TenantRetentionService::class);
+
+        if (! $dryRun && ($denied = $this->destructiveStepUp($request, $data['totp_code'] ?? null, 'anonymise', $business, $data['reason']))) {
+            return $denied;
+        }
 
         if (! $dryRun && ! $retention->isAnonymised($business) && trim(mb_strtolower((string) $data['confirm_name'])) !== trim(mb_strtolower((string) $business->name))) {
             return ApiResponse::error('CONFIRMATION_MISMATCH', 'Type the exact business name to confirm.', 422);

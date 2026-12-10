@@ -91,8 +91,10 @@ Body: `reason` (required, 10-500 chars), `dry_run` (optional boolean), `confirm_
 ## 5. Authorisation and audit
 
 - Both endpoints sit behind `auth:sanctum` + `EnsureSuperAdmin` (SuperAdmin flag and a confirmed authenticator while
-  `SUPERADMIN_2FA_REQUIRED` is on). No additional per-action TOTP prompt is implemented: SuperAdmin sessions are short
-  (`SUPERADMIN_TOKEN_HOURS`). Add a step-up code if the owner wants one (open item).
+  `SUPERADMIN_2FA_REQUIRED` is on). Phase 5: every non-dry-run purge and anonymise also needs a **fresh single-use authenticator
+  (or recovery) code** in `totp_code`; the code's TOTP step is recorded so it cannot be replayed. Errors: `TWO_FACTOR_SETUP_REQUIRED`
+  (403, no 2FA on the account), `STEP_UP_REQUIRED`, `STEP_UP_INVALID` (403), `STEP_UP_LOCKED` (429, ten wrong codes in 15 minutes). Each
+  refusal is written to `tenant_lifecycle_events` (`purge_step_up_refused` / `anonymise_step_up_refused`).
 - Audit table `tenant_lifecycle_events` (migration `2026_12_13_000001`): append-only by database trigger (SQLite and PostgreSQL), **no foreign
   key to businesses** so a purge cannot delete its own trail, stores actor, reason, action, outcome and counts, and only a SHA-256 of the
   business name (no personal data). Actions: `anonymise`, `purge`, `purge_refused`, `dry_run_anonymise`, `dry_run_purge`.
@@ -122,8 +124,9 @@ The application ships no command, endpoint, feature flag or environment switch f
 
 - Retention period for monthly financial records (no number is encoded; "retain until the offline procedure runs"). Needs legal input.
 - Whether PAYG ledger tables should join the retained list (today a PAYG tenant can still be purged after the wallet check).
-- Whether a TOTP step-up per destructive action is wanted.
-- Orphaned `business_commercial_models` rows after purging a PAYG tenant (no foreign key); harmless but untidy.
+- Orphaned `business_commercial_models` rows after purging a PAYG tenant (no foreign key). Resolved in Phase 5 without touching the
+  immutability trigger: the rows stay (append-only), and the `purge` lifecycle event records `orphaned_model_history_rows` so they are
+  accounted for. Removing them is part of the offline retention procedure, not of code.
 
 ## 8. How to extend and verify
 
