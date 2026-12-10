@@ -6,7 +6,7 @@ interface DeleteBusinessModalProps {
   mode: 'archive' | 'purge';
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (businessId: string, reason?: string) => Promise<void>;
+  onConfirm: (businessId: string, reason?: string, totpCode?: string) => Promise<void>;
   isLoading?: boolean;
 }
 
@@ -21,6 +21,7 @@ export function DeleteBusinessModal({
   const [typedName, setTypedName] = useState('');
   const [typedPhrase, setTypedPhrase] = useState('');
   const [reason, setReason] = useState('');
+  const [totpCode, setTotpCode] = useState('');
 
   const requiredPhrase = mode === 'purge' ? 'delete permanently' : 'archive';
 
@@ -29,6 +30,7 @@ export function DeleteBusinessModal({
       setTypedName('');
       setTypedPhrase('');
       setReason('');
+      setTotpCode('');
     }
   }, [isOpen]);
 
@@ -38,12 +40,14 @@ export function DeleteBusinessModal({
   const isPhraseValid = typedPhrase.trim().toLowerCase() === requiredPhrase.toLowerCase();
   // A purge is audited: the reason is required (the server refuses fewer than 10 characters).
   const isReasonValid = mode !== 'purge' || reason.trim().length >= 10;
-  const canSubmit = isNameValid && isPhraseValid && isReasonValid && !isLoading;
+  // A purge also needs a fresh authenticator code (or an unused recovery code) typed now; the server refuses without it.
+  const isCodeValid = mode !== 'purge' || totpCode.trim().length >= 6;
+  const canSubmit = isNameValid && isPhraseValid && isReasonValid && isCodeValid && !isLoading;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
-    await onConfirm(business.id, mode === 'purge' ? reason.trim() : undefined);
+    await onConfirm(business.id, mode === 'purge' ? reason.trim() : undefined, mode === 'purge' ? totpCode.trim() : undefined);
     onClose();
   };
 
@@ -148,6 +152,18 @@ export function DeleteBusinessModal({
               <p className="text-[11px] text-ink-muted mt-1">
                 A business that has subscription invoices or payments cannot be purged. Close and anonymise it instead.
               </p>
+              <label htmlFor="purge-totp" className="block text-xs font-semibold text-ink mt-3 mb-1">4. Authenticator code (a fresh code, used once)</label>
+              <input
+                id="purge-totp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                maxLength={32}
+                placeholder="123456"
+                className="w-full px-3 py-2 text-xs border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-danger/20 text-ink"
+              />
             </div>
           )}
 

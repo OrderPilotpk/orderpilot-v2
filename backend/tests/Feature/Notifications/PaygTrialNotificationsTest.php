@@ -585,6 +585,11 @@ class PaygTrialNotificationsTest extends TestCase
 
     public function test_the_completeness_repair_reaches_every_event_even_with_more_than_500(): void
     {
+        // The trial end is a fixed date (setUp), so the clock must be fixed too. Against the wall clock the processor run below ("tomorrow")
+        // eventually lands inside the D-4 window of that fixed date, the detector then records and delivers a real event of its own, and the
+        // repair count is off by that event's deliveries (1200 instead of 1202 from 2026-12-10 09:00 UTC on). Ten days before the trial end
+        // nothing is due, so only the 601 seeded events are in play.
+        Carbon::setTestNow($this->ends->subDays(10));
         config(['commercial_notifications.mode' => 'on']);
         $business = $this->restaurant();
         $seed = $this->recordDraft($business, TrialNoticeDetector::D4);
@@ -605,6 +610,7 @@ class PaygTrialNotificationsTest extends TestCase
         $newest = Event::query()->orderByDesc('created_at')->first();
         $this->assertSame(2, Delivery::query()->where('event_id', $newest->id)->count(), 'the NEWEST event is repaired too');
         $this->assertSame(0, app(PaygNotificationProcessor::class)->run(CarbonImmutable::now()->addDay())['repaired_deliveries'], 'idempotent');
+        Carbon::setTestNow();
     }
 
     // ---- the API follows the current mode (review finding 3) ----------------------------------------------------------------------------------

@@ -256,11 +256,11 @@ export function BusinessesListPage() {
     }
   };
 
-  const handleArchiveConfirm = async (businessId: string, reason?: string) => {
+  const handleArchiveConfirm = async (businessId: string, reason?: string, totpCode?: string) => {
     if (!deleteModalTarget) return;
     try {
       if (deleteModalTarget.mode === 'purge') {
-        await purgeBusiness({ id: businessId, reason: reason ?? '' });
+        await purgeBusiness({ id: businessId, reason: reason ?? '', totpCode });
       } else {
         await archiveBusiness(businessId);
       }

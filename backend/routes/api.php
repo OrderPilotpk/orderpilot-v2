@@ -60,14 +60,14 @@ Route::prefix('v1')->group(function () {
     Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle'])->middleware('throttle:1200,1');
 
     // Brevo's transactional e-mail webhook (bounces, blocks, spam complaints, unsubscribes). Answers 404 until BREVO_WEBHOOK_SECRET is set.
-    Route::match(['get', 'post'], 'email/unsubscribe', [\App\Http\Controllers\Api\V1\EmailPreferenceController::class, 'unsubscribe'])->middleware(['signed', 'throttle:60,1'])->name('email.unsubscribe');
+    Route::match(['get', 'post'], 'email/unsubscribe', [\App\Http\Controllers\Api\V1\EmailPreferenceController::class, 'unsubscribe'])->middleware(['signed', 'throttle:60,1,match-email-unsubscribe'])->name('email.unsubscribe');
     Route::post('webhooks/brevo', [\App\Http\Controllers\Api\V1\BrevoWebhookController::class, 'handle'])->middleware('throttle:600,1');
 
     // Monthly billing Phase 2: the published public plans (read-only; revision ETag; not wired into signup or any site yet).
-    Route::get('public/subscription-plans', [\App\Http\Controllers\Api\V1\PublicSubscriptionPlanController::class, 'index'])->middleware('throttle:60,1');
+    Route::get('public/subscription-plans', [\App\Http\Controllers\Api\V1\PublicSubscriptionPlanController::class, 'index'])->middleware('throttle:60,1,get-public-subscription-plans');
 
     // Monthly onboarding (Phase 4): the public switch the sign-up page reads. false everywhere until the rollout control is turned on.
-    Route::get('public/onboarding-config', [\App\Http\Controllers\Api\V1\MonthlyOnboardingController::class, 'config'])->middleware('throttle:60,1');
+    Route::get('public/onboarding-config', [\App\Http\Controllers\Api\V1\MonthlyOnboardingController::class, 'config'])->middleware('throttle:60,1,get-public-onboarding-config');
 
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
@@ -152,8 +152,8 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/toggle-ai', [SuperAdminController::class, 'toggleBusinessAi']);
             Route::delete('businesses/{id}', [SuperAdminController::class, 'destroyBusiness']);
             Route::post('businesses/{id}/restore', [SuperAdminController::class, 'restoreBusiness']);
-            Route::delete('businesses/{id}/purge', [SuperAdminController::class, 'purgeBusiness'])->middleware('throttle:10,1');
-            Route::post('businesses/{id}/anonymise', [SuperAdminController::class, 'anonymiseBusiness'])->middleware('throttle:10,1');
+            Route::delete('businesses/{id}/purge', [SuperAdminController::class, 'purgeBusiness'])->middleware('throttle:10,1,delete-businesses-id-purge');
+            Route::post('businesses/{id}/anonymise', [SuperAdminController::class, 'anonymiseBusiness'])->middleware('throttle:10,1,post-businesses-id-anonymise');
             Route::post('businesses/{id}/impersonate', [SuperAdminController::class, 'impersonateToken']);
             Route::post('businesses/{id}/whatsapp/disconnect', [SuperAdminController::class, 'disconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);
@@ -180,8 +180,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('invoices', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'index']);
                 Route::get('invoices/{invoice}', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'show'])->whereUuid('invoice');
                 Route::get('invoices/{invoice}/pdf', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'pdf'])->whereUuid('invoice');
-                Route::post('invoices/{invoice}/void', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'void'])->whereUuid('invoice')->middleware('throttle:30,1');
-                Route::post('businesses/{business}/reactivation-invoice', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'reactivation'])->whereUuid('business')->middleware('throttle:30,1');
+                Route::post('invoices/{invoice}/void', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'void'])->whereUuid('invoice')->middleware('throttle:30,1,post-invoices-invoice-void');
+                Route::post('businesses/{business}/reactivation-invoice', [\App\Http\Controllers\Api\V1\SuperAdminSubscriptionInvoiceController::class, 'reactivation'])->whereUuid('business')->middleware('throttle:30,1,post-businesses-business-reactivation-invoice');
             });
 
             // Monthly billing Phase 4: billing-model transitions PAYG <-> monthly (SuperAdmin only; mutations need COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED, reads always work).
@@ -190,11 +190,11 @@ Route::prefix('v1')->group(function () {
                 Route::get('transitions', [$c, 'index']);
                 Route::get('businesses/{business}/readiness', [$c, 'readiness'])->whereUuid('business');
                 Route::get('businesses/{business}/history', [$c, 'history'])->whereUuid('business');
-                Route::post('businesses/{business}/switch', [$c, 'switch'])->whereUuid('business')->middleware('throttle:20,1');
-                Route::post('businesses/{business}/transitions', [$c, 'schedule'])->whereUuid('business')->middleware('throttle:20,1');
-                Route::post('transitions/{transition}/cancel', [$c, 'cancel'])->whereUuid('transition')->middleware('throttle:30,1');
-                Route::post('transitions/{transition}/reschedule', [$c, 'reschedule'])->whereUuid('transition')->middleware('throttle:20,1');
-                Route::post('transitions/{transition}/retry', [$c, 'retry'])->whereUuid('transition')->middleware('throttle:20,1');
+                Route::post('businesses/{business}/switch', [$c, 'switch'])->whereUuid('business')->middleware('throttle:20,1,billing-model-switch');
+                Route::post('businesses/{business}/transitions', [$c, 'schedule'])->whereUuid('business')->middleware('throttle:20,1,post-businesses-business-transitions');
+                Route::post('transitions/{transition}/cancel', [$c, 'cancel'])->whereUuid('transition')->middleware('throttle:30,1,post-transitions-transition-cancel');
+                Route::post('transitions/{transition}/reschedule', [$c, 'reschedule'])->whereUuid('transition')->middleware('throttle:20,1,post-transitions-transition-reschedule');
+                Route::post('transitions/{transition}/retry', [$c, 'retry'])->whereUuid('transition')->middleware('throttle:20,1,post-transitions-transition-retry');
             });
 
             // Commercial Billing is separate from internal AI & Platform Costs.
@@ -202,14 +202,14 @@ Route::prefix('v1')->group(function () {
                 // Monthly billing Phase 2: plan catalog, plans and immutable versions (SuperAdmin; no subscriptions, payments or invoices).
                 Route::get('plan-catalog', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'catalog']);
                 Route::get('subscription-plans', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'index']);
-                Route::post('subscription-plans', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'store'])->middleware('throttle:30,1');
+                Route::post('subscription-plans', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'store'])->middleware('throttle:30,1,post-subscription-plans');
                 Route::get('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'show'])->whereUuid('plan');
-                Route::patch('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'update'])->whereUuid('plan')->middleware('throttle:60,1');
-                Route::delete('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'destroy'])->whereUuid('plan')->middleware('throttle:30,1');
-                Route::put('subscription-plans/{plan}/draft', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'saveDraft'])->whereUuid('plan')->middleware('throttle:60,1');
-                Route::post('subscription-plans/{plan}/publish', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'publish'])->whereUuid('plan')->middleware('throttle:30,1');
-                Route::post('subscription-plans/{plan}/archive', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'archive'])->whereUuid('plan')->middleware('throttle:30,1');
-                Route::post('subscription-plans/{plan}/restore', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'restore'])->whereUuid('plan')->middleware('throttle:30,1');
+                Route::patch('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'update'])->whereUuid('plan')->middleware('throttle:60,1,patch-subscription-plans-plan');
+                Route::delete('subscription-plans/{plan}', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'destroy'])->whereUuid('plan')->middleware('throttle:30,1,delete-subscription-plans-plan');
+                Route::put('subscription-plans/{plan}/draft', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'saveDraft'])->whereUuid('plan')->middleware('throttle:60,1,put-subscription-plans-plan-draft');
+                Route::post('subscription-plans/{plan}/publish', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'publish'])->whereUuid('plan')->middleware('throttle:30,1,post-subscription-plans-plan-publish');
+                Route::post('subscription-plans/{plan}/archive', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'archive'])->whereUuid('plan')->middleware('throttle:30,1,post-subscription-plans-plan-archive');
+                Route::post('subscription-plans/{plan}/restore', [\App\Http\Controllers\Api\V1\SubscriptionPlanAdminController::class, 'restore'])->whereUuid('plan')->middleware('throttle:30,1,post-subscription-plans-plan-restore');
                 Route::get('setup/policy', [CommercialBillingAdminController::class, 'getPlatformPolicy']);
                 Route::patch('setup/policy', [CommercialBillingAdminController::class, 'updatePlatformPolicy']);
                 Route::get('setup/receiving-accounts', [CommercialBillingAdminController::class, 'receivingAccounts']);
@@ -224,14 +224,14 @@ Route::prefix('v1')->group(function () {
                 Route::get('contribution', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'index']);
                 Route::get('contribution/businesses/{business}', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'show'])->whereUuid('business');
                 Route::get('ai-provider-invoices', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'invoices']);
-                Route::post('ai-provider-invoices', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'recordInvoice'])->middleware('throttle:30,1');
+                Route::post('ai-provider-invoices', [\App\Http\Controllers\Api\V1\RestaurantContributionAdminController::class, 'recordInvoice'])->middleware('throttle:30,1,post-ai-provider-invoices');
                 // Phase 5: WhatsApp usage, who Meta bills per number, and Meta rate cards (SuperAdmin only; nothing is charged).
                 Route::get('whatsapp-usage', [WhatsAppUsageAdminController::class, 'index']);
                 Route::get('whatsapp-usage/businesses/{business}', [WhatsAppUsageAdminController::class, 'show'])->whereUuid('business');
                 Route::get('businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner', [WhatsAppUsageAdminController::class, 'owners'])->whereUuid('business');
-                Route::post('businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner', [WhatsAppUsageAdminController::class, 'setOwner'])->whereUuid('business')->middleware('throttle:30,1');
+                Route::post('businesses/{business}/whatsapp-numbers/{phoneNumberId}/billing-owner', [WhatsAppUsageAdminController::class, 'setOwner'])->whereUuid('business')->middleware('throttle:30,1,post-businesses-business-whatsapp-numbers-phonen');
                 Route::get('whatsapp-rates', [WhatsAppUsageAdminController::class, 'rates']);
-                Route::post('whatsapp-rates', [WhatsAppUsageAdminController::class, 'recordRate'])->middleware('throttle:60,1');
+                Route::post('whatsapp-rates', [WhatsAppUsageAdminController::class, 'recordRate'])->middleware('throttle:60,1,whatsapp-rate-record');
                 // Phase 6: read-only entitlements and add-on catalog (no catalog writes or sales are exposed).
                 Route::get('businesses/{business}/entitlements', [EntitlementAdminController::class, 'show'])->whereUuid('business');
                 Route::get('addon-catalog', [EntitlementAdminController::class, 'catalog']);
@@ -243,8 +243,8 @@ Route::prefix('v1')->group(function () {
                 // Phase 7: commercial access lifecycle and finance incidents (SuperAdmin; resolving an incident moves no money).
                 Route::get('businesses/{business}/access-lifecycle', [CommercialAccessAdminController::class, 'show'])->whereUuid('business');
                 Route::get('finance-incidents', [CommercialAccessAdminController::class, 'incidents']);
-                Route::post('finance-incidents/{incident}/acknowledge', [CommercialAccessAdminController::class, 'acknowledge'])->whereUuid('incident')->middleware('throttle:30,1');
-                Route::post('finance-incidents/{incident}/resolve', [CommercialAccessAdminController::class, 'resolve'])->whereUuid('incident')->middleware('throttle:30,1');
+                Route::post('finance-incidents/{incident}/acknowledge', [CommercialAccessAdminController::class, 'acknowledge'])->whereUuid('incident')->middleware('throttle:30,1,post-finance-incidents-incident-acknowledge');
+                Route::post('finance-incidents/{incident}/resolve', [CommercialAccessAdminController::class, 'resolve'])->whereUuid('incident')->middleware('throttle:30,1,post-finance-incidents-incident-resolve');
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
                 Route::get('payments', [CommercialBillingAdminController::class, 'payments']);
@@ -266,7 +266,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}/wallet/transactions', [BusinessWalletAdminController::class, 'transactions']);
                 Route::get('businesses/{business}/wallet/summary', [BusinessWalletAdminController::class, 'summary']);
                 // Full refund of one order's wallet commission (SuperAdmin only, D6).
-                Route::post('businesses/{business}/orders/{order}/commission-refund', [CommercialBillingAdminController::class, 'refundOrderCommission'])->whereUuid('order')->middleware('throttle:30,1');
+                Route::post('businesses/{business}/orders/{order}/commission-refund', [CommercialBillingAdminController::class, 'refundOrderCommission'])->whereUuid('order')->middleware('throttle:30,1,post-businesses-business-orders-order-commission');
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
                 Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
                 Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);
@@ -299,7 +299,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('models/discover', [AiBillingController::class, 'adminDiscoverModels']);
                 Route::patch('models/{model}/default', [AiBillingController::class, 'adminSetDefaultModel']);
                 Route::get('managed-credential', [AiBillingController::class, 'managedCredentialStatus']);
-                Route::post('managed-credential/test', [AiBillingController::class, 'testManagedCredential'])->middleware('throttle:5,1');
+                Route::post('managed-credential/test', [AiBillingController::class, 'testManagedCredential'])->middleware('throttle:5,1,post-managed-credential-test');
                 Route::get('settings/managed-fee', [AiBillingController::class, 'adminFee']);
                 Route::patch('settings/managed-fee', [AiBillingController::class, 'adminFee']);
                 Route::get('fx', [AiBillingController::class, 'adminFx']);
@@ -311,7 +311,7 @@ Route::prefix('v1')->group(function () {
             Route::patch('businesses/{business}/ai/billing', [AiBillingController::class, 'adminUpdateBilling']);
             Route::put('businesses/{business}/ai/credential', [AiBillingController::class, 'adminCredential']);
             Route::delete('businesses/{business}/ai/credential', [AiBillingController::class, 'adminRemoveCredential']);
-            Route::post('businesses/{business}/ai/credential/test', [AiBillingController::class, 'adminVerifyCredential'])->middleware('throttle:5,1');
+            Route::post('businesses/{business}/ai/credential/test', [AiBillingController::class, 'adminVerifyCredential'])->middleware('throttle:5,1,post-businesses-business-ai-credential-test');
             Route::post('businesses/{business}/ai/budget-entries', [AiBillingController::class, 'adminBudget']);
             Route::post('businesses/{business}/ai/statements/{statement}/collections', [AiBillingController::class, 'adminRecordCollection']);
             Route::post('businesses/{business}/ai/statements/{statement}/collections/{collection}/reverse', [AiBillingController::class, 'adminReverseCollection']);
@@ -339,7 +339,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('summary', [\App\Http\Controllers\Api\V1\BillingSummaryController::class, 'show']);
                 Route::get('entitlements', [EntitlementController::class, 'index']);
                 Route::get('addons', [EntitlementController::class, 'addons']);
-                Route::post('addons/{sku}/purchase', [EntitlementController::class, 'purchase'])->middleware(['business.role:owner', 'throttle:10,1']);
+                Route::post('addons/{sku}/purchase', [EntitlementController::class, 'purchase'])->middleware(['business.role:owner', 'throttle:10,1,addon-purchase']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);
                 Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');
@@ -367,7 +367,7 @@ Route::prefix('v1')->group(function () {
                     Route::get('topups', [WalletController::class, 'topUps']);
                     Route::get('topups/{topUp}', [WalletController::class, 'topUp'])->whereUuid('topUp');
                     Route::get('topups/{topUp}/proof', [WalletController::class, 'topUpProof'])->whereUuid('topUp');
-                    Route::post('topups', [WalletController::class, 'submitTopUp'])->middleware(['business.role:owner', 'throttle:20,1']);
+                    Route::post('topups', [WalletController::class, 'submitTopUp'])->middleware(['business.role:owner', 'throttle:20,1,post-topups']);
                 });
             });
 

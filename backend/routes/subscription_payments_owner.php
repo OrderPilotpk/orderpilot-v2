@@ -12,4 +12,4 @@ Route::get('payments', [OwnerSubscriptionPaymentController::class, 'index']);
 Route::get('payments/{payment}', [OwnerSubscriptionPaymentController::class, 'show'])->whereUuid('payment');
 Route::get('payments/{payment}/proof', [OwnerSubscriptionPaymentController::class, 'proof'])->whereUuid('payment');
 Route::post('invoices/{invoice}/payments', [OwnerSubscriptionPaymentController::class, 'submit'])->whereUuid('invoice')
-    ->middleware(['business.role:owner', 'throttle:20,1', EnsureSubscriptionServicingEnabled::class]);
+    ->middleware(['business.role:owner', 'throttle:20,1,owner-submit-subscription-payment', EnsureSubscriptionServicingEnabled::class]);

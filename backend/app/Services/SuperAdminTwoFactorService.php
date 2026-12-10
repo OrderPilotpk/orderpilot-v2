@@ -90,6 +90,34 @@ class SuperAdminTwoFactorService
         return $this->consumeRecoveryCode($user, $code);
     }
 
+    /**
+     * Fresh step-up for a destructive action: a current authenticator code (or an unused recovery code) typed for THIS request.
+     * Codes are single-use (the TOTP step is recorded), so a code captured from login or an earlier action cannot be replayed.
+     * Returns null when proven, otherwise the error code: TWO_FACTOR_SETUP_REQUIRED, STEP_UP_REQUIRED, STEP_UP_INVALID, STEP_UP_LOCKED.
+     */
+    public function stepUp(User $user, ?string $code): ?string
+    {
+        if (! $user->hasTwoFactorEnabled()) {
+            return 'TWO_FACTOR_SETUP_REQUIRED';
+        }
+        if ($code === null || trim($code) === '') {
+            return 'STEP_UP_REQUIRED';
+        }
+        $guessKey = 'superadmin_2fa_guesses:'.$user->id;
+        if (RateLimiter::tooManyAttempts($guessKey, 10)) {
+            return 'STEP_UP_LOCKED';
+        }
+        if (! $this->verifyCode($user, trim($code))) {
+            RateLimiter::hit($guessKey, 900);
+            Log::warning('security.superadmin_step_up_failed', ['user_id' => $user->id]);
+
+            return 'STEP_UP_INVALID';
+        }
+        RateLimiter::clear($guessKey);
+
+        return null;
+    }
+
     private function consumeRecoveryCode(User $user, string $code): bool
     {
         $code = Str::lower(trim($code));
