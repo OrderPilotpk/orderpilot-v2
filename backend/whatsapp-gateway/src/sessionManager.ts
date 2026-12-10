@@ -5,6 +5,7 @@ import makeWASocket, {
   Browsers,
   proto,
   downloadMediaMessage,
+  fetchLatestBaileysVersion,
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import fs from 'fs';
@@ -107,7 +108,17 @@ export class SessionManager {
 
     logger.info({ sessionId }, 'Starting Baileys socket');
 
+    // WhatsApp refuses connections from an out-of-date client version (it closes with 405 and the QR never appears), so ask for the
+    // current one. If that lookup fails the library's built-in version is used, exactly as before.
+    let waVersion: [number, number, number] | undefined;
+    try {
+      waVersion = (await fetchLatestBaileysVersion()).version;
+    } catch (e: any) {
+      logger.warn({ sessionId, err: e?.message }, 'Could not fetch the latest WhatsApp Web version; using the built-in one');
+    }
+
     const socket = makeWASocket({
+      ...(waVersion ? { version: waVersion } : {}),
       auth: state,
       printQRInTerminal: false,
       logger: pinoLoggerShim,
@@ -166,6 +177,7 @@ export class SessionManager {
           sessionRecord.status = 'reconnecting';
           await this.safeDispatch('connection.reconnecting', sessionId, {
             statusCode,
+            reason: (lastDisconnect?.error as Error | undefined)?.message?.slice(0, 160) ?? null,
           });
           // Auto reconnect after short delay
           setTimeout(() => {
