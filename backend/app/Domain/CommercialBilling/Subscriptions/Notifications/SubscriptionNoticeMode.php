@@ -5,9 +5,10 @@ namespace App\Domain\CommercialBilling\Subscriptions\Notifications;
 use App\Models\CommercialNotificationEvent;
 
 /**
- * The monthly notice mode (`commercial_billing.monthly.notices_mode`, independent of the PAYG mode). `off` records nothing,
- * `observe` records only. `on` is accepted but delivery stays DISABLED in this build: no channel is wired and no copy is approved,
- * so a monthly event is always stored with the `observe` generation mode (the PAYG dispatcher only ever picks `on` events).
+ * The monthly notice mode (`commercial_billing.monthly.notices_mode`, independent of the PAYG mode). `off` records nothing, `observe`
+ * records only. `on` additionally needs the e-mail channel switch (`commercial_billing.notices.email_enabled`): without it events are
+ * still stored in the `observe` generation mode, which no sender ever picks. With both on, events are stored for delivery (`on`) and
+ * SubscriptionNoticeDeliveryService may send them, still only for approved copy (SubscriptionNoticeDeliveryGate).
  */
 final class SubscriptionNoticeMode
 {
@@ -23,10 +24,12 @@ final class SubscriptionNoticeMode
         return self::current() === 'off';
     }
 
-    /** The generation_mode stored on a monthly event: never `on` while delivery is disabled. */
+    /** The generation_mode stored on a monthly event: `on` only while delivery is switched on end to end. */
     public static function generationMode(): string
     {
-        return CommercialNotificationEvent::MODE_OBSERVE;
+        return self::deliveryRequested() && (bool) config('commercial_billing.notices.email_enabled')
+            ? CommercialNotificationEvent::MODE_ON
+            : CommercialNotificationEvent::MODE_OBSERVE;
     }
 
     public static function deliveryRequested(): bool

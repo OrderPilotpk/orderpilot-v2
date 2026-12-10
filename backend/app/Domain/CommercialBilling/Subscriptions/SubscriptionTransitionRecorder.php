@@ -39,7 +39,11 @@ class SubscriptionTransitionRecorder
         if ($status->state === SubscriptionState::CANCELLED && $subscription->current_guard !== null) {
             $subscription->forceFill(['current_guard' => null])->save();    // a cancelled subscription is closed: a new one may start later
         }
-        $kind = $this->eventKind($from, $status->state);
+        // A subscription that has never been covered (assigned without a trial, awaiting its first payment) has no period to "end" and
+        // nothing to "reactivate": its start and its first activation are not grace/reactivation events.
+        $everCovered = SubscriptionStatusTransition::query()->where('subscription_id', $subscription->id)->where('sequence', '<', $transition->sequence)
+            ->whereIn('to_state', [SubscriptionState::TRIALING, SubscriptionState::ACTIVE])->exists();
+        $kind = $everCovered || $cause !== 'subscription_started' ? $this->eventKind($from, $status->state, $everCovered) : null;
         if ($kind !== null) {
             $key = "{$kind}:{$subscription->id}:{$transition->sequence}";
             $facts = ['from_state' => $from, 'to_state' => $status->state, 'sequence' => $transition->sequence, 'cause' => $cause, 'grace_ends_at' => $status->graceEndsAt?->toIso8601String()];
@@ -49,13 +53,13 @@ class SubscriptionTransitionRecorder
         return $transition;
     }
 
-    private function eventKind(?string $from, string $to): ?string
+    private function eventKind(?string $from, string $to, bool $everCovered): ?string
     {
         return match (true) {
             $to === SubscriptionState::GRACE => SubscriptionLifecycleEvent::GRACE_STARTED,
             $to === SubscriptionState::EXPIRED => SubscriptionLifecycleEvent::EXPIRED,
             $to === SubscriptionState::CANCELLED => SubscriptionLifecycleEvent::CANCELLED,
-            $to === SubscriptionState::ACTIVE && in_array($from, [SubscriptionState::GRACE, SubscriptionState::EXPIRED], true) => SubscriptionLifecycleEvent::REACTIVATED,
+            $to === SubscriptionState::ACTIVE && $everCovered && in_array($from, [SubscriptionState::GRACE, SubscriptionState::EXPIRED], true) => SubscriptionLifecycleEvent::REACTIVATED,
             default => null,
         };
     }

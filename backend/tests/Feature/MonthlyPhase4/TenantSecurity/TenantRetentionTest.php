@@ -280,6 +280,27 @@ class TenantRetentionTest extends TestCase
         $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$plain->id}/purge", ['reason' => self::REASON, 'dry_run' => true])->assertOk();
     }
 
+    public function test_a_payg_tenant_with_ledger_records_is_protected_exactly_like_a_monthly_one(): void
+    {
+        $payg = $this->makeBusiness();
+        $columns = \Illuminate\Support\Facades\Schema::getColumnListing('wallet_transactions');
+        $row = ['id' => (string) \Illuminate\Support\Str::uuid(), 'business_id' => $payg->id, 'wallet_id' => (string) \Illuminate\Support\Str::uuid(), 'type' => 'topup', 'source_type' => 'topup', 'source_id' => 'x',
+            'amount_minor' => 500000, 'balance_delta_minor' => 500000, 'reserved_delta_minor' => 0, 'balance_after_minor' => 500000, 'reserved_after_minor' => 0, 'currency' => 'PKR', 'revision' => 0, 'idempotency_key' => 'ret-'.uniqid(),
+            'created_at' => now(), 'updated_at' => now()];
+        \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
+        DB::table('wallet_transactions')->insert(array_intersect_key($row, array_flip($columns)) + array_fill_keys(array_diff($columns, array_keys($row), ['id']), null));
+        $service = app(TenantRetentionService::class);
+        $this->assertSame(['wallet_transactions' => 1], $service->retainedRecords($payg->id));
+
+        $this->actingAs($this->admin())->deleteJson("/api/v1/superadmin/businesses/{$payg->id}/purge", ['totp_code' => $this->code(), 'reason' => self::REASON, 'force' => true])
+            ->assertStatus(409)->assertJsonPath('error.code', 'BUSINESS_PURGE_RETAINED_FINANCIAL_RECORDS')->assertJsonPath('error.details.retained_records.wallet_transactions', 1);
+        $this->assertNotNull(Business::withTrashed()->find($payg->id));
+        $this->assertSame(1, DB::table('wallet_transactions')->where('business_id', $payg->id)->count());
+
+        $this->actingAs($this->admin())->postJson("/api/v1/superadmin/businesses/{$payg->id}/anonymise", ['totp_code' => $this->code(), 'reason' => self::REASON, 'confirm_name' => $payg->name])->assertOk();
+        $this->assertSame(1, DB::table('wallet_transactions')->where('business_id', $payg->id)->count(), 'anonymising keeps the PAYG ledger');
+    }
+
     public function test_repeated_wrong_codes_lock_the_step_up(): void
     {
         $business = $this->makeBusiness();

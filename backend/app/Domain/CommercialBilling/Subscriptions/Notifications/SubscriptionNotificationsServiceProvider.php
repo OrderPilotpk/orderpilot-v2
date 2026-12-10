@@ -13,7 +13,7 @@ final class SubscriptionNotificationsServiceProvider extends ServiceProvider
     {
         Event::listen(SubscriptionLifecycleEvent::class, RecordSubscriptionNoticeListener::class);
         if ($this->app->runningInConsole()) {
-            $this->commands([NotifyDueInvoicesCommand::class]);
+            $this->commands([NotifyDueInvoicesCommand::class, SendSubscriptionNoticesCommand::class]);
         }
     }
 }

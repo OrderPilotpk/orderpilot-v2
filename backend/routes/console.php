@@ -141,6 +141,15 @@ Schedule::command('subscriptions:notify-due')
     ->onOneServer()
     ->name('subscriptions-notify-due');
 
+// Monthly billing Phase 6: sends the recorded notices by e-mail. A no-op unless COMMERCIAL_MONTHLY_NOTICES_MODE=on AND
+// COMMERCIAL_MONTHLY_NOTICES_EMAIL_ENABLED=true, and only for copy the owner approved (COMMERCIAL_MONTHLY_NOTICES_APPROVED_COPY).
+Schedule::command('subscriptions:send-notices')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('subscriptions-send-notices');
+
 Schedule::command('bot:alert')
     ->everyFiveMinutes()
     ->timezone(config('app.timezone'))
