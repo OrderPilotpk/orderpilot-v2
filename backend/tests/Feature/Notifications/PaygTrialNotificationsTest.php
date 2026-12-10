@@ -585,11 +585,9 @@ class PaygTrialNotificationsTest extends TestCase
 
     public function test_the_completeness_repair_reaches_every_event_even_with_more_than_500(): void
     {
-        // The trial end is a fixed date (setUp), so the clock must be fixed too. Against the wall clock the processor run below ("tomorrow")
-        // eventually lands inside the D-4 window of that fixed date, the detector then records and delivers a real event of its own, and the
-        // repair count is off by that event's deliveries (1200 instead of 1202 from 2026-12-10 09:00 UTC on). Ten days before the trial end
-        // nothing is due, so only the 601 seeded events are in play.
-        Carbon::setTestNow($this->ends->subDays(10));
+        // The trial end is a fixed date, so the clock is fixed too: the run below (one day on) must fall BEFORE the D-4 window, or the
+        // detector records the seed event itself and the repair count drops by its two rows (this started failing once the real date got there).
+        Carbon::setTestNow($this->ends->subDays(8));
         config(['commercial_notifications.mode' => 'on']);
         $business = $this->restaurant();
         $seed = $this->recordDraft($business, TrialNoticeDetector::D4);
