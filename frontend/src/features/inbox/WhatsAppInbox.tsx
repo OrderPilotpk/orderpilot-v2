@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -1389,6 +1390,7 @@ export function WhatsAppInbox() {
         )}
         data-testid="inbox-list"
       >
+        <div className="max-h-72 overflow-y-auto empty:hidden"><ModuleLockNotice feature="whatsapp_gateway" /></div>
         <div className="space-y-3 border-b border-line p-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-baseline gap-2 text-lg font-semibold text-ink">

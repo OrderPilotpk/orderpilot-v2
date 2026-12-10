@@ -5,6 +5,7 @@ namespace Tests\Feature\MonthlyPhase7;
 use App\Models\BusinessMember;
 use App\Models\SubscriptionUpgradeRequest;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\MonthlyPhase3\Lifecycle\LifecycleFixtures;
 use Tests\TestCase;
@@ -49,7 +50,8 @@ class UpgradeRequestTest extends TestCase
         $business = $this->monthlyBusiness(null, null, 'UTC');
         $owner = User::factory()->create(['email_verified_at' => now()]);
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
-        $this->startSubscription($business, $plans['whatsapp']);
+        $subscription = $this->startSubscription($business, $plans['whatsapp']);
+        app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionService::class)->grantComplimentary($subscription->id, 1, 'fixture coverage', $this->actor(), null, CarbonImmutable::now());   // a covered period: a plan change needs a renewal boundary
 
         return [$business, $owner, $plans];
     }
@@ -92,13 +94,44 @@ class UpgradeRequestTest extends TestCase
         $this->assertSame(1, SubscriptionUpgradeRequest::count());
 
         $admin = User::factory()->create(['is_superadmin' => true, 'email_verified_at' => now()]);
-        $list = $this->actingAs($admin)->getJson('/api/v1/superadmin/subscription-billing/upgrade-requests')->assertOk();
-        $this->assertSame('QR and Web', $list->json('data.0.requested_plan_name'));
-        $this->actingAs($admin)->postJson('/api/v1/superadmin/subscription-billing/upgrade-requests/'.$first->json('data.id').'/resolve', ['decision' => 'handled'])->assertStatus(422);   // a note is required
-        $this->actingAs($admin)->postJson('/api/v1/superadmin/subscription-billing/upgrade-requests/'.$first->json('data.id').'/resolve', ['decision' => 'handled', 'note' => 'Scheduled for the next renewal'])->assertOk();
-        $this->actingAs($admin)->postJson('/api/v1/superadmin/subscription-billing/upgrade-requests/'.$first->json('data.id').'/resolve', ['decision' => 'declined', 'note' => 'again'])->assertStatus(409);
+        $id = $first->json('data.id');
+        $base = '/api/v1/superadmin/subscription-billing/upgrade-requests';
+        $list = $this->actingAs($admin)->getJson($base)->assertOk();
+        $this->assertSame('QR and Web', $list->json('data.0.requested_plan.name'));
+        $this->assertSame('WhatsApp', $list->json('data.0.current_plan.name'));
+        $this->assertSame(100000, $list->json('data.0.price_delta_minor'));
+        $this->assertSame($business->name, $list->json('data.0.restaurant.name'));
+        $this->assertFalse($list->json('data.0.activated'));
 
-        $this->assertSame($before, [\DB::table('subscription_invoices')->count(), \DB::table('subscription_payments')->count(), \DB::table('subscription_periods')->count(), \DB::table('business_subscriptions')->value('plan_version_id')]);
+        $this->actingAs($admin)->postJson("$base/$id/approve", [])->assertStatus(422);   // a note is required
+        $this->assertSame($before, $this->money($plans), 'a request, and a refused decision, change nothing');
+        $this->actingAs($admin)->postJson("$base/$id/approve", ['note' => 'Agreed with the owner'])->assertOk()->assertJsonPath('data.status', 'approved');
+        $this->actingAs($admin)->postJson("$base/$id/reject", ['note' => 'again'])->assertStatus(409);
+
+        // approving SCHEDULED the existing plan change; the plan itself has not switched, and no invoice, payment or period was touched
+        $sub = \App\Models\BusinessSubscription::query()->where('business_id', $business->id)->first();
+        $this->assertSame($plans['qrweb']->id, $sub->scheduled_plan_version_id);
+        $this->assertSame($plans['whatsapp']->id, $sub->plan_version_id);
+        $after = $this->actingAs($admin)->getJson("$base?status=approved")->assertOk();
+        $this->assertNotNull($after->json('data.0.scheduled_effective_start'));
+        $this->assertNotNull($after->json('data.0.subscription_scheduled_for'));
+        $this->assertFalse($after->json('data.0.activated'));
+        $this->assertSame([\DB::table('subscription_invoices')->count(), \DB::table('subscription_payments')->count(), \DB::table('subscription_periods')->count()], array_slice($before, 0, 3));
+    }
+
+    public function test_rejecting_records_why_and_schedules_nothing(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+        $id = $this->asOwner($owner, $business, 'POST', 'upgrade-requests', ['feature' => 'website_customization', 'plan_version_id' => $plans['premium']->id])->json('data.id');
+        $admin = User::factory()->create(['is_superadmin' => true, 'email_verified_at' => now()]);
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/subscription-billing/upgrade-requests/$id/reject", ['note' => 'Not this plan'])->assertOk()->assertJsonPath('data.status', 'declined');
+        $this->assertNull(\App\Models\BusinessSubscription::query()->where('business_id', $business->id)->value('scheduled_plan_version_id'));
+        $this->assertSame('Not this plan', $this->asOwner($owner, $business, 'GET', 'upgrade-requests')->json('data.0.resolution_note'));
+    }
+
+    private function money($plans): array
+    {
+        return [\DB::table('subscription_invoices')->count(), \DB::table('subscription_payments')->count(), \DB::table('subscription_periods')->count(), \DB::table('business_subscriptions')->value('plan_version_id')];
     }
 
     public function test_it_is_owner_only_tenant_scoped_servicing_gated_and_not_for_payg(): void

@@ -5,7 +5,9 @@ Date: 2026-12-10. Every rollout control stays off; nothing is merged, deployed o
 ## Modules and dependencies (`FeatureCatalog`)
 | Module (key) | Depends on | Plan choice |
 |---|---|---|
-| WhatsApp AI assistant (`ai_bot`) | WhatsApp connection, menu (both always on) | yes |
+| **WhatsApp connection** (`meta_cloud_api`, now a choice) | none | yes |
+| **WhatsApp inbox** (`whatsapp_gateway`, now a choice) | `meta_cloud_api` | yes |
+| WhatsApp AI assistant (`ai_bot`) | connection, inbox, menu | yes |
 | WhatsApp AI ordering (`order_placement`) | `ai_bot` | yes |
 | Knowledge and FAQs (`knowledge_faqs`), Menu flyers | `ai_bot` / menu | yes |
 | **Public restaurant page** (`public_storefront`, new) | menu | yes |
@@ -13,7 +15,7 @@ Date: 2026-12-10. Every rollout control stays off; nothing is merged, deployed o
 | Online ordering (`web_ordering`) | `public_storefront` (was: menu) | yes |
 | Table QR ordering (`table_ordering`) | `public_storefront` (was: menu) | yes |
 
-Always on for every monthly plan, whatever the package: the menu, the shared WhatsApp inbox, the WhatsApp connection, billing, orders and their history.
+Always on for every monthly plan, whatever the package: the menu, billing, orders and their history. The WhatsApp connection and inbox are now plan choices, so a completely WhatsApp-free QR + Web package exists. A version published before this change that lists any WhatsApp feature keeps both (implied); switching the connection off takes the inbox and AI with it (`FEATURE_DEPENDENCY_UNMET`). Stored conversations and connection state stay readable; sending, taking over and connecting are refused (`premium:whatsapp_gateway`, `meta_cloud_api` checks in the controllers).
 
 The Plan Builder refuses a package whose choices miss a dependency (`PLAN_FEATURE_DEPENDENCY_MISSING`), so a customer can never buy half a module. Arbitrary packages work: WhatsApp only, QR + Web only, premium, or any custom mix (for example a branded menu page with no ordering).
 
@@ -38,13 +40,11 @@ A refusal is 403 `FEATURE_NOT_ENTITLED` (code unchanged) with `error.details.cau
 Table & QR and Website stay in the sidebar and in the mobile bottom bar / More sheet with a lock when not entitled. The locked screen lists the benefits, then the published plans that include the feature and everything it needs (read live from the published plans, cheapest first, so a newly published package appears by itself). A restaurant that has not been told anything (older server, PAYG) is never locked out of these two tabs.
 
 ## Upgrade requests (no new approval or renewal policy)
-`GET billing/subscription/recommendations?feature=`, `POST/GET/DELETE billing/subscription/upgrade-requests` (owner asks, manager reads), SuperAdmin `GET/POST superadmin/subscription-billing/upgrade-requests[/{id}/resolve]`. A request is only a record: it changes no money and no access. The SuperAdmin makes the move with the existing scheduled plan change (effective at the next renewal, price and consent as usual). Mutations are servicing-gated like every other money-adjacent action; one pending request per feature.
+`GET billing/subscription/recommendations?feature=`, `POST/GET/DELETE billing/subscription/upgrade-requests` (owner asks, manager reads), SuperAdmin `GET/POST superadmin/subscription-billing/upgrade-requests[/{id}/resolve]`. A request alone changes nothing. In Finance > Subscription Payments > Upgrade requests a SuperAdmin sees the pending queue (restaurant, current and requested plan, price difference), approves (this calls the EXISTING scheduled plan change: first renewal boundary after the notice period, price difference confirmed, lock version checked) or rejects with a reason, and later sees whether the change is scheduled or active. Mutations are servicing-gated like every other money-adjacent action; one pending request per feature.
 
 ## Flaky `websiteTab` test: confirmed real defect, fixed
 Cause: the colour text box was initialised to `''` and filled by an effect after the first paint, so the page briefly showed an empty colour field. The test (and a fast user) could read it in that window. Reproduced deterministically by recording every DOM state of the field (`['', '#6b21a8']`). Fix: the box shows the draft colour directly and keeps typed text separately. Regression test added.
 
 ## Remaining gaps
-- No SuperAdmin screen for upgrade requests yet (API only); decide and schedule through the existing plan-change dialog.
-- WhatsApp is split into AI, ordering, knowledge and flyers; the shared inbox and connection are intentionally not sellable separately.
 - Public plan descriptions on the marketing site list the new modules only after the website repo branch is pushed and deployed.
 - The earlier owner decisions and production gates are unchanged (see RELEASE_CHECKLIST_MONTHLY_BILLING.md).

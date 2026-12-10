@@ -113,8 +113,9 @@ class ResolverPrecedenceTest extends TestCase
     public function test_mandatory_features_stay_open_after_expiry_but_never_for_a_suspended_account(): void
     {
         $b = $this->subscribed('expired', ['ai_bot']);
-        foreach (['catalog_sync', 'whatsapp_gateway', 'meta_cloud_api'] as $feature) {
-            $this->assertTrue($this->e($b, $feature)->allowed(), $feature);
+        $this->assertTrue($this->e($b, 'catalog_sync')->allowed(), 'the menu is the one mandatory foundation');
+        foreach (['whatsapp_gateway', 'meta_cloud_api'] as $feature) {   // Phase 7: choices of a plan, so an expired plan loses them (history stays readable)
+            $this->assertSame('SUBSCRIPTION_INACTIVE', $this->e($b, $feature)->reasonCode, $feature);
         }
         $b->forceFill(['is_active' => false])->save();
         foreach (['catalog_sync', 'whatsapp_gateway', 'meta_cloud_api', 'ai_bot'] as $feature) {

@@ -239,6 +239,7 @@ export function Sidebar() {
                                   )}
                                 </span>
                                 <span className={cn(sidebarCollapsed && 'lg:sr-only')}>{navLabel(item)}</span>
+                                {moduleLock(item.href, isActive)}
                               </div>
                               {item.href === '/inbox' && repliedChats > 0 && (
                                 <span

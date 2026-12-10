@@ -1,7 +1,12 @@
 import type { FeatureEntitlement } from '../types';
 
 /** Features the dashboard can show as visible-but-locked. Knowledge and Analytics are core features of a prepaid restaurant. */
-export type PremiumFeature = 'analytics' | 'knowledge_faqs' | 'broadcast' | 'table_ordering' | 'website_customization';
+export type PremiumFeature =
+  | 'analytics' | 'knowledge_faqs' | 'broadcast' | 'table_ordering' | 'website_customization'
+  | 'whatsapp_gateway' | 'meta_cloud_api' | 'ai_bot' | 'order_placement' | 'menu_flyer_processing' | 'public_storefront' | 'web_ordering';
+
+/** Modules a restaurant may simply not have been told about (older server, PAYG): never locked on silence; the server enforces them either way. */
+const UNREPORTED_IS_OPEN: PremiumFeature[] = ['table_ordering', 'website_customization', 'whatsapp_gateway', 'meta_cloud_api', 'ai_bot', 'order_placement', 'menu_flyer_processing', 'public_storefront', 'web_ordering'];
 
 /**
  * Why a premium feature is locked (presentation only; the backend is the authority):
@@ -20,6 +25,13 @@ export const PREMIUM_FEATURE_LABELS: Record<PremiumFeature, string> = {
   broadcast: 'Broadcast',
   table_ordering: 'Table & QR',
   website_customization: 'Website',
+  whatsapp_gateway: 'WhatsApp inbox',
+  meta_cloud_api: 'WhatsApp connection',
+  ai_bot: 'WhatsApp AI assistant',
+  order_placement: 'WhatsApp AI ordering',
+  menu_flyer_processing: 'Menu flyers',
+  public_storefront: 'Public restaurant page',
+  web_ordering: 'Online ordering',
 };
 
 /** What the feature gives the restaurant, shown on its locked screen (the plan prices and names come from the published plans). */
@@ -27,6 +39,13 @@ export const PREMIUM_FEATURE_BENEFITS: Partial<Record<PremiumFeature, string[]>>
   table_ordering: ['Guests scan a QR code at the table and order from their phone', 'Each table has its own printable QR code', 'Table orders reach the kitchen like every other order'],
   website_customization: ['Your colours and fonts on your public page', 'Banners that show your best dishes and offers', 'An announcement bar for opening hours or deals'],
   analytics: ['Sales and order reports', 'Customer and item insights'],
+  whatsapp_gateway: ['One shared inbox for every customer chat', 'Your team can take over a chat and reply', 'Chat history stays with your restaurant'],
+  meta_cloud_api: ['The official WhatsApp Business connection', 'Messages go out and come in from your own number'],
+  ai_bot: ['The assistant answers customers on WhatsApp, day and night', 'It knows your menu, prices and opening hours'],
+  order_placement: ['Customers place complete orders in a WhatsApp chat', 'Orders reach the kitchen like every other order'],
+  menu_flyer_processing: ['Upload your menu flyers and send them to customers', 'No retyping: the menu stays the one source'],
+  public_storefront: ['A public page with your menu that anyone can open', 'The base for online ordering, Table QR and your own look'],
+  web_ordering: ['Customers order from your restaurant page, pickup or delivery', 'Orders arrive in the same dashboard'],
   knowledge_faqs: ['The assistant answers from your own documents and FAQs'],
 };
 
@@ -37,6 +56,7 @@ export const PREMIUM_FEATURE_BY_PATH: Record<string, PremiumFeature> = {
   '/broadcast': 'broadcast',
   '/tables': 'table_ordering',
   '/website': 'website_customization',
+  '/inbox': 'whatsapp_gateway',
 };
 
 /**
@@ -64,7 +84,7 @@ export function premiumLockFor(
   }
 
   const flag = features?.[feature];
-  // Table & QR and Website are never hidden because a restaurant has not been told yet: the server enforces them either way.
-  if (flag === undefined) return feature === 'table_ordering' || feature === 'website_customization' ? null : 'unknown';
+  // The commercial modules are never hidden because a restaurant has not been told yet: the server enforces them either way.
+  if (flag === undefined) return UNREPORTED_IS_OPEN.includes(feature) ? null : 'unknown';
   return flag ? null : 'not_entitled';
 }

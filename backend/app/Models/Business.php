@@ -344,7 +344,7 @@ class Business extends Model
 
         // The online ordering page was never plan-gated for weekly restaurants: it stays open to them (Phase 2 adds the key).
         // Phase 7: the public page and its customization were never plan-gated for weekly restaurants either.
-        if (in_array($featureKey, ['web_ordering', 'public_storefront', 'website_customization'], true)) {
+        if (in_array($featureKey, ['web_ordering', 'public_storefront', 'website_customization', 'whatsapp_gateway'], true)) {
             return true;
         }
 

@@ -442,18 +442,18 @@ Route::prefix('v1')->group(function () {
             // Live WhatsApp Conversations & Inbox (requires 'inbox' capability)
             Route::middleware('capability:inbox')->group(function () {
                 Route::get('conversations', [ConversationController::class, 'index']);
-                Route::post('conversations/test', [ConversationController::class, 'createTestConversation'])->middleware(['business.role:owner,manager', 'throttle:10,1']);
+                Route::post('conversations/test', [ConversationController::class, 'createTestConversation'])->middleware(['business.role:owner,manager', 'throttle:10,1', 'premium:whatsapp_gateway']);
                 Route::get('conversations/{id}', [ConversationController::class, 'show']);
                 Route::get('conversations/{id}/messages', [ConversationController::class, 'messages']);
                 Route::get('conversations/{id}/messages/search', [ConversationController::class, 'searchMessages']);
                 Route::get('conversations/{id}/search-messages', [ConversationController::class, 'searchMessages']);
                 Route::get('conversations/{id}/messages/{messageId}/context', [ConversationController::class, 'messageContext']);
                 Route::get('conversations/{id}/messages/{messageId}/media', [ConversationController::class, 'showMedia']);
-                Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage'])->middleware('throttle:60,1');
-                Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover'])->middleware('throttle:30,1');
-                Route::post('conversations/{id}/return-to-ai', [ConversationController::class, 'returnToAi'])->middleware('throttle:30,1');
-                Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi'])->middleware('throttle:30,1');
-                Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi'])->middleware('throttle:30,1');
+                Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage'])->middleware(['throttle:60,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/return-to-ai', [ConversationController::class, 'returnToAi'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
+                Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi'])->middleware(['throttle:30,1', 'premium:whatsapp_gateway']);
                 Route::post('conversations/{id}/read', [ConversationController::class, 'markAsRead']);
                 Route::post('conversations/{id}/unread', [ConversationController::class, 'markAsUnread']);
                 Route::post('conversations/{id}/pin', [ConversationController::class, 'pin']);

@@ -87,7 +87,7 @@ class FeatureGrantTest extends TestCase
 
     public function test_dependencies_must_be_entitled(): void
     {
-        $b = $this->subscribed('active', ['web_ordering']);                                                  // no ai_bot in the plan
+        $b = $this->subscribed('active', ['web_ordering', 'meta_cloud_api', 'whatsapp_gateway']);                // no ai_bot in the plan
         $this->grant($b, 'order_placement');                                                                 // order_placement depends on ai_bot
         $this->assertFalse($this->e($b, 'order_placement')->allowed());
         $this->grant($b, 'ai_bot');                                                                          // now the dependency is entitled by a grant

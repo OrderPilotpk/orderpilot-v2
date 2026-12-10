@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { createPortal } from 'react-dom';
 import { Navigate, UNSAFE_DataRouterContext, useBlocker } from 'react-router-dom';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -172,6 +173,7 @@ function WebsitePageContent() {
   return (
     <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
       {inDataRouter ? <LeaveGuard when={website.dirty} /> : null}
+      <div className="mb-4 space-y-3 empty:hidden"><ModuleLockNotice feature="public_storefront" /><ModuleLockNotice feature="web_ordering" /></div>
 
       {isDesktop && actionsSlot ? (
         createPortal(actions, actionsSlot)

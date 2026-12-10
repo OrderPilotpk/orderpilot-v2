@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -2046,6 +2047,8 @@ export function SettingsPage() {
                   <Switch aria-label="WhatsApp assistant on" checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
                 </div>
 
+                <ModuleLockNotice feature="ai_bot" />
+                <ModuleLockNotice feature="order_placement" />
                 <AiUsageIndicator />
 
                 <div className="flex items-center justify-between gap-4 pt-3 border-t border-line">

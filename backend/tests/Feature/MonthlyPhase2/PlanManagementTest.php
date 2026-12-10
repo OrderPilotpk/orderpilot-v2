@@ -133,7 +133,7 @@ class PlanManagementTest extends TestCase
             $r->json('error.details.missing'),
         );
 
-        $ok = $this->makePlan('deps-ok', ['features' => ['order_placement', 'knowledge_faqs', 'ai_bot', 'web_ordering', 'public_storefront']]);
+        $ok = $this->makePlan('deps-ok', ['features' => ['order_placement', 'knowledge_faqs', 'ai_bot', 'meta_cloud_api', 'whatsapp_gateway', 'web_ordering', 'public_storefront']]);
         $this->publish($ok)->assertOk();
         $listed = collect($this->getJson('/api/v1/public/subscription-plans')->json('data.plans.0.features'))->pluck('key')->all();
         foreach (['ai_bot', 'knowledge_faqs', 'order_placement', 'web_ordering', 'catalog_sync', 'meta_cloud_api'] as $key) {
@@ -146,7 +146,7 @@ class PlanManagementTest extends TestCase
 
     public function test_always_included_features_are_normalised_out_of_the_stored_draft(): void
     {
-        $plan = $this->makePlan('norm', ['features' => ['catalog_sync', 'whatsapp_gateway', 'voice_ordering']]);
+        $plan = $this->makePlan('norm', ['features' => ['catalog_sync', 'voice_ordering']]);
         $this->assertSame([], $plan['draft_version']['features'], 'mandatory and included features are never stored as choices');
     }
 

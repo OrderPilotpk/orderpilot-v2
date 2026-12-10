@@ -23,11 +23,11 @@ class ModularPackagesTest extends TestCase
 {
     use EnforcementFixtures, RefreshDatabase;
 
-    private const WHATSAPP_ONLY = ['ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing'];
+    private const WHATSAPP_ONLY = ['meta_cloud_api', 'whatsapp_gateway', 'ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing'];
 
     private const QR_WEB = ['public_storefront', 'web_ordering', 'table_ordering', 'website_customization'];
 
-    private const PREMIUM = ['ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing', 'analytics', 'public_storefront', 'web_ordering', 'table_ordering', 'website_customization'];
+    private const PREMIUM = ['meta_cloud_api', 'whatsapp_gateway', 'ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing', 'analytics', 'public_storefront', 'web_ordering', 'table_ordering', 'website_customization'];
 
     private const CUSTOM = ['public_storefront', 'website_customization'];   // a branded menu page, no ordering of any kind
 
@@ -40,24 +40,65 @@ class ModularPackagesTest extends TestCase
         return ['on' => array_values(array_filter($keys, fn ($k) => $resolver->allows($b, $k))), 'off' => array_values(array_filter($keys, fn ($k) => ! $resolver->allows($b, $k)))];
     }
 
-    public function test_the_three_package_shapes_and_a_custom_one_open_exactly_their_modules(): void
+    public function test_the_four_package_shapes_open_exactly_their_modules(): void
     {
-        $shared = ['catalog_sync', 'whatsapp_gateway', 'meta_cloud_api'];   // essential shared features never depend on a package
+        $everything = ['ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing', 'analytics', 'public_storefront', 'web_ordering', 'table_ordering', 'website_customization', 'whatsapp_gateway', 'meta_cloud_api'];
+        $whatsapp = ['whatsapp_gateway', 'meta_cloud_api', 'ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing'];
+        $page = ['public_storefront', 'web_ordering', 'table_ordering', 'website_customization'];
 
+        // WhatsApp only: the connection, inbox, AI, ordering, knowledge and flyers; no public page of any kind. The menu is always there.
         $wa = $this->allowedModules($this->restaurant('monthly', self::WHATSAPP_ONLY));
-        $this->assertEqualsCanonicalizing(['ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing', ...$shared], $wa['on']);
-        $this->assertEqualsCanonicalizing(['analytics', 'public_storefront', 'web_ordering', 'table_ordering', 'website_customization'], $wa['off']);
+        $this->assertEqualsCanonicalizing([...$whatsapp, 'catalog_sync'], $wa['on']);
+        $this->assertEqualsCanonicalizing(['analytics', ...$page], $wa['off']);
 
+        // QR + Web with NO WhatsApp at all: no connection, no inbox, no AI.
         $qr = $this->allowedModules($this->restaurant('monthly', self::QR_WEB));
-        $this->assertEqualsCanonicalizing(['public_storefront', 'web_ordering', 'table_ordering', 'website_customization', ...$shared], $qr['on']);
-        $this->assertEqualsCanonicalizing(['ai_bot', 'order_placement', 'knowledge_faqs', 'menu_flyer_processing', 'analytics'], $qr['off']);
+        $this->assertEqualsCanonicalizing([...$page, 'catalog_sync'], $qr['on']);
+        $this->assertEqualsCanonicalizing(['analytics', ...$whatsapp], $qr['off']);
 
+        // Premium: everything.
         $premium = $this->allowedModules($this->restaurant('monthly', self::PREMIUM));
         $this->assertSame([], $premium['off']);
+        $this->assertEqualsCanonicalizing([...$everything, 'catalog_sync'], $premium['on']);
 
+        // Branded menu only: the page and its look, no ordering of any kind, no WhatsApp.
         $custom = $this->allowedModules($this->restaurant('monthly', self::CUSTOM));
-        $this->assertEqualsCanonicalizing(['public_storefront', 'website_customization', ...$shared], $custom['on']);
+        $this->assertEqualsCanonicalizing(['public_storefront', 'website_customization', 'catalog_sync'], $custom['on']);
         $this->assertContains('web_ordering', $custom['off']);
+        $this->assertContains('whatsapp_gateway', $custom['off']);
+    }
+
+    public function test_the_whatsapp_foundation_carries_everything_that_runs_on_it(): void
+    {
+        // A plan that lists the AI but not the connection or inbox gets no AI (and a plan version published before they were choices keeps them).
+        $b = $this->restaurant('monthly', ['ai_bot']);
+        $resolver = app(EntitlementResolver::class);
+        $this->assertTrue($resolver->allows($b, 'meta_cloud_api') && $resolver->allows($b, 'whatsapp_gateway'), 'implied for a version that lists any WhatsApp feature');
+
+        // OrderPilot switching the connection off takes the AI and the inbox with it, in a plan that lists them.
+        $b = $this->restaurant('monthly', self::WHATSAPP_ONLY);
+        $b->forceFill(['metadata' => array_merge($b->metadata ?? [], ['feature_overrides' => ['meta_cloud_api' => ['enabled' => false, 'reason' => 'test']]])])->save();
+        $resolver = app(EntitlementResolver::class);
+        $this->assertFalse($resolver->allows($b->fresh(), 'meta_cloud_api'));
+        $this->assertFalse($resolver->allows($b->fresh(), 'whatsapp_gateway'));
+        $this->assertFalse($resolver->allows($b->fresh(), 'ai_bot'));
+        $this->assertSame('FEATURE_DEPENDENCY_UNMET', $resolver->resolve($b->fresh(), 'ai_bot')->reasonCode);
+    }
+
+    public function test_a_whatsapp_free_plan_refuses_inbox_actions_and_keeps_history_readable(): void
+    {
+        $qr = $this->restaurant('monthly', self::QR_WEB);
+        $u = $this->owner($qr);
+        $this->asOwner($u, $qr, 'GET', 'conversations')->assertOk();   // stored conversations stay readable
+        $this->asOwner($u, $qr, 'POST', 'conversations/'.\Illuminate\Support\Str::uuid().'/messages', ['body' => 'hi'])->assertStatus(403)->assertJsonPath('error.details.cause', 'not_in_plan')->assertJsonPath('error.details.feature', 'whatsapp_gateway');
+        $this->asOwner($u, $qr, 'POST', 'conversations/'.\Illuminate\Support\Str::uuid().'/takeover')->assertStatus(403);
+        $this->asOwner($u, $qr, 'POST', 'conversations/'.\Illuminate\Support\Str::uuid().'/resume-ai')->assertStatus(403);
+        $this->asOwner($u, $qr, 'POST', 'whatsapp/meta-connect', ['access_token' => 'x', 'phone_number_id' => '1', 'waba_id' => '1'])->assertStatus(403)->assertJsonPath('error.code', 'FEATURE_DISABLED');   // no connection either
+        $this->asOwner($u, $qr, 'GET', 'whatsapp/connection')->assertOk();   // the stored connection state stays readable
+
+        \Tests\Support\FakePlanEntitlementSource::bind(self::WHATSAPP_ONLY);
+        $wa = $this->restaurant('monthly', self::WHATSAPP_ONLY);
+        $this->asOwner($this->owner($wa), $wa, 'POST', 'conversations/'.\Illuminate\Support\Str::uuid().'/takeover')->assertStatus(404);   // allowed through; this conversation simply does not exist
     }
 
     public function test_a_plan_published_before_the_public_page_became_a_module_keeps_its_page(): void
@@ -74,7 +115,7 @@ class ModularPackagesTest extends TestCase
         $validator = app(PlanValidator::class);
         $make = fn (array $f) => new SubscriptionPlanVersion(['name' => 'X', 'price_minor' => 100000, 'currency' => 'PKR', 'interval' => 'month', 'features' => $f, 'limits' => []]);
 
-        foreach ([['website_customization'], ['web_ordering'], ['table_ordering'], ['web_ordering', 'website_customization']] as $broken) {
+        foreach ([['website_customization'], ['web_ordering'], ['table_ordering'], ['web_ordering', 'website_customization'], ['ai_bot'], ['whatsapp_gateway'], ['meta_cloud_api', 'ai_bot']] as $broken) {
             try {
                 $validator->assertPublishable($make($broken));
                 $this->fail('a missing dependency must be refused: '.implode(',', $broken));
@@ -85,6 +126,8 @@ class ModularPackagesTest extends TestCase
         foreach ([self::WHATSAPP_ONLY, self::QR_WEB, self::PREMIUM, self::CUSTOM] as $ok) {
             $validator->assertPublishable($make($ok));
         }
+        $this->assertSame(['meta_cloud_api', 'whatsapp_gateway', 'catalog_sync'], FeatureCatalog::dependenciesOf('ai_bot'));
+        $this->assertSame(['meta_cloud_api'], FeatureCatalog::dependenciesOf('whatsapp_gateway'));
         $this->assertSame(['public_storefront'], FeatureCatalog::dependenciesOf('web_ordering'));
         $this->assertSame(['public_storefront'], FeatureCatalog::dependenciesOf('website_customization'));
     }

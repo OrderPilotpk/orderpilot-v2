@@ -8,18 +8,19 @@ import { FinanceSectionHeader } from '../FinanceSectionHeader';
 import { TopUpRestaurantPicker } from '../TopUpRestaurantPicker';
 import { useRestoreFocus } from '../plans/useRestoreFocus';
 import { ExceptionsPanel } from './ExceptionsPanel';
+import { UpgradeRequestsPanel } from './UpgradeRequestsPanel';
 import { PaymentDetailSheet } from './PaymentDetailSheet';
 import { ServicingBanner } from './SubscriptionUi';
 import { usePayments, useServicingStatusSync } from './subscriptionApi';
 import { ageOf, formatDate, formatDateTime, mapSubscriptionError, METHOD_LABEL, money, STATUS_LABEL, STATUS_TABS, STATUS_VARIANT } from './subscriptionLogic';
 import type { PaymentStatus } from './subscriptionTypes';
 
-type View = 'payments' | 'exceptions';
+type View = 'payments' | 'exceptions' | 'upgrades';
 
 /** Finance > Subscription payments: the queue SuperAdmin works through to confirm money against the bank, plus reconciliation. */
 export function SubscriptionPayments() {
   const [params, setParams] = useSearchParams();
-  const view: View = params.get('view') === 'exceptions' ? 'exceptions' : 'payments';
+  const view: View = params.get('view') === 'exceptions' ? 'exceptions' : params.get('view') === 'upgrades' ? 'upgrades' : 'payments';
   const status = (STATUS_TABS.find((t) => t.value === params.get('status'))?.value ?? 'pending_verification') as PaymentStatus;
   const businessId = params.get('business_id') ?? undefined;
   const searchParam = params.get('search') ?? '';
@@ -48,13 +49,13 @@ export function SubscriptionPayments() {
       <FinanceSectionHeader title="Subscription payments" purpose="Confirm each monthly payment against the bank before a restaurant's paid period starts. The person who submitted a payment cannot verify it." />
       <ServicingBanner />
       <div role="group" aria-label="Subscription payments view" className="inline-flex rounded-lg border border-line p-0.5">
-        {([['payments', 'Payments'], ['exceptions', 'Exceptions and refunds']] as const).map(([v, label]) => (
+        {([['payments', 'Payments'], ['exceptions', 'Exceptions and refunds'], ['upgrades', 'Upgrade requests']] as const).map(([v, label]) => (
           <button key={v} type="button" aria-pressed={view === v} onClick={() => update({ view: v === 'payments' ? undefined : v })} data-testid={`sub-view-${v}`}
             className={`min-h-9 rounded-md px-3 text-sm font-medium ${view === v ? 'bg-slate-900 text-white' : 'text-ink hover:bg-counter'}`}>{label}</button>
         ))}
       </div>
 
-      {view === 'exceptions' ? <ExceptionsPanel /> : (
+      {view === 'upgrades' ? <UpgradeRequestsPanel /> : view === 'exceptions' ? <ExceptionsPanel /> : (
         <>
           <div className="flex flex-wrap items-end gap-3">
             <div role="group" aria-label="Payment status" className="inline-flex rounded-lg border border-line p-0.5">

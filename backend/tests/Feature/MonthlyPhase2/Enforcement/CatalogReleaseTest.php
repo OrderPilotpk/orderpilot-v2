@@ -13,7 +13,7 @@ class CatalogReleaseTest extends TestCase
 {
     public function test_exactly_the_enforced_features_are_selectable(): void
     {
-        $expected = ['ai_bot', 'analytics', 'knowledge_faqs', 'menu_flyer_processing', 'order_placement', 'public_storefront', 'table_ordering', 'web_ordering', 'website_customization'];
+        $expected = ['ai_bot', 'analytics', 'knowledge_faqs', 'menu_flyer_processing', 'meta_cloud_api', 'order_placement', 'public_storefront', 'table_ordering', 'web_ordering', 'website_customization', 'whatsapp_gateway'];
         $actual = FeatureCatalog::selectableKeys();
         sort($actual);
 
@@ -47,7 +47,7 @@ class CatalogReleaseTest extends TestCase
 
     public function test_mandatory_opt_in_and_unavailable_features_are_never_selectable(): void
     {
-        foreach (['catalog_sync', 'whatsapp_gateway', 'meta_cloud_api', 'baileys_gateway', 'broadcast'] as $key) {
+        foreach (['catalog_sync', 'baileys_gateway', 'broadcast'] as $key) {
             $this->assertFalse(FeatureCatalog::isPlanSelectable($key), $key);
         }
     }
