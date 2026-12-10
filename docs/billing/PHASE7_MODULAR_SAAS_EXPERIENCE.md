@@ -33,6 +33,10 @@ The Plan Builder refuses a package whose choices miss a dependency (`PLAN_FEATUR
 
 A refusal is 403 `FEATURE_NOT_ENTITLED` (code unchanged) with `error.details.cause` and `feature`.
 
+## After expiry (contract MA-3) and upgrade consent
+- An expired subscription whose plan included the WhatsApp connection and inbox keeps the **manual inbox** (read, reply, take over) and the connection. AI automation (`ai_bot`) and new orders (`order_placement`, web/QR) stop. A plan that never included WhatsApp has no inbox; a suspended account has nothing. Resolver exception sits before the inactive branch; test: `MonthlyPhase7/ExpiredInboxContractTest`.
+- Upgrade requests follow the plan-change policy: the owner's accepted price is the recorded consent reference (`upgrade-request:<id>`); approval schedules the existing plan change at the next renewal boundary (no immediate change, no proration). If the plan price changed after the request, approval is refused (`UPGRADE_PRICE_CHANGED`) and the owner asks again.
+
 ## Four causes, told apart
 `subscription_inactive` (paid period ended), `not_in_plan` (plan never included it), `admin_restricted` (account restricted or switched off by OrderPilot), `unavailable` (not built). Backend: `BusinessAccessPolicy::denialCause`. Dashboard: the monthly lock screen already worded each separately; only a plan exclusion offers plans, expiry points to Billing.
 
