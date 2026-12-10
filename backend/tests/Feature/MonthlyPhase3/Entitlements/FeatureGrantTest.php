@@ -128,7 +128,7 @@ class FeatureGrantTest extends TestCase
 
     public function test_table_ordering_became_grantable_when_it_became_plan_selectable(): void
     {
-        $b = $this->subscribed('active', ['ai_bot']);
+        $b = $this->subscribed('active', ['ai_bot', 'public_storefront']);   // a grant works only when the feature's dependencies are entitled
         $this->assertTrue(FeatureCatalog::isPlanSelectable('table_ordering'), 'precondition: released by Phase 2 (configurable, selectable, implemented)');
         $this->assertFalse($this->e($b, 'table_ordering')->allowed());
 

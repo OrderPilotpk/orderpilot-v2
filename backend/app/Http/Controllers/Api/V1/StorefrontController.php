@@ -88,6 +88,11 @@ class StorefrontController extends Controller
         if (! $business) {
             return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         }
+        // Phase 7: a plan without the public page (for example WhatsApp-only) has no public page. The same answer as an unknown slug,
+        // so nothing about the restaurant's plan is exposed. A lapsed subscription does not close it (the menu stays readable).
+        if (app(BusinessAccessPolicy::class)->publicStorefrontClosed($business)) {
+            return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        }
 
         $profileService = app(BusinessProfileService::class);
         $hoursService = app(BusinessOperatingHoursService::class);

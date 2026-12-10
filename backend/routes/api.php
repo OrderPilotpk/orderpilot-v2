@@ -400,11 +400,12 @@ Route::prefix('v1')->group(function () {
             Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo'])->middleware('business.role:owner,manager');
 
             // Website tab: colour, fonts, slider banners and announcement bar of the public storefront.
+            // Phase 7: reading stays open (saved settings are history); every change needs the website_customization module.
             Route::middleware('business.role:owner,manager')->prefix('website-settings')->group(function () {
                 Route::get('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'show']);
-                Route::put('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'update']);
-                Route::post('banners', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'uploadBanner']);
-                Route::delete('banners/{id}', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'deleteBanner']);
+                Route::put('/', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'update'])->middleware('premium:website_customization');
+                Route::post('banners', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'uploadBanner'])->middleware('premium:website_customization');
+                Route::delete('banners/{id}', [\App\Http\Controllers\Api\V1\WebsiteSettingsController::class, 'deleteBanner'])->middleware('premium:website_customization');
             });
 
             Route::middleware('business.role:owner,manager')->prefix('kitchen-stations')->group(function () {
@@ -417,8 +418,8 @@ Route::prefix('v1')->group(function () {
             // Table Ordering Settings (Restaurant QR Menu)
             Route::get('table-ordering/settings', [StorefrontController::class, 'tableSettings']);
             Route::get('table-ordering/domain', [StorefrontController::class, 'storefrontDomain']);
-            Route::put('table-ordering/domain', [StorefrontController::class, 'updateStorefrontDomain'])->middleware('business.role:owner,manager');
-            Route::post('table-ordering/domain/verify', [StorefrontController::class, 'verifyStorefrontDomain'])->middleware('business.role:owner,manager');
+            Route::put('table-ordering/domain', [StorefrontController::class, 'updateStorefrontDomain'])->middleware(['business.role:owner,manager', 'premium:public_storefront']);
+            Route::post('table-ordering/domain/verify', [StorefrontController::class, 'verifyStorefrontDomain'])->middleware(['business.role:owner,manager', 'premium:public_storefront']);
             Route::put('table-ordering/settings', [StorefrontController::class, 'updateTableSettings'])->middleware('business.role:owner,manager');
             Route::post('table-ordering/tables/{tableNumber}/rotate-token', [StorefrontController::class, 'rotateTableToken'])->middleware('business.role:owner,manager');
 

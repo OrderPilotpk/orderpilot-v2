@@ -49,7 +49,9 @@ final class FeatureCatalog
      */
     public const FEATURES = [
         'order_placement' => ['tier' => self::TIER_CORE, 'name' => 'WhatsApp AI ordering', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['ai_bot'], 'plan_selectable' => true, 'description' => 'Customers place orders through the WhatsApp assistant.'],
-        'web_ordering' => ['tier' => self::TIER_CORE, 'name' => 'Online ordering page', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['catalog_sync'], 'plan_selectable' => true, 'description' => 'Customers order from the restaurant web page.'],
+        'public_storefront' => ['tier' => self::TIER_CORE, 'name' => 'Public restaurant page', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['catalog_sync'], 'plan_selectable' => true, 'description' => 'The public page that shows the menu. Web ordering, Table QR ordering and website customization all run on it.'],
+        'website_customization' => ['tier' => self::TIER_CORE, 'name' => 'Website customization', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['public_storefront'], 'plan_selectable' => true, 'description' => 'Your colours, fonts, banners and announcement bar on the public page.'],
+        'web_ordering' => ['tier' => self::TIER_CORE, 'name' => 'Online ordering page', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['public_storefront'], 'plan_selectable' => true, 'description' => 'Customers order from the restaurant web page.'],
         'catalog_sync' => ['tier' => self::TIER_CORE, 'name' => 'Menu and catalog', 'class' => self::CLASS_MANDATORY, 'depends_on' => [], 'plan_selectable' => false, 'description' => 'The menu, categories, deals and prices.'],
         'whatsapp_gateway' => ['tier' => self::TIER_CORE, 'name' => 'WhatsApp inbox', 'class' => self::CLASS_MANDATORY, 'depends_on' => [], 'plan_selectable' => false, 'description' => 'The shared team inbox for customer chats.'],
         'baileys_gateway' => ['tier' => self::TIER_CORE, 'name' => 'WhatsApp Web (QR) connection', 'class' => self::CLASS_OPT_IN, 'depends_on' => [], 'plan_selectable' => false, 'description' => 'Connects a WhatsApp Web session; enabled per restaurant by the platform team only.'],
@@ -58,7 +60,7 @@ final class FeatureCatalog
         'analytics' => ['tier' => self::TIER_CORE, 'name' => 'Analytics', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => [], 'plan_selectable' => true, 'description' => 'Sales and customer reports.'],
         'knowledge_faqs' => ['tier' => self::TIER_CORE, 'name' => 'Knowledge and FAQs', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['ai_bot'], 'plan_selectable' => true, 'description' => 'Documents and FAQs the assistant answers from.'],
         'menu_flyer_processing' => ['tier' => self::TIER_CORE, 'name' => 'Menu flyers', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['catalog_sync'], 'plan_selectable' => true, 'description' => 'Upload menu flyers and send them to customers.'],
-        'table_ordering' => ['tier' => self::TIER_ADDON_CANDIDATE, 'name' => 'Table QR ordering', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['catalog_sync'], 'plan_selectable' => true, 'description' => 'Guests order from a QR code at the table.'],
+        'table_ordering' => ['tier' => self::TIER_ADDON_CANDIDATE, 'name' => 'Table QR ordering', 'class' => self::CLASS_CONFIGURABLE, 'depends_on' => ['public_storefront'], 'plan_selectable' => true, 'description' => 'Guests order from a QR code at the table.'],
         'voice_ordering' => ['tier' => self::TIER_ADDON_CANDIDATE, 'name' => 'Voice-note ordering', 'class' => self::CLASS_INCLUDED, 'depends_on' => ['ai_bot'], 'plan_selectable' => false, 'description' => 'Not offered: the current assistant does not transcribe voice notes (it asks the customer to type), so there is nothing a plan could switch on or off and it is never advertised.'],
         'broadcast' => ['tier' => self::TIER_UNAVAILABLE, 'name' => 'WhatsApp broadcast campaigns', 'class' => self::CLASS_UNAVAILABLE, 'depends_on' => [], 'plan_selectable' => false, 'description' => 'Not available yet.'],
     ];
@@ -99,6 +101,17 @@ final class FeatureCatalog
     public static function dependenciesOf(string $feature): array
     {
         return self::FEATURES[$feature]['depends_on'] ?? [];
+    }
+
+    /**
+     * Plan versions are immutable, so a version published before the public page became its own module still lists only web ordering or
+     * Table QR ordering. The public page is therefore implied by either of them (never the other way round).
+     *
+     * @return list<string>
+     */
+    public static function impliedBy(string $feature): array
+    {
+        return $feature === 'public_storefront' ? ['web_ordering', 'table_ordering'] : [];
     }
 
     /** A plan may OFFER the feature as a choice: configurable, implemented and explicitly released. */

@@ -104,7 +104,12 @@ export function MobileBottomNav() {
                         </span>
                       )}
                     </span>
-                    <span className="max-w-full truncate">{tabLabel}</span>
+                    <span className="flex max-w-full items-center gap-0.5">
+                      <span className="truncate">{tabLabel}</span>
+                      {PREMIUM_FEATURE_BY_PATH[item.href] && premiumLockFor(PREMIUM_FEATURE_BY_PATH[item.href], currentWorkspace.features, Boolean(currentUser?.is_superadmin), currentWorkspace.entitlements) !== null && (
+                        <Lock aria-label="Locked" data-testid={`lock-${item.href.slice(1)}`} className="h-3 w-3 shrink-0 text-ink-subtle" />
+                      )}
+                    </span>
                   </>
                 )}
               </NavLink>
@@ -230,6 +235,7 @@ export function MobileBottomNav() {
                       {locked && (
                         <Lock
                           aria-label="Locked"
+                          data-testid={`lock-${item.href.slice(1)}`}
                           className="absolute -right-2 -top-1.5 h-3.5 w-3.5 text-ink-subtle"
                         />
                       )}

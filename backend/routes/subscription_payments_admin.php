@@ -28,3 +28,7 @@ Route::post('exceptions/{exception}/confirm-refund', [SuperAdminSubscriptionReco
 
 Route::get('refunds', [SuperAdminSubscriptionReconciliationController::class, 'refunds']);
 Route::get('refunds/{refund}', [SuperAdminSubscriptionReconciliationController::class, 'refund'])->whereUuid('refund');
+
+// Phase 7: restaurants' upgrade requests. Deciding one records the decision only; the plan change itself uses the existing scheduled plan change.
+Route::get('upgrade-requests', [\App\Http\Controllers\Api\V1\SubscriptionPayments\AdminUpgradeRequestController::class, 'index']);
+Route::post('upgrade-requests/{id}/resolve', [\App\Http\Controllers\Api\V1\SubscriptionPayments\AdminUpgradeRequestController::class, 'resolve'])->whereUuid('id')->middleware([$gate, 'throttle:60,1,subscription-payme-post-upgrade-requests-resolve']);

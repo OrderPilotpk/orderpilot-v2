@@ -222,6 +222,40 @@ class BusinessAccessPolicy
         return $this->entitlements->allows($business, $feature) ? null : self::DENIED_NOT_ENTITLED;
     }
 
+    /**
+     * Why a paid feature is closed, as one of four distinct causes (null when it is open): `subscription_inactive` (the paid period
+     * ended), `not_in_plan` (the plan never included it), `admin_restricted` (the account is restricted or OrderPilot switched it off)
+     * or `unavailable` (not built). The dashboard words each differently; the HTTP code stays the stable one.
+     */
+    public function denialCause(Business $business, string $feature): ?string
+    {
+        if (! $this->isOperational($business)) {
+            return 'admin_restricted';
+        }
+        $e = $this->entitlements->resolve($business, $feature);
+        if ($e->allowed()) {
+            return null;
+        }
+
+        return match ($e->reasonCode) {
+            EntitlementResolver::REASON_SUBSCRIPTION_INACTIVE => 'subscription_inactive',
+            EntitlementResolver::REASON_ADMIN_DISABLED, EntitlementResolver::REASON_NOT_OPERATIONAL => 'admin_restricted',
+            EntitlementResolver::REASON_NOT_IMPLEMENTED, EntitlementResolver::REASON_UNKNOWN => 'unavailable',
+            default => 'not_in_plan',
+        };
+    }
+
+    /**
+     * The public restaurant page is closed for guests when the plan does not include it or OrderPilot switched it off. A lapsed
+     * subscription does NOT close it: the menu stays readable and new orders are paused by their own rules.
+     */
+    public function publicStorefrontClosed(Business $business): bool
+    {
+        $cause = $this->denialCause($business, 'public_storefront');
+
+        return $cause !== null && $cause !== 'subscription_inactive';
+    }
+
     /** Whether this feature is a core feature of this restaurant: it is approved and active, prepaid, and the feature is on the core list. */
     public function isPrepaidCoreFeature(Business $business, string $feature): bool
     {

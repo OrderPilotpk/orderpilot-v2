@@ -151,7 +151,7 @@ final class EntitlementResolver
             // Step 6: an expired or cancelled subscription (not covered, past any grace) loses the plan, and a grant cannot revive it.
             return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_MONTHLY_PLAN, self::REASON_SUBSCRIPTION_INACTIVE);
         }
-        if (FeatureCatalog::isAlwaysIncluded($feature) || in_array($feature, $planFeatures, true)) {
+        if (FeatureCatalog::isAlwaysIncluded($feature) || in_array($feature, $planFeatures, true) || array_intersect(FeatureCatalog::impliedBy($feature), $planFeatures) !== []) {
             return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);
         }
         if ($status !== null && isset($context['grants'][$feature]) && FeatureCatalog::isPlanSelectable($feature)

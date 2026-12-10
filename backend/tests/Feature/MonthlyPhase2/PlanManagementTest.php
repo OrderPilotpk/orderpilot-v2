@@ -133,7 +133,7 @@ class PlanManagementTest extends TestCase
             $r->json('error.details.missing'),
         );
 
-        $ok = $this->makePlan('deps-ok', ['features' => ['order_placement', 'knowledge_faqs', 'ai_bot', 'web_ordering']]);
+        $ok = $this->makePlan('deps-ok', ['features' => ['order_placement', 'knowledge_faqs', 'ai_bot', 'web_ordering', 'public_storefront']]);
         $this->publish($ok)->assertOk();
         $listed = collect($this->getJson('/api/v1/public/subscription-plans')->json('data.plans.0.features'))->pluck('key')->all();
         foreach (['ai_bot', 'knowledge_faqs', 'order_placement', 'web_ordering', 'catalog_sync', 'meta_cloud_api'] as $key) {

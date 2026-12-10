@@ -29,7 +29,7 @@ class WebOrderingEnforcementTest extends TestCase
 
     public function test_menu_reports_web_ordering_unavailable_with_a_safe_message(): void
     {
-        $denied = $this->restaurant('monthly', []);
+        $denied = $this->restaurant('monthly', ['public_storefront']);
         $this->getJson("/api/v1/storefront/{$denied->slug}/menu")->assertOk()
             ->assertJsonPath('data.restaurant.onlineOrdering.web', false)
             ->assertJsonPath('data.restaurant.onlineOrdering.pausedMessage', fn ($m) => is_string($m) && $m !== '' && ! str_contains(strtolower($m), 'plan'));
