@@ -9,6 +9,7 @@ import { formatInZone } from '../../../lib/billingDisplay';
 import { formatPkrMinor, walletBillingApi } from '../../settings/api/walletBillingApi';
 import { useRestoreFocus } from '../../superadmin/finance/plans/useRestoreFocus';
 import { PayInvoiceDialog } from './PayInvoiceDialog';
+import { NoticeLanguageSetting } from './NoticeLanguageSetting';
 import {
   saveBlob, subscriptionBillingApi,
   type AiUsage, type OwnerSubscription, type PlanSnapshot, type SubscriptionInvoice, type SubscriptionPayment, type SubscriptionPaymentStatus, type SubscriptionState,
@@ -399,6 +400,8 @@ export function MonthlyBilling() {
           </div>
         )}
       </Card>
+
+      <NoticeLanguageSetting workspaceId={workspaceId} isOwner={isOwner} />
 
       {isOwner && openInvoice && (
         <PayInvoiceDialog

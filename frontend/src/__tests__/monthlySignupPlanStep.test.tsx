@@ -142,5 +142,40 @@ describe('Sign-up plan step (monthly onboarding)', () => {
       const box = container.querySelector('#plan-consent') as HTMLInputElement;
       expect(box.labels?.[0]?.textContent).toContain('Growth plan');
     });
+
+    describe('arriving from a pricing card (?plan=slug)', () => {
+      const arrive = (query: string) => window.history.replaceState({}, '', '/signup' + query);
+      afterEach(() => window.history.replaceState({}, '', '/'));
+
+      it('starts with that plan selected but the consent box still empty, and sends the chosen plan only after consent', async () => {
+        arrive('?plan=growth');
+        const { container } = renderSignup();
+        await screen.findByTestId('signup-plan-step');
+        const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+        expect(radios.find((r) => r.checked)?.closest('label')?.textContent).toContain('Growth');
+        expect((document.getElementById('plan-consent') as HTMLInputElement).checked).toBe(false);
+
+        fillValidForm(container);
+        submit();
+        expect((await screen.findByTestId('signup-plan-notice')).textContent).toMatch(/Accept the plan/);
+        expect(signup).not.toHaveBeenCalled();
+        fireEvent.click(document.getElementById('plan-consent')!);
+        submit();
+        await waitFor(() => expect(signup).toHaveBeenCalled());
+        expect(signup.mock.calls[0][0]).toMatchObject({ plan_slug: 'growth', plan_version: 1 });
+      });
+
+      it('ignores an unknown or malformed plan in the link', async () => {
+        arrive('?plan=does-not-exist');
+        renderSignup();
+        await screen.findByTestId('signup-plan-step');
+        expect((screen.getAllByRole('radio') as HTMLInputElement[]).some((r) => r.checked)).toBe(false);
+        cleanup();
+        arrive('?plan=%3Cscript%3E');
+        renderSignup();
+        await screen.findByTestId('signup-plan-step');
+        expect((screen.getAllByRole('radio') as HTMLInputElement[]).some((r) => r.checked)).toBe(false);
+      });
+    });
   });
 });

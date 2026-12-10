@@ -6,8 +6,8 @@ use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent
 
 /**
  * English and Urdu notice copy for the monthly lifecycle. EVERY entry is a DRAFT placeholder with `approved = false`: plain wording,
- * no tax wording, no promise of coverage beyond the verified period. Copy is approved separately (Phase 6) by flipping the flag
- * here; until then the delivery path refuses every entry (see SubscriptionNoticeDeliveryGate). Placeholders: {amount} {currency}
+ * no tax wording, no promise of coverage beyond the verified period. Copy is approved by the owner per kind through
+ * `commercial_billing.notices.approved_copy` (the registry flag itself stays false); until then the delivery path refuses every entry (see SubscriptionNoticeDeliveryGate). Placeholders: {amount} {currency}
  * {due_date}.
  */
 final class NoticeCopyRegistry
@@ -27,8 +27,20 @@ final class NoticeCopyRegistry
     public static function entry(string $kind, string $locale): ?array
     {
         $all = self::$override ?? self::draft();
+        $entry = $all[$kind][$locale] ?? null;
+        if ($entry !== null && self::$override === null && self::approvedByConfig($kind)) {
+            $entry['approved'] = true;
+        }
 
-        return $all[$kind][$locale] ?? null;
+        return $entry;
+    }
+
+    /** Copy is approved per kind by the owner through configuration (`commercial_billing.notices.approved_copy`: kinds or `*`), never by code. */
+    private static function approvedByConfig(string $kind): bool
+    {
+        $approved = (array) config('commercial_billing.notices.approved_copy', []);
+
+        return in_array('*', $approved, true) || in_array($kind, $approved, true);
     }
 
     public static function isApproved(string $kind, string $locale): bool

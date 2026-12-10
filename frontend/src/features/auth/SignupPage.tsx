@@ -89,7 +89,13 @@ export function SignupPage() {
 
   // Monthly onboarding (only while the backend reports the control on; otherwise none of this renders or is sent).
   const onboarding = useMonthlyOnboarding();
-  const [planSlug, setPlanSlug] = useState<string | null>(null);
+  // A pricing card on the marketing site links here with ?plan=<slug>: that plan starts selected. The consent box is never pre-ticked, and an
+  // unknown or withdrawn slug simply selects nothing (the plan is matched against the live published list before anything is sent).
+  const [planSlug, setPlanSlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const wanted = new URLSearchParams(window.location.search).get('plan');
+    return wanted && /^[a-z0-9][a-z0-9-]{0,80}$/.test(wanted) ? wanted : null;
+  });
   const [planConsent, setPlanConsent] = useState(false);
   const [planNotice, setPlanNotice] = useState<string | null>(null);
 

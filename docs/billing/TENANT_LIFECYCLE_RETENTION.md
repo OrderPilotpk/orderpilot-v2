@@ -123,7 +123,7 @@ The application ships no command, endpoint, feature flag or environment switch f
 ## 7. Open items for the owner
 
 - Retention period for monthly financial records (no number is encoded; "retain until the offline procedure runs"). Needs legal input.
-- Whether PAYG ledger tables should join the retained list (today a PAYG tenant can still be purged after the wallet check).
+- PAYG ledgers (Phase 6): `TenantRetentionService::PAYG_LEDGER_TABLES` (wallet transactions, top-ups, per-order billing entries, payments, allocations, statement documents, collections) are retained exactly like the monthly records: a tenant with any of them cannot be purged (409, `force` does not override) and is closed with anonymise, which keeps them. This is enforced in code only; unlike the monthly tables they have no database delete trigger (open owner decision).
 - Orphaned `business_commercial_models` rows after purging a PAYG tenant (no foreign key). Resolved in Phase 5 without touching the
   immutability trigger: the rows stay (append-only), and the `purge` lifecycle event records `orphaned_model_history_rows` so they are
   accounted for. Removing them is part of the offline retention procedure, not of code.

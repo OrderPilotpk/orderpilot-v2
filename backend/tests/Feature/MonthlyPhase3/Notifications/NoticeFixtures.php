@@ -67,7 +67,7 @@ trait NoticeFixtures
         return ['id' => $id, 'business' => $business, 'plan' => $plan];
     }
 
-    protected function makeInvoice(array $sub, ?CarbonImmutable $dueAt = null, string $status = 'open'): string
+    protected function makeInvoice(array $sub, ?CarbonImmutable $dueAt = null, string $status = 'open', array $extra = []): string
     {
         $id = (string) Str::uuid();
         DB::table('subscription_invoices')->insert([
@@ -75,7 +75,7 @@ trait NoticeFixtures
             'plan_snapshot' => '{}', 'amount_minor' => 500000, 'currency' => 'PKR', 'kind' => 'renewal', 'expected_period_start' => $this->now->addDays(10)->addSeconds(random_int(1, 9999999))->toDateTimeString(),
             'issued_at' => $this->now->subDay()->toDateTimeString(), 'due_at' => ($dueAt ?? $this->now->addDays(2))->toDateTimeString(), 'status' => 'open', 'issue_key' => 'k-'.$id,
             'created_at' => now(), 'updated_at' => now(),
-        ]);
+        ] + $extra);
         if ($status !== 'open') {
             DB::table('subscription_invoices')->where('id', $id)->update(['status' => $status]);
         }

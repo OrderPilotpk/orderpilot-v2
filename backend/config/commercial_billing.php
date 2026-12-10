@@ -108,6 +108,23 @@ return [
     ],
 
     /*
+    | Monthly subscription e-mail notices (Phase 6). Delivery needs ALL of: notices_mode = on, email_enabled = true, the copy of that
+    | notice kind approved (approved_copy: comma separated kinds, or *), and a configured mailer. Every default below keeps delivery OFF.
+    | Sender: from_address/from_name/reply_to fall back to the application's mail.from and the support address when empty.
+    */
+    'notices' => [
+        'email_enabled' => (bool) env('COMMERCIAL_MONTHLY_NOTICES_EMAIL_ENABLED', false),
+        'approved_copy' => array_values(array_filter(array_map('trim', explode(',', (string) env('COMMERCIAL_MONTHLY_NOTICES_APPROVED_COPY', ''))))),
+        'from_address' => env('COMMERCIAL_MONTHLY_NOTICES_FROM_ADDRESS'),
+        'from_name' => env('COMMERCIAL_MONTHLY_NOTICES_FROM_NAME', 'OrderPilot Billing'),
+        'reply_to' => env('COMMERCIAL_MONTHLY_NOTICES_REPLY_TO'),
+        'default_locale' => in_array(env('COMMERCIAL_MONTHLY_NOTICES_DEFAULT_LOCALE', 'en'), ['en', 'ur'], true) ? env('COMMERCIAL_MONTHLY_NOTICES_DEFAULT_LOCALE', 'en') : 'en',
+        'max_attempts' => (int) env('COMMERCIAL_MONTHLY_NOTICES_MAX_ATTEMPTS', 5),
+        'retry_minutes' => (int) env('COMMERCIAL_MONTHLY_NOTICES_RETRY_MINUTES', 15),
+        'batch' => (int) env('COMMERCIAL_MONTHLY_NOTICES_BATCH', 50),
+    ],
+
+    /*
     | Billing-model transitions (monthly billing Phase 4). Only read when `monthly.transitions_enabled` is on. An order completed
     | less than this many seconds ago that has no settled fee record yet blocks a switch (the billing job has not processed it).
     */

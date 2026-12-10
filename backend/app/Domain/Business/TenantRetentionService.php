@@ -18,6 +18,8 @@ use Illuminate\Support\Str;
  *    database trigger and hold the ledger the platform must keep; a delete would be refused half way, or leave dangling rows.
  *  - Instead the tenant is closed and ANONYMISED: deactivated and archived, personal and operational data removed or scrubbed, the
  *    financial ledger and the invoice/receipt snapshots left exactly as they are.
+ *  - Phase 6: the PAYG ledgers (wallet transactions, top-ups, per-order billing entries, payments, allocations, statements, collections)
+ *    are retained exactly like the monthly records.
  *  - A tenant without any retained financial record can still be purged (existing behaviour), after the same authorisation.
  *  - Hard deletion of retained records is an offline, documented procedure and is not implemented here.
  */
@@ -35,6 +37,21 @@ final class TenantRetentionService
         'business_feature_grants',
     ];
 
+    /**
+     * Phase 6: the PAYG financial records get the SAME protection as the monthly ones. A tenant with any wallet ledger entry, top-up,
+     * per-order billing entry, payment, allocation, statement document or collection is closed and anonymised, never hard-deleted.
+     * (The wallet balance row itself is not listed: it is a mutable balance, covered by the funds check; the history behind it is.)
+     */
+    public const PAYG_LEDGER_TABLES = [
+        'wallet_transactions',
+        'wallet_topups',
+        'order_billing_entries',
+        'commercial_payments',
+        'commercial_payment_allocations',
+        'commercial_statement_documents',
+        'commercial_billing_collections',
+    ];
+
     /** Operational tables emptied on anonymisation (all have business_id and no retained table references them). */
     private const OPERATIONAL_DELETE = [
         'messages', 'conversations', 'whatsapp_gateway_events', 'whatsapp_session_secrets', 'whatsapp_connections',
@@ -50,7 +67,7 @@ final class TenantRetentionService
     public function retainedRecords(string $businessId): array
     {
         $found = [];
-        foreach (self::RETAINED_TABLES as $table) {
+        foreach ([...self::RETAINED_TABLES, ...self::PAYG_LEDGER_TABLES] as $table) {
             if (Schema::hasTable($table)) {
                 $count = DB::table($table)->where('business_id', $businessId)->count();
                 if ($count > 0) {
