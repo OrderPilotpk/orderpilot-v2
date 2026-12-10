@@ -152,6 +152,13 @@ final class EntitlementResolver
         if (FeatureCatalog::featureClass($feature) === FeatureCatalog::CLASS_MANDATORY && FeatureCatalog::isImplemented($feature)) {
             return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);    // step 5: stays open after expiry (§10.3)
         }
+        if ($status !== null && $status->inactive() && in_array($feature, self::WHATSAPP_FOUNDATION, true)
+            && (in_array($feature, $planFeatures, true) || array_intersect(FeatureCatalog::impliedBy($feature), $planFeatures) !== [])) {
+            // Contract MA-3: after expiry the human inbox stays available (read, reply, take over) for a plan that included the WhatsApp
+            // connection and inbox. The AI, new WhatsApp orders and every other paid module stop (the branch below). A plan that never
+            // included WhatsApp has no inbox to keep.
+            return new Entitlement($feature, Entitlement::CORE, Entitlement::SOURCE_MONTHLY_PLAN);
+        }
         if ($status !== null && $status->inactive()) {
             // Step 6: an expired or cancelled subscription (not covered, past any grace) loses the plan, and a grant cannot revive it.
             return new Entitlement($feature, Entitlement::NOT_PURCHASED, Entitlement::SOURCE_MONTHLY_PLAN, self::REASON_SUBSCRIPTION_INACTIVE);

@@ -114,9 +114,10 @@ class ResolverPrecedenceTest extends TestCase
     {
         $b = $this->subscribed('expired', ['ai_bot']);
         $this->assertTrue($this->e($b, 'catalog_sync')->allowed(), 'the menu is the one mandatory foundation');
-        foreach (['whatsapp_gateway', 'meta_cloud_api'] as $feature) {   // Phase 7: choices of a plan, so an expired plan loses them (history stays readable)
-            $this->assertSame('SUBSCRIPTION_INACTIVE', $this->e($b, $feature)->reasonCode, $feature);
+        foreach (['whatsapp_gateway', 'meta_cloud_api'] as $feature) {   // contract MA-3: the human inbox survives expiry for a plan that had WhatsApp
+            $this->assertTrue($this->e($b, $feature)->allowed(), $feature);
         }
+        $this->assertSame('SUBSCRIPTION_INACTIVE', $this->e($b, 'ai_bot')->reasonCode, 'the AI stops');
         $b->forceFill(['is_active' => false])->save();
         foreach (['catalog_sync', 'whatsapp_gateway', 'meta_cloud_api', 'ai_bot'] as $feature) {
             $e = $this->e($b, $feature);

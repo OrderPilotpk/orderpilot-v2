@@ -66,7 +66,7 @@ class UpgradeRequestController extends Controller
             return ApiResponse::success($this->shape($existing), ['replayed' => true]);
         }
         $row = SubscriptionUpgradeRequest::query()->create([
-            'business_id' => $business->id, 'feature_key' => $data['feature'], 'requested_plan_id' => $plan['plan_id'], 'requested_plan_version_id' => $plan['plan_version_id'],
+            'business_id' => $business->id, 'feature_key' => $data['feature'], 'requested_plan_id' => $plan['plan_id'], 'requested_plan_version_id' => $plan['plan_version_id'], 'accepted_price_minor' => (int) $plan['price']['amount_minor'],
             'status' => SubscriptionUpgradeRequest::PENDING, 'note' => $data['note'] ?? null, 'requested_by' => $request->user()?->id,
         ]);
 

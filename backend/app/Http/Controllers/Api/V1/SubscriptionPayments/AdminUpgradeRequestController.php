@@ -69,14 +69,22 @@ class AdminUpgradeRequestController extends Controller
         }
 
         try {
-            $preview = $this->admin->planChangePreview($subscription, $row->requested_plan_version_id);
+            // Policy (SUBSCRIPTION_ADMIN_API plan-change): a price change needs 30 days' notice unless the customer's consent is recorded. The
+            // owner asked for this exact plan at the price shown, which is that consent; it is recorded as the consent reference. If the price
+            // is no longer the one the owner accepted, the consent does not cover it and the owner must ask again.
+            $target = SubscriptionPlanVersion::query()->find($row->requested_plan_version_id);
+            if ($target === null || (int) $target->price_minor !== (int) $row->accepted_price_minor) {
+                return ApiResponse::error('UPGRADE_PRICE_CHANGED', 'The plan price is no longer the one the restaurant accepted. Reject this request; the owner can ask again at the new price.', 409);
+            }
+            $consent = 'upgrade-request:'.$row->id;
+            $preview = $this->admin->planChangePreview($subscription, $row->requested_plan_version_id, null, true);
             $start = isset($data['effective_start']) ? CarbonImmutable::parse($data['effective_start'])->utc() : ($preview['suggested_effective_start'] ? CarbonImmutable::parse($preview['suggested_effective_start']) : null);
             if ($start === null) {
                 return ApiResponse::error('UPGRADE_NO_RENEWAL_BOUNDARY', 'There is no renewal boundary to start the new plan at yet. Try again once the subscription has a paid period.', 409);
             }
             $this->admin->schedulePlanChange(
                 (string) $row->business_id, $row->requested_plan_version_id, $start, (int) $preview['price_delta_minor'],
-                'Upgrade request: '.$data['note'], (string) $request->user()->id, (int) $subscription->lock_version, null, 'upgrade-request-'.$row->id,
+                'Upgrade request: '.$data['note'], (string) $request->user()->id, (int) $subscription->lock_version, $consent, 'upgrade-request-'.$row->id,
             );
         } catch (SubscriptionException $e) {
             return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);

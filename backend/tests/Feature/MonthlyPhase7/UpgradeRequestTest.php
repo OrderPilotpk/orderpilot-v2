@@ -129,6 +129,31 @@ class UpgradeRequestTest extends TestCase
         $this->assertSame('Not this plan', $this->asOwner($owner, $business, 'GET', 'upgrade-requests')->json('data.0.resolution_note'));
     }
 
+    public function test_approval_follows_the_consent_and_renewal_policy(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+        $admin = User::factory()->create(['is_superadmin' => true, 'email_verified_at' => now()]);
+        $base = '/api/v1/superadmin/subscription-billing/upgrade-requests';
+
+        // the price the owner saw is recorded as the consent
+        $id = $this->asOwner($owner, $business, 'POST', 'upgrade-requests', ['feature' => 'website_customization', 'plan_version_id' => $plans['qrweb']->id])->json('data.id');
+        $this->assertSame(400000, (int) SubscriptionUpgradeRequest::find($id)->accepted_price_minor);
+
+        // (a published version's price is immutable, so this guard is defence in depth) a price other than the accepted one is NOT covered by that consent
+        SubscriptionUpgradeRequest::query()->whereKey($id)->update(['accepted_price_minor' => 350000]);
+        $this->actingAs($admin)->postJson("$base/$id/approve", ['note' => 'Agreed'])->assertStatus(409)->assertJsonPath('error.code', 'UPGRADE_PRICE_CHANGED');
+        $this->assertNull(\App\Models\BusinessSubscription::query()->where('business_id', $business->id)->value('scheduled_plan_version_id'));
+        $this->assertSame('pending', SubscriptionUpgradeRequest::find($id)->status);
+        SubscriptionUpgradeRequest::query()->whereKey($id)->update(['accepted_price_minor' => 400000]);
+
+        // approved at the accepted price: the plan change starts at the first RENEWAL BOUNDARY (the end of the covered period), never mid-period, no proration
+        $this->actingAs($admin)->postJson("$base/$id/approve", ['note' => 'Agreed'])->assertOk();
+        $sub = \App\Models\BusinessSubscription::query()->where('business_id', $business->id)->first();
+        $covered = app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionPeriodAppender::class)->coveredUntil($sub);
+        $this->assertTrue($sub->scheduled_effective_period_start->equalTo($covered), 'effective at the renewal boundary');
+        $this->assertSame($plans['whatsapp']->id, $sub->plan_version_id, 'the plan itself is unchanged until that boundary');
+    }
+
     private function money($plans): array
     {
         return [\DB::table('subscription_invoices')->count(), \DB::table('subscription_payments')->count(), \DB::table('subscription_periods')->count(), \DB::table('business_subscriptions')->value('plan_version_id')];

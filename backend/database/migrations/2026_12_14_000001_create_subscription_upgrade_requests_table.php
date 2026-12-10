@@ -16,6 +16,7 @@ return new class extends Migration
             $table->string('feature_key', 64);
             $table->uuid('requested_plan_id');
             $table->uuid('requested_plan_version_id');
+            $table->unsignedBigInteger('accepted_price_minor');   // the monthly price the owner saw and asked for: the customer's consent, checked again at approval
             $table->string('status', 16)->default('pending');   // pending | approved | declined | withdrawn
             $table->string('note', 500)->nullable();
             $table->uuid('requested_by')->nullable();
