@@ -28,6 +28,22 @@ Method: real local backend + real browser (seeded restaurants: trial, active, en
 - Backend: `MonthlyPhase7` 22 passed; `--filter=SuperAdmin` 177 passed with local monthly flags off (they only fail when a developer's `.env` turns monthly controls on).
 - Browser: owner journeys (trial, active, entitled, expired, renew, PAYG) and SuperAdmin screens captured against the real local backend.
 
+## Second pass (reference-parity requirements)
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| Billing banner under the header, no duplicates, no "Open billing" on Billing | Banner moved below the header; the header chip hides while the banner shows; no banner on `/billing` (the page carries the status) | `exctrial-overview.png`, `svcpend-billing.png`, `monthlyShellConsistency` |
+| Billing page | Hero (plan, price, status, dates), separate payment badge, one Pay action, plan contents, current invoice, invoices, payments, cancel/resume, e-mail language; AI usage only when the plan has the AI assistant; mobile tables drop secondary columns | `expired-billing.png`, `m-expired-billing.png` |
+| Change plan | Responsive comparison of every published plan: price difference, features gained / lost, recommended, start date, "no immediate charge"; request + consent workflow unchanged | `lock-change-plan-modal.png`, `billingParity.test.tsx` |
+| Customer-selected plan kept at approval | Applicant's plan is confirmed, list only via "Change the plan" | `approveBusinessDialog` tests, e2e |
+| SuperAdmin upgrade notifications | Owner request in the browser -> Finance badge 1 + request with current/requested plan | `lock-change-plan-requested.png`, `admin-finance-upgrades.png` |
+| Subscription cancellation | New owner endpoints: cancel at period end / resume (owner only, servicing gated, never immediate, no refund); UI with confirmation | `cancelme-*.png`, `OwnerCancelTest` |
+| Full-page locked feature | Icon hero, benefits, eligible published plans with prices, Change plan, effective-date line; support line removed for plan exclusions | `lock-website.png`, `m-lock-website.png` |
+| Basic operational metrics not locked under Analytics | Orders today and in-progress come from the orders themselves; only sales/customer reports are Analytics | `lock-overview.png` |
+| Package coverage | WhatsApp-only (`lock-*`), branded-menu-only (`svc-*`), QR+Web (`svcpend-*`), Basic/Pro, premium, PAYG screenshots | `audit-screenshots/` |
+
+Local 2FA bypass: `SUPERADMIN_2FA_REQUIRED=false` exists only in the untracked, gitignored `backend/.env` of this machine (and the audit seed cleared 2FA on a local sqlite user). No tracked file sets it; the staging workflow does not set it (code default `true`) and the production workflow defaults it to `true`.
+
 ## Remaining blockers / not done
 - Staging acceptance still needs staging logins or seed access (no AWS access from here).
 - Direct-API/URL, cache-invalidation and tenant-switch behaviour rely on the existing `RequirePremiumFeature` middleware and resolver tests; not re-proved in the browser in this pass.

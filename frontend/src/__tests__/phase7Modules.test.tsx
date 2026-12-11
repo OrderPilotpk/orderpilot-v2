@@ -123,7 +123,7 @@ describe('benefits and dynamic plan recommendations', () => {
     open('whatsappOnly', 'owner');
     wrap(<PremiumFeatureGuard feature="website_customization"><Probe /></PremiumFeatureGuard>);
     expect(screen.getByTestId('feature-benefits').textContent).toMatch(/colours and fonts/);
-    expect(getRecommendations).not.toHaveBeenCalled();   // plans load only when the window opens
+    await waitFor(() => expect(getRecommendations).toHaveBeenCalledWith('website_customization'));   // the full page lists the plans that include it
 
     fireEvent.click(screen.getByTestId('change-plan-open'));
     expect(await screen.findByTestId('plan-card-qr-web')).toBeTruthy();

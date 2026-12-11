@@ -52,7 +52,8 @@ export function MonthlySubscriptionBanner() {
   const { subscription, timezone } = useMonthlyShellSubscription();
   const onBilling = useLocation().pathname === '/billing';
   const view = monthlyBannerView(subscription, timezone);
-  if (!view) return null;
+  // The Billing page carries the full status itself, so a banner above it would only say the same thing twice.
+  if (!view || onBilling) return null;
   const Icon = view.key === 'cancelled' ? Ban : BANNER_ICON[view.tone];
   return (
     <div
@@ -68,7 +69,7 @@ export function MonthlySubscriptionBanner() {
           <span className="hidden font-normal text-ink-muted md:inline">{view.detail}</span>
         </p>
       </div>
-      {!onBilling && <Link to="/billing" className={view.tone === 'info' ? bannerActionQuiet : bannerAction} data-testid="monthly-banner-cta">{view.cta}</Link>}
+      <Link to="/billing" className={view.tone === 'info' ? bannerActionQuiet : bannerAction} data-testid="monthly-banner-cta">{view.cta}</Link>
     </div>
   );
 }
@@ -83,7 +84,8 @@ const CHIP_TONE: Record<ShellTone, string> = {
 export function MonthlyValidityChip() {
   const { subscription, timezone } = useMonthlyShellSubscription();
   const view = monthlyChipView(subscription, timezone);
-  if (!view) return null;
+  // One statement of the same fact: while the banner under the header is showing, the chip stays out of the way.
+  if (!view || monthlyBannerView(subscription, timezone)) return null;
   const Icon = view.tone === 'info' ? CalendarClock : view.tone === 'warning' ? AlertTriangle : ShieldAlert;
   return (
     <Link

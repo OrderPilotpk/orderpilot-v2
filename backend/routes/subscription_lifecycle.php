@@ -37,4 +37,10 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Restaurant owner and manager: the monthly subscription read (state, plan snapshot, flags, AI usage).
     Route::middleware(['tenant', 'business.member', 'business.role:owner,manager'])->get('billing/subscription', [OwnerSubscriptionController::class, 'show']);
+
+    // Restaurant owner: stop (or resume) renewal. Always at the end of the paid period, never immediate, never a refund; refused while servicing is off.
+    Route::middleware(['tenant', 'business.member', 'business.role:owner', EnsureSubscriptionServicingEnabled::class])->prefix('billing/subscription')->group(function () {
+        Route::post('cancel', [OwnerSubscriptionController::class, 'cancel'])->middleware('throttle:10,1,owner-subscription-cancel');
+        Route::post('uncancel', [OwnerSubscriptionController::class, 'uncancel'])->middleware('throttle:10,1,owner-subscription-uncancel');
+    });
 });

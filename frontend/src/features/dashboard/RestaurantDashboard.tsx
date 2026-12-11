@@ -60,7 +60,7 @@ export function RestaurantDashboard() {
   // Same query key and options as the alert strip, so the cache is shared and no extra request is made.
   const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 100, pollingInterval: 15000 });
   const { conversations: inboxConversations } = useInbox({ perPage: 50 });
-  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics, roleForbidden } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000 });
+  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics, roleForbidden } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000, enabled: analyticsInPlan });
 
   // Staff roles cannot read analytics (403): the page then shows the operational counts only.
   const isAnalyticsForbidden = roleForbidden || Boolean(
@@ -75,7 +75,7 @@ export function RestaurantDashboard() {
   const { data: activeOrdersCount } = useQuery({
     queryKey: ['active-orders-count', currentWorkspace?.id],
     queryFn: ordersApi.getActiveOrdersCount,
-    enabled: Boolean(currentWorkspace?.id && (!isOwnerOrManager || isAnalyticsForbidden)),
+    enabled: Boolean(currentWorkspace?.id && (!isOwnerOrManager || isAnalyticsForbidden || !analyticsInPlan)),
     refetchInterval: 15000,
   });
 
@@ -136,6 +136,8 @@ export function RestaurantDashboard() {
       : null;
 
   const recentOrders = orders.slice(0, 5);
+  const todayKey = new Date().toDateString();
+  const ordersPlacedToday = orders.filter((o) => o.createdAt && new Date(o.createdAt).toDateString() === todayKey).length;
 
   const recentChats = recentConversations.slice(0, 5).map((c) => {
     const staff = Boolean(c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused');
@@ -196,9 +198,13 @@ export function RestaurantDashboard() {
       {/* 2. Today, in one calm group. A comparison appears only when the server sent a real, non-zero percentage. */}
       <Section title="Today" testId="home-today">
         {!analyticsInPlan ? (
-          <div className="space-y-2" data-testid="home-today-locked">
-            <ModuleLockNotice feature="analytics" />
-            {typeof inProgress === 'number' && <p className="text-sm text-ink-muted">{inProgress} {inProgress === 1 ? 'order is' : 'orders are'} in progress.</p>}
+          <div className="space-y-3" data-testid="home-today-locked">
+            {/* Operating counts never depend on the Analytics module: they come from the orders themselves. */}
+            <dl className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <Figure lead label="Orders today" testId="home-orders" value={ordersLoading ? <span className="block h-9 w-12 animate-pulse rounded bg-counter" /> : ordersPlacedToday} />
+              <Figure lead label="In progress" testId="home-in-progress" value={typeof inProgress === 'number' ? inProgress : '—'} />
+            </dl>
+            <p className="text-sm text-ink-muted" data-testid="home-sales-reports-note">Sales and customer reports are part of Analytics, which is not in your plan. <Link to="/billing?changePlan=1" className="font-semibold text-accent-strong underline-offset-2 hover:underline">Compare plans</Link></p>
           </div>
         ) : isAnalyticsForbidden ? (
           <p className="text-sm text-ink-muted">Sales and customer figures are visible to owners and managers. {typeof inProgress === 'number' ? `${inProgress} ${inProgress === 1 ? 'order is' : 'orders are'} in progress.` : ''}</p>

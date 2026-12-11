@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Agent\Integration\AiDailyRunQuota;
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\Subscriptions\Admin\SubscriptionAdminService;
+use App\Domain\CommercialBilling\Subscriptions\SubscriptionException;
 use App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
@@ -13,6 +15,7 @@ use App\Models\SubscriptionPeriod;
 use App\Models\SubscriptionPlanVersion;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
  * GET /api/v1/billing/subscription: the owner's and manager's read-only view of the monthly subscription (spec §14.1). The state is the
@@ -25,7 +28,42 @@ class OwnerSubscriptionController extends Controller
         private readonly SubscriptionStatusReader $reader,
         private readonly AiDailyRunQuota $quota,
         private readonly BillingModeService $modes,
+        private readonly SubscriptionAdminService $control,
     ) {}
+
+    /** The owner stops renewal: coverage already paid for continues to its end; no refund, nothing is ended now. */
+    public function cancel(Request $request): JsonResponse
+    {
+        return $this->change($request, 'cancel');
+    }
+
+    /** The owner resumes renewal before the paid period ends. */
+    public function uncancel(Request $request): JsonResponse
+    {
+        return $this->change($request, 'uncancel');
+    }
+
+    private function change(Request $request, string $what): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $subscription = $this->modes->isMonthly((string) $business->id) ? $this->reader->subscriptionFor($business) : null;
+        if ($subscription === null) {
+            return ApiResponse::error('NO_SUBSCRIPTION', 'This restaurant has no monthly subscription.', 404);
+        }
+        $data = $request->validate(['reason' => ['nullable', 'string', 'max:500']]);
+        $reason = trim((string) ($data['reason'] ?? '')) ?: ($what === 'cancel' ? 'Cancelled by the restaurant owner' : 'Resumed by the restaurant owner');
+        $key = trim((string) $request->header('Idempotency-Key', '')) ?: null;
+        $actor = (string) $request->user()->id;
+        try {
+            $what === 'cancel'
+                ? $this->control->cancel((string) $business->id, 'period_end', $reason, $actor, (int) $subscription->lock_version, $key)
+                : $this->control->uncancel((string) $business->id, $reason, $actor, (int) $subscription->lock_version, $key);
+        } catch (SubscriptionException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+
+        return $this->show();
+    }
 
     public function show(): JsonResponse
     {

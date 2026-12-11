@@ -1,7 +1,9 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Ban, CheckCircle2, Clock, CreditCard, Download, Lock, Wallet, Hourglass, Loader2, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
+import { useFeatureAvailable } from '../../../hooks/useFeatureLock';
 import { Badge } from '../../../components/ui/badge';
 import { PREMIUM_FEATURE_LABELS, premiumLockFor, type PremiumFeature } from '../../../lib/premiumAccess';
 import { Button } from '../../../components/ui/button';
@@ -10,6 +12,7 @@ import { formatInZone } from '../../../lib/billingDisplay';
 import { formatPkrMinor, walletBillingApi } from '../../settings/api/walletBillingApi';
 import { useRestoreFocus } from '../../superadmin/finance/plans/useRestoreFocus';
 import { PayInvoiceDialog } from './PayInvoiceDialog';
+import { ManageSubscriptionCard } from './ManageSubscriptionCard';
 import { ChangePlanDialog } from '../../../components/shared/ChangePlanDialog';
 import { NoticeLanguageSetting } from './NoticeLanguageSetting';
 import {
@@ -280,6 +283,11 @@ export function MonthlyBilling() {
 
   const [payOpen, setPayOpen] = useState(false);
   const [changeOpen, setChangeOpen] = useState(false);
+  const aiInPlan = useFeatureAvailable('ai_bot');   // a plan without the AI assistant has no AI usage to show
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('changePlan') === '1') { setChangeOpen(true); searchParams.delete('changePlan'); setSearchParams(searchParams, { replace: true }); }
+  }, [searchParams, setSearchParams]);
   const { remember, onCloseAutoFocus } = useRestoreFocus('[data-testid="download-open-invoice"]');
   const download = useDownload();
   const paymentsById = new Map<string, SubscriptionPayment>((payments.data ?? []).map((p) => [p.id, p]));
@@ -333,7 +341,7 @@ export function MonthlyBilling() {
         />
       )}
 
-      <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />
+      {aiInPlan && <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />}
       <PlanFeaturesCard onChangePlan={() => setChangeOpen(true)} canChange={isOwner} />
 
       <Card className="p-4 sm:p-5 rounded-xl space-y-4" data-testid="open-invoice-card" aria-labelledby="open-invoice-heading">
@@ -404,7 +412,7 @@ export function MonthlyBilling() {
                   <th scope="col" className="px-3 py-2 font-medium">Issued</th>
                   <th scope="col" className="px-3 py-2 font-medium">Amount</th>
                   <th scope="col" className="px-3 py-2 font-medium">Status</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Period</th>
+                  <th scope="col" className="hidden md:table-cell px-3 py-2 font-medium">Period</th>
                   <th scope="col" className="px-4 sm:px-5 py-2 font-medium text-right">Documents</th>
                 </tr>
               </thead>
@@ -421,7 +429,7 @@ export function MonthlyBilling() {
                       <td className="px-3 py-3 text-ink-muted">{dayInZone(inv.issued_at, timezone)}</td>
                       <td className="px-3 py-3 tabular-nums text-ink">{formatPkrMinor(inv.amount_minor)}</td>
                       <td className="px-3 py-3"><StatusBadge view={INVOICE_STATUS[inv.status]} /></td>
-                      <td className="px-3 py-3 text-ink-muted" data-testid="invoice-period">
+                      <td className="hidden md:table-cell px-3 py-3 text-ink-muted" data-testid="invoice-period">
                         {period ? `${dayInZone(period.starts_at, timezone)} to ${dayInZone(period.ends_at, timezone)}` : inv.status === 'void' && inv.void_reason ? 'Void' : ''}
                       </td>
                       <td className="px-4 sm:px-5 py-3 text-right whitespace-nowrap">
@@ -466,7 +474,7 @@ export function MonthlyBilling() {
                   <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Invoice</th>
                   <th scope="col" className="px-3 py-2 font-medium">Submitted</th>
                   <th scope="col" className="px-3 py-2 font-medium">Amount</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Reference</th>
+                  <th scope="col" className="hidden md:table-cell px-3 py-2 font-medium">Reference</th>
                   <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Status</th>
                 </tr>
               </thead>
@@ -476,7 +484,7 @@ export function MonthlyBilling() {
                     <th scope="row" className="px-4 sm:px-5 py-3 text-left font-medium text-ink">{p.invoice_number ?? ''}</th>
                     <td className="px-3 py-3 text-ink-muted">{formatInZone(p.submitted_at, timezone)}</td>
                     <td className="px-3 py-3 tabular-nums text-ink">{formatPkrMinor(p.amount_minor)}</td>
-                    <td className="px-3 py-3 text-ink-muted break-all">{p.external_reference ?? ''}</td>
+                    <td className="hidden md:table-cell px-3 py-3 text-ink-muted break-all">{p.external_reference ?? ''}</td>
                     <td className="px-4 sm:px-5 py-3">
                       <StatusBadge view={PAYMENT_VIEW[p.status] ?? PAYMENT_VIEW.pending_verification} testId={`payment-status-${p.status}`} />
                       {p.status === 'rejected' && p.reject_reason && <span className="block text-xs text-ink-muted mt-1">Reason: {p.reject_reason}</span>}
@@ -493,6 +501,7 @@ export function MonthlyBilling() {
       </>
       )}
 
+      {isOwner && overview.data?.subscription && <ManageSubscriptionCard sub={overview.data.subscription} workspaceId={workspaceId} timezone={timezone} servicingOff={servicingOff} />}
       <NoticeLanguageSetting workspaceId={workspaceId} isOwner={isOwner} />
       <ChangePlanDialog open={changeOpen} onOpenChange={setChangeOpen} />
 

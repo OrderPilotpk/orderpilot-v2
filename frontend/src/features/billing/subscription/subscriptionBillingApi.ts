@@ -119,6 +119,10 @@ export const subscriptionBillingApi = {
   getNoticeLanguage: async (): Promise<NoticeLanguageSetting> => (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language')).data,
   setNoticeLanguage: async (language: NoticeLanguage): Promise<NoticeLanguageSetting> =>
     (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language', { method: 'PUT', body: JSON.stringify({ language }) })).data,
+  cancelSubscription: async (): Promise<OwnerSubscriptionOverview> =>
+    (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/cancel', { method: 'POST', body: JSON.stringify({}) })).data,
+  resumeSubscription: async (): Promise<OwnerSubscriptionOverview> =>
+    (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/uncancel', { method: 'POST', body: JSON.stringify({}) })).data,
   getOverview: async (): Promise<OwnerSubscriptionOverview> => (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription')).data,
   getInvoices: async (): Promise<SubscriptionInvoice[]> => (await apiClient<Envelope<SubscriptionInvoice[]>>('/billing/subscription/invoices?per_page=50')).data,
   getPayments: async (): Promise<SubscriptionPayment[]> => (await apiClient<Envelope<SubscriptionPayment[]>>('/billing/subscription/payments?per_page=50')).data,
