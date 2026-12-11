@@ -166,6 +166,26 @@ class UpgradeRequestTest extends TestCase
         $this->assertSame($plans['whatsapp']->id, $sub->plan_version_id, 'the plan itself is unchanged until that boundary');
     }
 
+    public function test_a_decided_request_stays_decided_and_a_second_ask_replays_the_pending_one(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+        $admin = User::factory()->create(['is_superadmin' => true, 'email_verified_at' => now()]);
+        $base = '/api/v1/superadmin/subscription-billing/upgrade-requests';
+        $ask = fn () => $this->asOwner($owner, $business, 'POST', 'upgrade-requests', ['feature' => 'website_customization', 'plan_version_id' => $plans['qrweb']->id]);
+
+        $first = $ask()->assertCreated()->json('data.id');
+        $this->assertSame($first, $ask()->assertOk()->json('data.id'), 'a second ask returns the pending request, it never creates another');
+        $this->assertSame(1, SubscriptionUpgradeRequest::query()->where('business_id', $business->id)->count());
+
+        // approved: a later rejection or withdrawal cannot undo the decision (the plan change stays scheduled and consistent with it)
+        $this->actingAs($admin)->postJson("$base/$first/approve", ['note' => 'Agreed'])->assertOk();
+        $this->actingAs($admin)->postJson("$base/$first/reject", ['note' => 'changed my mind'])->assertStatus(409)->assertJsonPath('error.code', 'UPGRADE_REQUEST_CLOSED');
+        $this->actingAs($admin)->postJson("$base/$first/approve", ['note' => 'again'])->assertStatus(409)->assertJsonPath('error.code', 'UPGRADE_REQUEST_CLOSED');
+        $this->asOwner($owner, $business, 'DELETE', "upgrade-requests/$first")->assertOk();
+        $this->assertSame('approved', SubscriptionUpgradeRequest::find($first)->status);
+        $this->assertNotNull(\App\Models\BusinessSubscription::query()->where('business_id', $business->id)->value('scheduled_plan_version_id'));
+    }
+
     private function money($plans): array
     {
         return [\DB::table('subscription_invoices')->count(), \DB::table('subscription_payments')->count(), \DB::table('subscription_periods')->count(), \DB::table('business_subscriptions')->value('plan_version_id')];
