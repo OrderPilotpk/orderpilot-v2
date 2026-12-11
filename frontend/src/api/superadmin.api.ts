@@ -76,6 +76,8 @@ export interface SuperAdminNotifications {
   pending_payments?: { count: number; items: PendingPaymentNotification[] };
   /** Prepaid wallet top-up claims; a separate workflow from the weekly statement payments above. Absent on an older API. */
   pending_wallet_topups?: { count: number; items: PendingWalletTopUpNotification[] };
+  /** Restaurants asking for a plan that unlocks a feature; absent on an older API. */
+  pending_upgrade_requests?: { count: number; items: { id: string; business_id: string; business_name: string; feature: string; created_at: string | null }[] };
 }
 
 export interface BusinessItem {

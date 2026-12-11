@@ -44,9 +44,13 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
   const [versionId, setVersionId] = useState('');
   const [reason, setReason] = useState('');
   const [reconsent, setReconsent] = useState(true);
+  // The applicant picked their plan at sign-up: approval simply confirms it. The list only opens when SuperAdmin chooses to change it (or when
+  // there is nothing to confirm: no plan chosen, or the accepted version is gone).
+  const [changing, setChanging] = useState(false);
 
   useEffect(() => {
     if (!context) return;
+    setChanging(false);
     setModel(context.models.includes('monthly_subscription') ? 'monthly_subscription' : 'payg');
     setVersionId(context.requested?.still_available ? context.requested.plan_version_id : '');
     setReason('');
@@ -102,6 +106,10 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
                 ) : (
                   <p className="rounded-lg border border-line bg-counter p-3 text-sm text-ink" data-testid="requested-plan">The applicant did not choose a plan. Choose one for them.</p>
                 )}
+                {requested?.still_available && !changing && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setChanging(true)} data-testid="change-plan">Change the plan (needs a reason)</Button>
+                )}
+                {(!requested?.still_available || changing) && (
                 <label className="block text-sm font-medium text-ink">
                   Plan and version
                   <select
@@ -118,6 +126,7 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
                     ))}
                   </select>
                 </label>
+                )}
                 {planChanged && versionId !== '' && (
                   <div className="space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-3" data-testid="plan-changed-box">
                     <p className="text-sm text-ink">

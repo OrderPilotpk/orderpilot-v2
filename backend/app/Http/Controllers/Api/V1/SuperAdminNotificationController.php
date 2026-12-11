@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Models\BusinessIncident;
+use App\Models\SubscriptionUpgradeRequest;
 use App\Models\CommercialPayment;
 use App\Models\WalletTopUp;
 use App\Support\ApiResponse;
@@ -59,7 +61,21 @@ class SuperAdminNotificationController extends Controller
             ])
             ->values();
 
+        // Restaurants asking to move to a plan that unlocks a feature (monthly billing). Only the monthly servicing queue's own table; nothing is read for
+        // restaurants that never asked, so a PAYG-only installation just reports zero.
+        $pendingUpgrades = SubscriptionUpgradeRequest::query()->where('status', SubscriptionUpgradeRequest::PENDING);
+        $upgradeItems = (clone $pendingUpgrades)->latest()->limit(self::LIST_LIMIT)->get();
+        $upgradeNames = Business::withoutGlobalScopes()->whereIn('id', $upgradeItems->pluck('business_id'))->pluck('name', 'id');
+        $upgradeItems = $upgradeItems->map(fn (SubscriptionUpgradeRequest $r) => [
+            'id' => (string) $r->id,
+            'business_id' => (string) $r->business_id,
+            'business_name' => (string) ($upgradeNames[$r->business_id] ?? 'Unknown restaurant'),
+            'feature' => (string) $r->feature_key,
+            'created_at' => $r->created_at?->toIso8601String(),
+        ])->values();
+
         return ApiResponse::success([
+            'pending_upgrade_requests' => ['count' => (clone $pendingUpgrades)->count(), 'items' => $upgradeItems],
             'open_issues' => BusinessIncident::whereNull('resolved_at')->count(),
             'pending_payments' => [
                 'count' => (clone $pending)->count(),

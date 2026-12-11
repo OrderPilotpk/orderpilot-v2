@@ -46,8 +46,10 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
   const navigate = useNavigate();
   const { currentUser, clearAuth } = useWorkspaceStore();
   const [profileOpen, setProfileOpen] = useState(false);
-  const { pendingWalletTopUpCount, openIssueCount } = useAdminNotifications();
-  const financeWaiting = pendingWalletTopUpCount;
+  const { pendingWalletTopUpCount, pendingUpgradeRequestCount, openIssueCount } = useAdminNotifications();
+  const financeWaiting = pendingWalletTopUpCount + pendingUpgradeRequestCount;
+  // The link goes straight to whatever is waiting: top-ups first (as before), otherwise the plan upgrade requests.
+  const financeTo = pendingWalletTopUpCount > 0 ? '/admin/finance?section=wallets' : '/admin/finance?section=subscriptions&view=upgrades';
 
   const navSections: NavSection[] = [
     {
@@ -69,7 +71,7 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
           to: '/admin/finance', label: 'Finance', icon: WalletCards,
           // Wallet top-ups waiting for verification: the number shows here, and the link then opens them directly.
           badge: financeWaiting > 0 ? String(financeWaiting > 99 ? '99+' : financeWaiting) : undefined,
-          badgeTo: '/admin/finance?section=wallets',
+          badgeTo: financeTo,
         },
         {
           to: '/admin/issues', label: 'Business issues', icon: AlertTriangle,

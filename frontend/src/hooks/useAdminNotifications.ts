@@ -77,7 +77,30 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     });
   }, [announce, query.data, navigate, queryClient]);
 
+  // A restaurant asked for a plan upgrade: announced once per new request, the list refreshes when the count changes.
+  const upgradeItems = query.data?.pending_upgrade_requests?.items ?? [];
+  const seenUpgrades = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!query.data) return;
+    if (seenUpgrades.current === null) {
+      seenUpgrades.current = new Set(upgradeItems.map((i) => i.id));
+      return;
+    }
+    const known = seenUpgrades.current;
+    const fresh = upgradeItems.filter((i) => !known.has(i.id));
+    upgradeItems.forEach((i) => known.add(i.id));
+    if (fresh.length === 0) return;
+    queryClient.invalidateQueries({ queryKey: ['upgrade-requests'] });
+    if (!announce) return;
+    toast.info('Plan upgrade requested', {
+      description: fresh.length === 1 ? `${fresh[0].business_name} asked for a plan with ${fresh[0].feature.replace(/_/g, ' ')}.` : `${fresh.length} restaurants asked for a plan upgrade.`,
+      duration: 15_000,
+      action: { label: 'Review', onClick: () => navigate('/admin/finance?section=subscriptions&view=upgrades') },
+    });
+  }, [announce, query.data, upgradeItems, navigate, queryClient]);
+
   return {
+    pendingUpgradeRequestCount: query.data?.pending_upgrade_requests?.count ?? 0,
     pendingWalletTopUpCount: query.data?.pending_wallet_topups?.count ?? 0,
     pendingWalletTopUps: query.data?.pending_wallet_topups?.items ?? [],
     openIssueCount: openIssues,

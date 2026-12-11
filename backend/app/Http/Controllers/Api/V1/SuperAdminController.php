@@ -273,7 +273,18 @@ class SuperAdminController extends Controller
 
         $businesses = $query->latest()->paginate(20);
 
-        $items = collect($businesses->items())->map(function ($b) {
+        // Monthly restaurants: the list must show the monthly plan they are on (and its state), not the legacy plan field / "Business Plan".
+        $monthlySubs = \App\Models\BusinessSubscription::query()->whereIn('business_id', collect($businesses->items())->pluck('id'))->get()->keyBy('business_id');
+        $monthlyVersions = \App\Models\SubscriptionPlanVersion::query()->whereIn('id', $monthlySubs->pluck('plan_version_id'))->get()->keyBy('id');
+        $statusReader = app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader::class);
+
+        $items = collect($businesses->items())->map(function ($b) use ($monthlySubs, $monthlyVersions, $statusReader) {
+            $monthly = $monthlySubs[$b->id] ?? null;
+            $monthlyPlan = $monthly ? [
+                'name' => $monthlyVersions[$monthly->plan_version_id]->name ?? null,
+                'state' => $statusReader->statusOf($monthly)->state,
+                'scheduled_plan_pending' => $monthly->scheduled_plan_version_id !== null,
+            ] : null;
             $owner = $b->users->first();
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
@@ -294,7 +305,8 @@ class SuperAdminController extends Controller
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
                 'is_trial_expired' => $b->isTrialExpiredForDisplay(),
                 'is_trial_active' => $b->isTrialActive(),
-                'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
+                'plan' => $monthlyPlan['name'] ?? $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
+                'monthly_plan' => $monthlyPlan,
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
                     'id' => $owner->id,

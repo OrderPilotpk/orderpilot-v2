@@ -112,7 +112,8 @@ test.describe.serial('Monthly onboarding against the real backend', () => {
     const dialog = page.getByTestId('approve-business-dialog');
     await expect(dialog.getByTestId('model-monthly_subscription')).toBeChecked();
     await expect(dialog.getByTestId('requested-plan')).toContainText('Rs. 12,500');
-    await expect(dialog.getByTestId('plan-select')).toHaveValue(/.+/);
+    await expect(dialog.getByTestId('plan-select')).toHaveCount(0);   // the applicant's plan is confirmed, not re-chosen
+    await expect(dialog.getByTestId('change-plan')).toBeVisible();
     await expect(dialog).toContainText('14-day free trial');
     await expect(dialog).not.toContainText(/\btax\b|\bVAT\b|\bGST\b/i);
     await shot(page, 'approve-dialog-monthly');

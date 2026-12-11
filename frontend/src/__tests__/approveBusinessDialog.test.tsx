@@ -35,7 +35,7 @@ describe('SuperAdmin approval dialog (model and plan confirmation)', () => {
     const onConfirm = open();
     expect((await screen.findByTestId('requested-plan')).textContent).toContain('Rs. 5,000');
     expect((screen.getByTestId('model-monthly_subscription') as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId('plan-select') as HTMLSelectElement).value).toBe('v1');
+    expect(screen.queryByTestId('plan-select')).toBeNull();   // the applicant's own choice is simply confirmed, no list to pick from
     expect(screen.queryByTestId('plan-changed-box')).toBeNull();
     expect(document.body.textContent).toMatch(/14-day free trial/);
 
@@ -46,6 +46,7 @@ describe('SuperAdmin approval dialog (model and plan confirmation)', () => {
   it('changing the plan asks for a reason and a re-consent decision, and blocks confirm until a reason is given', async () => {
     const onConfirm = open();
     await screen.findByTestId('requested-plan');
+    fireEvent.click(screen.getByTestId('change-plan'));
     fireEvent.change(screen.getByTestId('plan-select'), { target: { value: 'v2' } });
 
     expect(screen.getByTestId('plan-changed-box').textContent).toContain('Bespoke v1');
