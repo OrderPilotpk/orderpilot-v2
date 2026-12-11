@@ -125,7 +125,7 @@ export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerS
   const copy = stateCopy(sub, timezone);
   const trial = trialProgress(sub);
   return (
-    <Card className="p-5 sm:p-6 rounded-2xl space-y-5" data-testid="subscription-status-card" aria-labelledby="subscription-status-heading">
+    <Card className="p-4 sm:p-5 rounded-xl space-y-5" data-testid="subscription-status-card" aria-labelledby="subscription-status-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="subscription-status-heading" className="flex items-center gap-2 text-sm font-semibold text-ink-muted">
           <span className="rounded-xl border border-accent/30 bg-accent-soft p-2 text-accent" aria-hidden="true"><CreditCard className="w-4 h-4" /></span>
@@ -136,8 +136,8 @@ export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerS
 
       {sub.plan && (
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <p className="text-2xl font-bold tracking-tight text-ink" data-testid="plan-name">{sub.plan.name}<span className="text-sm font-normal text-ink-muted">, version {sub.plan.version}</span></p>
-          <p className="text-ink" data-testid="plan-price"><span className="text-2xl font-bold tracking-tight tabular-nums">{formatPkrMinor(sub.plan.price_minor)}</span><span className="text-sm text-ink-muted">{sub.plan.interval === 'month' ? ' per month' : ''}</span></p>
+          <p className="text-xl font-bold tracking-tight sm:text-2xl text-ink" data-testid="plan-name">{sub.plan.name}<span className="text-sm font-normal text-ink-muted">, version {sub.plan.version}</span></p>
+          <p className="text-ink" data-testid="plan-price"><span className="text-xl font-bold tracking-tight sm:text-2xl tabular-nums">{formatPkrMinor(sub.plan.price_minor)}</span><span className="text-sm text-ink-muted">{sub.plan.interval === 'month' ? ' per month' : ''}</span></p>
         </div>
       )}
 
@@ -190,8 +190,8 @@ export function AiUsageCard({ usage, timezone }: { usage: AiUsage | null; timezo
   const percent = Math.min(100, Math.round((used / usage.limit) * 100));
   const reached = used >= usage.limit;
   return (
-    <Card className="p-5 sm:p-6 rounded-2xl space-y-3" data-testid="ai-usage-card" aria-labelledby="ai-usage-heading">
-      <h2 id="ai-usage-heading" className="text-base font-semibold text-ink">AI assistant use today</h2>
+    <Card className="p-4 sm:p-5 rounded-xl space-y-3" data-testid="ai-usage-card" aria-labelledby="ai-usage-heading">
+      <h2 id="ai-usage-heading" className="text-base font-semibold text-ink sm:text-lg">AI assistant use today</h2>
       <p className="text-sm text-ink" data-testid="ai-usage-text">
         <span className="font-semibold tabular-nums">{used}</span> of <span className="font-semibold tabular-nums">{usage.limit}</span> AI replies used today
       </p>
@@ -255,11 +255,11 @@ export function MonthlyBilling() {
   };
 
   if (overview.isLoading) {
-    return <Card className="p-6 rounded-2xl flex items-center gap-2 text-sm text-ink-muted" role="status" data-testid="monthly-loading"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading your subscription...</Card>;
+    return <Card className="p-6 rounded-xl flex items-center gap-2 text-sm text-ink-muted" role="status" data-testid="monthly-loading"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading your subscription...</Card>;
   }
   if (overview.isError || !overview.data) {
     return (
-      <Card className="p-6 rounded-2xl space-y-3" role="alert" data-testid="monthly-error">
+      <Card className="p-6 rounded-xl space-y-3" role="alert" data-testid="monthly-error">
         <p className="text-sm text-ink">Your subscription could not be loaded just now.</p>
         <Button variant="outline" onClick={() => void overview.refetch()}>Try again</Button>
       </Card>
@@ -275,7 +275,7 @@ export function MonthlyBilling() {
   return (
     <div className="space-y-4" data-testid="monthly-billing">
       {!sub ? (
-        <Card className="p-6 rounded-2xl space-y-1" role="status" data-testid="no-subscription">
+        <Card className="p-6 rounded-xl space-y-1" role="status" data-testid="no-subscription">
           <p className="text-sm font-medium text-ink">No subscription is set up for this restaurant yet.</p>
           <p className="text-sm text-ink-muted">Please contact OrderPilot support.</p>
         </Card>
@@ -295,8 +295,8 @@ export function MonthlyBilling() {
 
       <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />
 
-      <Card className="p-5 sm:p-6 rounded-2xl space-y-4" data-testid="open-invoice-card" aria-labelledby="open-invoice-heading">
-        <h2 id="open-invoice-heading" className="text-base font-semibold text-ink">Current invoice</h2>
+      <Card className="p-4 sm:p-5 rounded-xl space-y-4" data-testid="open-invoice-card" aria-labelledby="open-invoice-heading">
+        <h2 id="open-invoice-heading" className="text-base font-semibold text-ink sm:text-lg">Current invoice</h2>
         {invoices.isLoading && <p className="text-sm text-ink-muted" role="status">Loading...</p>}
         {invoices.isError && <p className="text-sm text-danger" role="alert">Your invoices could not be loaded. Reload the page to try again.</p>}
         {!invoices.isLoading && !invoices.isError && !openInvoice && <p className="text-sm text-ink-muted" data-testid="no-open-invoice">You have no invoice to pay right now.</p>}
@@ -351,22 +351,22 @@ export function MonthlyBilling() {
 
       {download.error && <p role="alert" className="text-sm text-danger" data-testid="download-error">{download.error}</p>}
 
-      <Card className="rounded-2xl overflow-hidden" data-testid="invoice-history" aria-labelledby="invoice-history-heading">
-        <div className="p-5 sm:p-6 pb-3"><h2 id="invoice-history-heading" className="text-base font-semibold text-ink">Invoices</h2></div>
+      <Card className="rounded-xl overflow-hidden" data-testid="invoice-history" aria-labelledby="invoice-history-heading">
+        <div className="p-4 sm:p-5 pb-3"><h2 id="invoice-history-heading" className="text-base font-semibold text-ink sm:text-lg">Invoices</h2></div>
         {history.length === 0 ? (
-          <p className="px-5 sm:px-6 pb-5 text-sm text-ink-muted">No invoices yet.</p>
+          <p className="px-4 sm:px-5 pb-5 text-sm text-ink-muted">No invoices yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <caption className="sr-only">Your subscription invoices, newest first</caption>
               <thead>
                 <tr className="text-left text-xs text-ink-muted border-y border-line">
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium">Invoice</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Invoice</th>
                   <th scope="col" className="px-3 py-2 font-medium">Issued</th>
                   <th scope="col" className="px-3 py-2 font-medium">Amount</th>
                   <th scope="col" className="px-3 py-2 font-medium">Status</th>
                   <th scope="col" className="px-3 py-2 font-medium">Period</th>
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium text-right">Documents</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium text-right">Documents</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -375,7 +375,7 @@ export function MonthlyBilling() {
                   const period = paymentRow?.activated_period;
                   return (
                     <tr key={inv.id} data-testid={`invoice-row-${inv.invoice_number}`}>
-                      <th scope="row" className="px-5 sm:px-6 py-3 text-left font-medium text-ink">
+                      <th scope="row" className="px-4 sm:px-5 py-3 text-left font-medium text-ink">
                         {inv.invoice_number}
                         <span className="block text-xs font-normal text-ink-muted">{KIND_LABELS[inv.kind] ?? inv.kind}</span>
                       </th>
@@ -385,7 +385,7 @@ export function MonthlyBilling() {
                       <td className="px-3 py-3 text-ink-muted" data-testid="invoice-period">
                         {period ? `${dayInZone(period.starts_at, timezone)} to ${dayInZone(period.ends_at, timezone)}` : inv.status === 'void' && inv.void_reason ? 'Void' : ''}
                       </td>
-                      <td className="px-5 sm:px-6 py-3 text-right whitespace-nowrap">
+                      <td className="px-4 sm:px-5 py-3 text-right whitespace-nowrap">
                         <Button
                           type="button" variant="ghost" size="sm" aria-label={`Download invoice ${inv.invoice_number} as PDF`} data-testid={`download-invoice-${inv.invoice_number}`}
                           disabled={download.busy === inv.id}
@@ -412,33 +412,33 @@ export function MonthlyBilling() {
         )}
       </Card>
 
-      <Card className="rounded-2xl overflow-hidden" data-testid="payment-history" aria-labelledby="payment-history-heading">
-        <div className="p-5 sm:p-6 pb-3"><h2 id="payment-history-heading" className="text-base font-semibold text-ink">Payments</h2></div>
+      <Card className="rounded-xl overflow-hidden" data-testid="payment-history" aria-labelledby="payment-history-heading">
+        <div className="p-4 sm:p-5 pb-3"><h2 id="payment-history-heading" className="text-base font-semibold text-ink sm:text-lg">Payments</h2></div>
         {payments.isError ? (
-          <p className="px-5 sm:px-6 pb-5 text-sm text-danger" role="alert">Your payments could not be loaded. Reload the page to try again.</p>
+          <p className="px-4 sm:px-5 pb-5 text-sm text-danger" role="alert">Your payments could not be loaded. Reload the page to try again.</p>
         ) : (payments.data ?? []).length === 0 ? (
-          <p className="px-5 sm:px-6 pb-5 text-sm text-ink-muted">No payments yet.</p>
+          <p className="px-4 sm:px-5 pb-5 text-sm text-ink-muted">No payments yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <caption className="sr-only">Your subscription payments, newest first</caption>
               <thead>
                 <tr className="text-left text-xs text-ink-muted border-y border-line">
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium">Invoice</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Invoice</th>
                   <th scope="col" className="px-3 py-2 font-medium">Submitted</th>
                   <th scope="col" className="px-3 py-2 font-medium">Amount</th>
                   <th scope="col" className="px-3 py-2 font-medium">Reference</th>
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium">Status</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {(payments.data ?? []).map((p) => (
                   <tr key={p.id} data-testid={`payment-row-${p.id}`}>
-                    <th scope="row" className="px-5 sm:px-6 py-3 text-left font-medium text-ink">{p.invoice_number ?? ''}</th>
+                    <th scope="row" className="px-4 sm:px-5 py-3 text-left font-medium text-ink">{p.invoice_number ?? ''}</th>
                     <td className="px-3 py-3 text-ink-muted">{formatInZone(p.submitted_at, timezone)}</td>
                     <td className="px-3 py-3 tabular-nums text-ink">{formatPkrMinor(p.amount_minor)}</td>
                     <td className="px-3 py-3 text-ink-muted break-all">{p.external_reference ?? ''}</td>
-                    <td className="px-5 sm:px-6 py-3">
+                    <td className="px-4 sm:px-5 py-3">
                       <StatusBadge view={PAYMENT_VIEW[p.status] ?? PAYMENT_VIEW.pending_verification} testId={`payment-status-${p.status}`} />
                       {p.status === 'rejected' && p.reject_reason && <span className="block text-xs text-ink-muted mt-1">Reason: {p.reject_reason}</span>}
                       {p.status === 'reversed' && <span className="block text-xs text-ink-muted mt-1">This payment was reversed and no longer counts.</span>}
