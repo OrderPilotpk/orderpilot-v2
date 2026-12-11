@@ -36,7 +36,7 @@ async function kdsRequest<T>(endpoint: string, options: RequestInit = {}): Promi
   const response = await fetch(`${API_BASE}${endpoint}`, {
     credentials: 'include',
     ...options,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(options.headers || {}) },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', ...(options.headers || {}) },
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));

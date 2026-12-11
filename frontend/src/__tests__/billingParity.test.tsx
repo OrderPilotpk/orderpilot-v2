@@ -78,6 +78,9 @@ describe('the owner can cancel at the end of the paid period and take it back', 
     unmount();
     wrap(<ManageSubscriptionCard sub={sub({ state: 'expired' })} workspaceId="b1" timezone="UTC" servicingOff={false} />);
     expect(screen.queryByTestId('manage-subscription-card')).toBeNull();
+    cleanup();
+    wrap(<ManageSubscriptionCard sub={sub({ state: 'grace' })} workspaceId="b1" timezone="UTC" servicingOff={false} />);
+    expect(screen.queryByTestId('manage-subscription-card'), 'in grace the paid period is over, so no "keeps working until <past date>" card').toBeNull();
   });
 
   it('is disabled while servicing is off', () => {

@@ -18,7 +18,8 @@ export function ManageSubscriptionCard({ sub, workspaceId, timezone, servicingOf
   const cancel = useMutation({ mutationFn: subscriptionBillingApi.cancelSubscription, onSuccess: (d) => { refresh(d); setOpen(false); } });
   const resume = useMutation({ mutationFn: subscriptionBillingApi.resumeSubscription, onSuccess: refresh });
 
-  if (sub.state === 'cancelled' || sub.state === 'expired') return null;
+  // The paid period has already ended in grace too: "keeps working until <a past date>" would be false, so nothing is offered there either.
+  if (sub.state === 'cancelled' || sub.state === 'expired' || sub.state === 'grace') return null;
   const until = sub.covered_until ? formatInZone(sub.covered_until, timezone) : 'the end of your paid period';
   const title = servicingOff ? 'Changes to your subscription are temporarily unavailable.' : undefined;
 

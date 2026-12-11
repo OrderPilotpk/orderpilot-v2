@@ -40,7 +40,7 @@ class CookieAuthTokenValidityTest extends TestCase
 
     private function logoutWithCookie(string $token)
     {
-        return $this->call('POST', '/api/v1/auth/logout', [], ['orderpilot_token' => $token], [], ['HTTP_ACCEPT' => 'application/json']);
+        return $this->call('POST', '/api/v1/auth/logout', [], ['orderpilot_token' => $token], [], ['HTTP_ACCEPT' => 'application/json', 'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']);   // the SPA always sends this header (CSRF defence)
     }
 
     public function test_a_valid_cookie_still_authenticates(): void

@@ -7,7 +7,7 @@ Test layers used: backend suites (Laravel, simulated clock via `CarbonImmutable:
 ## Signup and onboarding
 | # | Scenario | Result | Evidence |
 |---|---|---|---|
-| 1 | Marketing site plan -> signup | PASS (signup side) / NOT RUN (marketing site) | `?plan=slug` read by sign-up: `monthlySignupPlanStep` (9); the marketing repo is separate and was not run |
+| 1 | Marketing site plan -> signup | PASS (dashboard side, real browser) / **FAIL (gap)** (marketing site) | `/signup?plan=pkg-premium` preselects Premium and leaves both consent boxes unticked; an unknown slug selects nothing (`signup-plan-premium.png`, `signup-plan-unknown.png`, `monthlySignupPlanStep`). The marketing repo (`D:\orderpilot-website`, unpushed local changes) has **no pricing card or link that carries `?plan=`**, so the end-to-end path does not exist yet. Owner decision: build it in the marketing repo (not pushed by this work) |
 | 2 | Direct signup package selection | PASS | `MonthlySignupConsentTest`, journey 06 |
 | 3 | Changed price / invalid plan | PASS | `a_changed_price_is_refused_with_the_current_quote`, `private_draft_archived_and_unknown_plans_are_not_available` |
 | 4 | Approval with the selected plan | PASS | `MonthlyApprovalTest`, `approveBusinessDialog`, journey 06 |
@@ -34,7 +34,7 @@ Test layers used: backend suites (Laravel, simulated clock via `CarbonImmutable:
 | 17 | WhatsApp-only | PASS | `ModularPackagesTest`, `lock-*.png` (desktop + mobile) |
 | 18 | QR + Web without WhatsApp | PASS | `ModularPackagesTest`, `svcpend-*.png` |
 | 19 | Branded-menu-only | PASS | `ModularPackagesTest`, `svc-*.png` (desktop + mobile) |
-| 20 | Premium | PASS (rules) / NOT RUN (browser) | `ModularPackagesTest`; Premium plan exists in the local audit DB but no restaurant was moved onto it, so no Premium screenshot |
+| 20 | Premium | PASS | `ModularPackagesTest`; real browser: `premium-billing.png`, `premium-overview.png`, `premium-website.png`, `premium-analytics.png` (no lock screen, all included modules open, nothing locked that the plan holds) |
 | 21 | Locked tabs and upgrade screens | PASS | `lock-website.png`, `m-lock-website.png`, `phase7Modules` |
 | 22 | Overview links, settings, quick actions | PASS | `crossProductEntitlements`, `lock-overview.png`, `svc-overview.png` |
 | 23 | Direct API and public URL | PASS | `Enforcement/*Test`, `a_plan_without_the_public_page_has_no_public_page`, new test (analytics refused at the API after downgrade) |
@@ -82,8 +82,8 @@ Test layers used: backend suites (Laravel, simulated clock via `CarbonImmutable:
 |---|---|---|---|
 | 50 | Desktop billing | PASS | `expired-billing.png`, `svcpend-billing.png` |
 | 51 | Mobile billing | PASS | `m-expired-billing.png` |
-| 52 | Change Plan modal | PASS (desktop) / NOT RUN (mobile modal) | `lock-change-plan-modal.png` |
-| 53 | Lifecycle banners and primary actions | PASS (trial, renewal, pending, expired, cancelling) / unit only (grace) | `monthlyShellConsistency` (22), screenshots |
+| 52 | Change Plan modal | PASS (desktop and 390 px) | `lock-change-plan-modal.png`; `m-lock-change-plan-modal.png` and `-scrolled.png` (width 390, x=0, no horizontal overflow, the Choose button is reachable by scrolling inside the dialog) |
+| 53 | Lifecycle banners and primary actions | PASS (trial, renewal, pending, expired, cancelling, grace, Premium active) | `monthlyShellConsistency` (22), screenshots incl. `grace-billing.png` / `m-grace-billing.png` ("Payment overdue", Pay this invoice is the primary action, Change plan secondary, "plan still works for now"). Defect found and fixed: during grace the Cancel card said the plan "keeps working until <a date already past>"; it is no longer offered in grace |
 | 54 | Loading, empty, error states | PASS | `monthlyBillingOwnerUi` (45), `billingParity`, `phase7Modules` |
 | 55 | PAYG ordering, wallet, commission unchanged | PASS | journey 09, `payg-*.png`, `PaygLegacyRegressionMatrixTest` |
 | 56 | Staging deployment smoke | PASS (health, landing, anonymous probes) / BLOCKED (authenticated) | `staging-api/up` 200, dashboard 200; PR #249 itself is not deployed, so cancel returns 404 there by design |
@@ -93,11 +93,99 @@ Test layers used: backend suites (Laravel, simulated clock via `CarbonImmutable:
 |---|---|---|
 | P2 | PR CI red: a PAYG notification test hard-coded 2026-12-15 and failed once the real clock passed 2026-12-11 10:00 UTC | clock frozen inside the test class |
 | P2 | PR CI red (flaky): `subscriptionPaymentsAdmin` read the invoice snapshot before it loaded | the assertion now waits |
+| P2 | CSRF: the session cookie authenticated state-changing requests from a plain cross-origin form (sibling-subdomain page) with no header or token check | cookie honoured for unsafe methods only with `X-Requested-With`; test + browser journeys |
+| P3 | Keyboard focus fell to the page body after closing the change-plan, pay-invoice and cancel dialogs | restore focus to the opener in the shared `DialogContent` (unit test + browser) |
+| P3 | In grace the Cancel card promised the plan "keeps working until" a date already past | card not offered in grace |
 | P1/P2 | Upgrade requests were check-then-write without a lock: two simultaneous asks could create two pending requests, and approve racing reject/withdraw could leave a request "declined" while its plan change was scheduled | request and business row locks inside one transaction (`UpgradeRequestController`, `AdminUpgradeRequestController`); sqlite test plus real multi-process PostgreSQL race test `PostgresMonthlyUpgradeRequestRaceTest` (result: see CI on the final commit) |
 | P1 (found earlier) | Business 360 said "No active plan" for monthly restaurants; owner could not cancel at all (no endpoint) | Business 360 reads the entitled version; owner cancel/resume at period end added |
 No P0 found.
 
-## Dependency scan (production dependencies)
+## Additional acceptance (local, this pass)
+Atomic results. PASS means an assertion ran in a real browser or a test; screenshots alone are not counted.
+| # | Scenario | Result | Evidence |
+|---|---|---|---|
+| 57 | Keyboard: change-plan dialog opens by Enter, Tab and Shift+Tab never leave it, Escape closes it | PASS | `audit2.spec.ts` (14 Tab + 3 Shift+Tab assertions) |
+| 58 | Keyboard: pay-invoice dialog, same checks | PASS | `audit2.spec.ts` |
+| 59 | Keyboard: cancel-subscription dialog, same checks | PASS | `audit2.spec.ts` |
+| 60 | Focus returns to the opening button after Escape | **FAIL then fixed, PASS** | Found in the browser on all three dialogs (focus fell to the page body). Fixed once in the shared `DialogContent`; unit test `dialogFocusRestore.test.tsx`; re-run in the browser: all three restore focus |
+| 61 | Text contrast (WCAG AA 4.5 / 3.0 large) on every billing state and the dialogs | PASS (automated computed-style check, 0 elements below AA) | Premium, grace, renewal, pending billing pages, change-plan and pay dialogs. Not a replacement for a screen-reader review |
+| 62 | No horizontal overflow, desktop 1440 and phone 390 | PASS | document width equals window width on the four billing states and on grace at 390 |
+| 63 | Payment dialog states: empty, inline validation error, consent box | PASS | `pay-dialog-empty.png`, `pay-dialog-validation.png` ("Enter the transaction reference.") |
+| 64 | Payment verification state in the owner UI | PASS | `svcpend-billing.png` (pending badge) and `PaymentVerification*` tests |
+| 65 | Cancel then resume | PASS | `cancelme-cancel-dialog.png`, `cancelme-cancelled-pending.png`, journey 07 |
+| 66 | Entitlement follows a server-side plan change: a new tab, a refresh, and a revocation | PASS (real browser, real backend) | `audit2.spec.ts` multi-tab: locked -> plan switched on the server -> a new tab is unlocked, the old tab is right after refresh, a downgrade locks again on the next load. The server reports the new entitlement immediately (no stale server cache) |
+| 67 | SuperAdmin hears about a new upgrade request while already signed in | PASS | `audit3.spec.ts`: an owner asks in one browser; the open admin session shows the toast within one 30 s refresh and its Review action opens the Upgrades view with that restaurant |
+| 68 | SuperAdmin "bell" | N/A by design | SuperAdmin has no bell: it gets the sidebar badge, the toast and the Upgrades view. The restaurant topbar bell is the owner's. Finding (P3, not changed): the admin dashboard "Needs attention" panel says nothing needs attention while the Finance badge shows pending upgrade requests |
+| 69 | Customer-selected plan is not replaced at approval | PASS | `MonthlyApprovalTest`, `approveBusinessDialog`, journey 06 |
+| 70 | Direct API refuses a module the plan lacks | PASS | analytics returns 403 for the WhatsApp-only restaurant against the live local API; `Enforcement/*Test`, `PreLaunchAcceptanceTest` |
+| 71 | Package combinations A-G (WhatsApp-only, QR+Web, Branded menu, Premium, PAYG, custom plans) | PASS for A, B, C(branded), E(Premium), G(PAYG) in the browser; D (basic digital menu) and F (custom combination) covered by `ModularPackagesTest` and the seeded custom plans (Basic/Pro) only | No separate "Basic digital menu" package exists in the local catalogue; it is the Branded menu in practice |
+
+## Security assessment (billing)
+Method: authorised local accounts, disposable databases, existing PostgreSQL race suites. Result per class; a class is PASS only where an attack was attempted and refused.
+| Class | Result | Evidence |
+|---|---|---|
+| Cross-tenant read/write, IDOR/BOLA | PASS | Existing role/tenant matrices plus `BillingSecurityAbuseTest::one_restaurant_cannot_read_or_withdraw_another_restaurants_upgrade_request...` (404 for foreign id, 403 for a spoofed workspace header, request stays pending) |
+| Privilege escalation (owner to SuperAdmin) | PASS | same test: an owner token is refused on approve and verify; `every_superadmin_route_in_the_application_requires_superadmin` |
+| Authentication, token revocation | PASS | `CookieAuthTokenValidityTest::logout_with_the_cookie_revokes_the_token`, `AuthTest::password_change_in_profile_revokes_other_device_tokens` |
+| SuperAdmin 2FA | PASS | `only_a_superadmin_with_two_factor_reaches_every_endpoint`; code default is on; the local bypass lives only in the gitignored `.env` |
+| SQL injection | PASS | `test_injection_strings_in_references_and_filters_are_inert...` (reference and five admin filters; never a 500; users table intact); Eloquent bindings throughout |
+| XSS | PASS (server) | Responses are JSON only (asserted); React escapes output; the injection text is stored inert |
+| CSRF | **FAIL then fixed, PASS** | The API accepts the `orderpilot_token` HttpOnly cookie (SameSite=Lax) without an Authorization header. A probe showed a cookie-only, form-encoded POST with a sibling-subdomain Origin reached the SuperAdmin reject endpoint and returned 200 (Lax stops other sites, not a hostile page on any `*.orderpilot.pk` subdomain). Fix: `SetTokenFromCookie` honours the cookie for state-changing methods only when `X-Requested-With: XMLHttpRequest` is present (a header a form cannot send; a cross-origin script needs a CORS preflight that only the allow-listed first-party origins pass); the SPA sends it from all four fetch sites. Regression: `test_a_cookie_session_cannot_be_driven_by_a_plain_form_post_from_another_page` (forged form refused, SPA-style request works, GET still works), `csrfHeader.test.ts`, and the real-browser upgrade/cancel/resume journeys still pass. Bearer-token API clients are unaffected |
+| SSRF | N/A | No outbound HTTP, curl or user-supplied URL fetch in the billing code (searched) |
+| File upload: MIME spoofing | PASS | `test_spoofed_proofs_are_judged_by_their_content...`: PHP, HTML and SVG named `.png`, an EXE named `.pdf`, a ZIP named `.jpg`, a GIF header followed by script are all 422 and leave no file. Detection is by file signature, not by name or declared type. (A Windows antivirus deleted the first webshell-style test file mid-run; the test content was made inert, this was not a product failure) |
+| File upload: oversized | PASS | a proof over 10 MB is refused (413 or 422) and nothing is stored |
+| File upload: path traversal | PASS | `..\\`, `../`, a NUL byte and an absolute path in the client file name: the stored path is built only from the business id, payment id and a server UUID |
+| Unauthorised access to proofs and receipts | PASS | `proof_and_receipt_responses_never_leak_storage_paths`, `a_restaurant_never_reads_another_restaurants_invoice_payment_or_receipt`; proofs stream with `nosniff`; storage refuses a public disk |
+| Financial tampering, forged consent | PASS | `test_forged_consent_and_tampered_amounts...`: a different plan version, a lower accepted price, a lower, negative or SQL-text amount are refused and create nothing |
+| Information leakage in errors and logs | PASS | malformed ids give 4xx bodies with no SQL state, vendor path, storage path or key (debug off); no billing `Log::` call carries a token, proof path or secret (searched) |
+| Replay and duplicate submission | PASS | idempotency-key tests; duplicate bank reference tests; upgrade-request duplicate replay |
+| Concurrency | PASS (CI PostgreSQL job) | 19 PostgreSQL classes incl. the new `PostgresMonthlyUpgradeRequestRaceTest` (multi-process), green on the final commit. Not runnable locally (no Docker) |
+| Entitlement bypass | PASS | API 403 for analytics on a WhatsApp-only plan; enforcement suites; downgrade test |
+Residual risks: dependency advisories (below); `application/pdf` proofs are served inline from the API origin with `nosniff` (the API origin is separate from the dashboard origin; consider `attachment` for PDFs); no penetration test by a third party.
+
+## Dependency advisories (high only; none critical)
+| Package | Advisory | Installed -> patched | Exposed? | Status |
+|---|---|---|---|---|
+| laravel/framework 11.56.1 | CVE-2026-142610 (PKSA-7567-ypy7-f3yn) numeric validation exponent DoS | patched 12.74.0 / 13.44.1 | **Yes**: `numeric`/`integer` rules are used in 17 controllers | **OPEN** - needs the framework upgrade (plan in `DEPENDENCY_UPGRADE_PLAN.md`) |
+| laravel/framework | CVE-2026-142612 (PKSA-273f-gxck-7gpy) crafted JSON body DoS | 12.74.0 / 13.38.0 | **Yes**: every JSON endpoint | **OPEN** |
+| laravel/framework | CVE-2026-48019 (PKSA-mdq4-51ck-6kdq) CRLF in the default `email` rule | 12.60.0 / 13.10.0 | **Yes**: sign-up and login validate e-mail | **OPEN** |
+| symfony/http-foundation 7.4.18 | CVE-2026-108082 ReDoS in Cache-Control parsing | 7.4.19 | Yes (request headers) | **FIXED** -> 7.4.26 (inside Laravel 11's constraint) |
+| symfony/http-kernel 7.4.18 | CVE-2026-133743 forwarded-header URL change in inline fragments | 7.4.24 | Fragments/ESI not used | **FIXED** -> 7.4.26 |
+| symfony/filesystem 7.4.18 | CVE-2026-135803 `scheme://` treated as root | 7.4.23 | Not on user input | **FIXED** -> 7.4.26 |
+| league/commonmark | PKSA-m4t9-vsgq-8khn quadratic table parsing | >2.10.1 | Markdown not rendered from user input | **FIXED** -> 2.10.12 |
+| smalot/pdfparser | CVE-2026-134129, PKSA-ktsg-5w3y-mfc6 | 2.15.0 | Used by one test only; was declared as a production dependency | **FIXED**: moved to `require-dev` and bumped to 2.15.0 |
+| react-router / react-router-dom 6.30.6 | GHSA-x8j4-g9rr-8j87 ReDoS in `matchPath`/`matchRoutes` (high); GHSA-wrjc-x8rr-h8h6, GHSA-7m2v-44vx-v55w open redirects; GHSA-337j-9hxr-rhxg SSR | 7.18.3 (no 6.x patch) | ReDoS: a crafted link can hang the visitor's own tab (client-side, no data impact). Open redirects: the login redirect uses router state set by the app, not a URL parameter. SSR: not used (SPA) | **OPEN** - major upgrade, separate PR |
+| zod 3.25.76 | GHSA-mrhx-c7xc-m3w5 memory exhaustion on oversized collections | 4.6.6 | Only owner-entered product-form arrays are validated; self-inflicted | **OPEN** - major upgrade, separate PR |
+Composer advisories: 64 -> 43 (high 9 -> 3, all three laravel/framework). npm webui: 0. Full backend suite re-run after the bumps: 3861 passed. Upgrade plan: `DEPENDENCY_UPGRADE_PLAN.md`.
+
+## Architecture assessment
+- One billing core (plan versions, subscription periods, invoices, payments) with immutable periods enforced by a database trigger; entitlements are derived from the entitled plan version and read by the same resolver in the API middleware, the resource payloads and the frontend lock hook, so a screen cannot disagree with the API.
+- Concurrency is controlled by a fixed lock order (business -> subscription), optimistic `lock_version`, idempotency keys and DB constraints, and is proven by real multi-process PostgreSQL tests. Upgrade-request decisions now follow the same discipline (found and fixed in this pass).
+- Weak points: the framework is on a major version that no longer receives security fixes; the marketing site is not wired to the signup plan link; notices remain in `observe` mode, so real delivery has never been exercised; authenticated staging and AWS state are unverified.
+
+## Production readiness: locally verifiable checks
+| Check | Result | Evidence |
+|---|---|---|
+| Migration compatibility and rollback floor | PASS (CI) | `PostgresBillingMigrationRollbackTest` in the PostgreSQL job; `accepted_price_minor` migration confirmed safe on staging (first deploy used the final version). Production rollback floor itself: BLOCKED (needs the production database) |
+| Scheduler | PASS (configuration) | `routes/console.php` schedules `subscriptions:issue-invoices`, `:notify-due`, `:send-notices`, `:reconcile` and `commercial:reconcile-access-lifecycle`. Whether they run in the ECS task: BLOCKED |
+| Workers | PASS (configuration) / BLOCKED (runtime) | `QUEUE_CONNECTION=database`; worker health on AWS not checked |
+| Private storage | PASS | proof disk refuses a public disk (`CommercialPaymentProofTest`), proofs are served only through authorised routes |
+| Logging and error handling | PASS | ECS task definitions set stderr / info; error bodies carry no internals (test above) |
+| Environment isolation | PASS | PostgreSQL tests refuse to run unless the database is `orderpilot_concurrency_test`; staging deploys on `develop`, production only on manual dispatch; 2FA defaults on |
+| Rollout controls | PASS | five independent flags default off (`onboarding`, `plan_publication`, `transitions`, `servicing`, notices `off/observe/on`) plus notice e-mail off and an approved-copy allow-list |
+| Targeted performance | PASS (CI) | `PostgresMonthlyAuthMeCostTest` (query-count guard for the auth/me path). No load test was run |
+| Backups and restore, IAM, production inventory, historical-order audit, ledger review, receiving-account verification, authenticated staging | **BLOCKED** | no AWS, production or staging credentials in this environment |
+
+## Release decisions
+| Audience | Decision |
+|---|---|
+| Local acceptance | GO |
+| Staging deployment | CONDITIONAL GO: owner approves the merge; notices stay in `observe`, e-mail off |
+| Restaurant demo | CONDITIONAL GO: after staging deploy and one authenticated smoke test |
+| Controlled pilot | NO-GO until: authenticated staging acceptance, backup/restore proof, worker and scheduler health, the production data gates, and an owner decision on the open Laravel advisories (or the upgrade) |
+| Full production | NO-GO until the Laravel upgrade ships and the pilot gates pass |
+
+## Dependency scan (first pass, superseded by the table above)
 | Scope | Result | Decision |
 |---|---|---|
 | webui `npm audit --omit=dev` | 0 findings | none |
