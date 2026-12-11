@@ -170,7 +170,7 @@ export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerS
       {(sub.covered_until || (sub.state === 'grace' && sub.grace_ends_at)) && (
         <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
           {sub.covered_until && (
-            <div className="rounded-xl border border-line bg-counter/60 p-3"><dt className="text-xs text-ink-muted">{sub.state === 'expired' || sub.state === 'cancelled' ? 'Ended' : 'Paid until'}</dt><dd className="font-semibold text-ink" data-testid="covered-until">{formatInZone(sub.covered_until, timezone)}</dd></div>
+            <div className="rounded-xl border border-line bg-counter/60 p-3"><dt className="text-xs text-ink-muted">{sub.state === 'expired' || sub.state === 'cancelled' ? 'Ended' : sub.state === 'trialing' ? 'Trial ends' : 'Paid until'}</dt><dd className="font-semibold text-ink" data-testid="covered-until">{formatInZone(sub.covered_until, timezone)}</dd></div>
           )}
           {sub.state === 'grace' && sub.grace_ends_at && (
             <div className="rounded-xl border border-line bg-counter/60 p-3"><dt className="text-xs text-ink-muted">Pay by</dt><dd className="font-semibold text-ink" data-testid="grace-ends">{formatInZone(sub.grace_ends_at, timezone)}</dd></div>
@@ -351,6 +351,13 @@ export function MonthlyBilling() {
 
       {download.error && <p role="alert" className="text-sm text-danger" data-testid="download-error">{download.error}</p>}
 
+      {!invoices.isLoading && !invoices.isError && history.length === 0 && !payments.isLoading && !payments.isError && (payments.data ?? []).length === 0 ? (
+        <Card className="p-4 sm:p-5 rounded-xl space-y-1" data-testid="billing-empty-history">
+          <h2 className="text-base font-semibold text-ink sm:text-lg">Invoices and payments</h2>
+          <p className="text-sm text-ink-muted">Nothing yet. Your first invoice appears here before your trial ends, and every payment you make is listed with its receipt.</p>
+        </Card>
+      ) : (
+      <>
       <Card className="rounded-xl overflow-hidden" data-testid="invoice-history" aria-labelledby="invoice-history-heading">
         <div className="p-4 sm:p-5 pb-3"><h2 id="invoice-history-heading" className="text-base font-semibold text-ink sm:text-lg">Invoices</h2></div>
         {history.length === 0 ? (
@@ -450,6 +457,9 @@ export function MonthlyBilling() {
           </div>
         )}
       </Card>
+
+      </>
+      )}
 
       <NoticeLanguageSetting workspaceId={workspaceId} isOwner={isOwner} />
       <ChangePlanDialog open={changeOpen} onOpenChange={setChangeOpen} />
