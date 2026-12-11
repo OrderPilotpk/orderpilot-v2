@@ -44,9 +44,16 @@ Method: real local backend + real browser (seeded restaurants: trial, active, en
 
 Local 2FA bypass: `SUPERADMIN_2FA_REQUIRED=false` exists only in the untracked, gitignored `backend/.env` of this machine (and the audit seed cleared 2FA on a local sqlite user). No tracked file sets it; the staging workflow does not set it (code default `true`) and the production workflow defaults it to `true`.
 
+## Verification (final)
+- Frontend: tsc clean; vitest 204 files / 2036 tests. Backend: full suite 3850+ passed (one time-bomb test fixed, see below). CI on `a198464c`: all four jobs pass.
+- Real-backend integration journeys: 28 / 28 passed (a first run was invalidated because I moved the local `.env` aside while its `artisan serve` was running; rerun clean).
+- Local browser audit (real backend, desktop and 390px mobile): 15 journeys incl. WhatsApp-only, branded-menu-only, QR+Web, trial, active, payment pending, expired, cancel and resume, Change plan request -> SuperAdmin badge.
+- `PaygTrialNotificationsTest` hard-coded 2026-12-15 and started failing once the real clock passed 2026-12-11 10:00 UTC; the class now freezes the clock. Unrelated to billing code.
+
 ## Remaining blockers / not done
-- Staging acceptance still needs staging logins or seed access (no AWS access from here).
-- Direct-API/URL, cache-invalidation and tenant-switch behaviour rely on the existing `RequirePremiumFeature` middleware and resolver tests; not re-proved in the browser in this pass.
-- A branded-menu-only and a WhatsApp-only plan were not seeded locally; covered by unit tests (`plan([...])` fixtures), not by a browser screenshot.
-- Incremental cost: no new infrastructure or paid service; a PlanFeaturesCard and lock notices only. Actual spend cannot be read from here.
+- Staging acceptance needs staging logins or seed access.
+- Grace and "cancelled (ended)" states are covered by unit tests and the integration journeys, not by dedicated local screenshots.
+- Direct API/URL, cache invalidation and tenant switching rely on the existing middleware and resolver tests.
+- The seeded local invoice for the re-pointed QR+Web fixture still names the old plan (invoices are immutable snapshots; a local fixture artifact only).
 - Owner decisions still open: retention, notice copy approval, SPF/DKIM, trial-on-login wording.
+- Incremental cost: none (no new service); actual spend cannot be read from here.
