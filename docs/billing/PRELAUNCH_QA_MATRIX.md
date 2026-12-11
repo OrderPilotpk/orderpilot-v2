@@ -58,7 +58,7 @@ Test layers used: backend suites (Laravel, simulated clock via `CarbonImmutable:
 | 33 | Invoice amount and payment instructions | PASS | `InvoiceApiTest`, `the_amount_must_equal_the_invoice_exactly`, `PayInvoiceDialog` tests |
 | 34 | Duplicate bank reference rejected | PASS | `CrossPathReferenceTest::two_restaurants_cannot_use_one_reference...` |
 | 35 | Fake proof does not activate | PASS | `pending_rejected_and_reversed_payments_never_extend_coverage`; only a different SuperAdmin verifies |
-| 36 | Concurrent verification, one period | PASS (idempotency + DB) / NOT RUN (true parallel) | `verifying_a_verified_payment_is_idempotent`, DB overlap trigger test; a real parallel race needs a multi-process PostgreSQL harness not run here |
+| 36 | Concurrent verification, one period | PASS (CI only) | `verifying_a_verified_payment_is_idempotent`, DB overlap trigger; real multi-process PostgreSQL races run in the CI job "Backend PostgreSQL financial integration" (`PostgresMonthlyPaymentRaceTest`, `LifecycleRace`, `ReversalRace`, ...), green on `423fa8d5`. Not runnable locally (no Docker/Postgres here) |
 | 37 | Reversal adjusts coverage | PASS | `ReversalScenarioMatrixTest`, `InvoiceReversalTest` |
 | 38 | Receipt shows the paid period | PASS | `OwnerPaymentActivatedPeriodTest` |
 | 39 | Refund and exception workflow | PASS | `PaymentExceptionAndRefundTest` |
@@ -93,10 +93,21 @@ Test layers used: backend suites (Laravel, simulated clock via `CarbonImmutable:
 |---|---|---|
 | P2 | PR CI red: a PAYG notification test hard-coded 2026-12-15 and failed once the real clock passed 2026-12-11 10:00 UTC | clock frozen inside the test class |
 | P2 | PR CI red (flaky): `subscriptionPaymentsAdmin` read the invoice snapshot before it loaded | the assertion now waits |
+| P1/P2 | Upgrade requests were check-then-write without a lock: two simultaneous asks could create two pending requests, and approve racing reject/withdraw could leave a request "declined" while its plan change was scheduled | request and business row locks inside one transaction (`UpgradeRequestController`, `AdminUpgradeRequestController`); sqlite test plus real multi-process PostgreSQL race test `PostgresMonthlyUpgradeRequestRaceTest` (result: see CI on the final commit) |
 | P1 (found earlier) | Business 360 said "No active plan" for monthly restaurants; owner could not cancel at all (no endpoint) | Business 360 reads the entitled version; owner cancel/resume at period end added |
 No P0 found.
 
+## Dependency scan (production dependencies)
+| Scope | Result | Decision |
+|---|---|---|
+| webui `npm audit --omit=dev` | 0 findings | none |
+| frontend `npm audit --omit=dev` | 3: react-router/react-router-dom 6.30.6 (ReDoS in `matchPath`, open-redirect variants; fix needs v7) and zod 3.25.76 (memory exhaustion on oversized collections; fix needs v4) | Both fixes are major-version migrations. Exposure is client-side (a user's own browser tab), not server availability. Not forced into this billing PR; schedule as a separate tested upgrade. |
+| backend `composer audit --no-dev` | 64 advisories: 9 high, 45 medium, 10 low. High: `laravel/framework` 11.56.1 (numeric-validation exponent DoS, crafted-JSON DoS, CRLF in email rule), `symfony/http-foundation` (ReDoS in Cache-Control parsing), `symfony/http-kernel`, `symfony/filesystem`, `league/commonmark`, `smalot/pdfparser` | The fixes land in Laravel 12.74+/13.x, i.e. a framework major upgrade, which is out of scope and not safe to do blind. No critical advisories. **Release condition:** schedule the Laravel upgrade before full production; for the pilot keep WAF/request-size limits and rate limits in front of the API. |
+No critical finding. No dependency was changed in this PR.
+
 ## Remaining risks
-- Authenticated staging acceptance (BLOCKED) and the real-parallel verification race (NOT RUN).
+- Authenticated staging acceptance (BLOCKED); PR #249 is not deployed to staging.
+- The new upgrade-request race test can only be validated by the CI PostgreSQL job (no local Postgres).
+- Laravel 11 high-severity DoS advisories (see above) need a framework upgrade.
 - Notice delivery was kept at `observe` with email off, so no real e-mail was verified.
 - Premium and mobile Change-plan screenshots were not captured.
