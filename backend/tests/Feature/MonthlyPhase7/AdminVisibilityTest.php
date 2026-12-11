@@ -32,6 +32,19 @@ class AdminVisibilityTest extends TestCase
         $this->assertNotEmpty($row['monthly_plan']['state']);
     }
 
+    public function test_business_360_names_the_monthly_plan_the_restaurant_is_really_on(): void
+    {
+        $version = $this->publishedVersion(['public_storefront', 'web_ordering'], [], 400000, 'Storefront Pro');
+        $business = $this->monthlyBusiness(null, null, 'UTC');
+        $this->startSubscription($business, $version);
+
+        $r = $this->actingAs($this->admin())->getJson('/api/v1/superadmin/businesses/'.$business->id)->assertOk();
+
+        $this->assertStringStartsWith('Storefront Pro', $r->json('data.plan_access.active_subscription.plan_name'));
+        $this->assertSame(4000, (int) $r->json('data.plan_access.active_subscription.amount'));
+        $this->assertNotNull($r->json('data.plan_access.monthly_subscription.state'));
+    }
+
     public function test_a_pending_upgrade_request_is_announced_in_the_admin_notifications_until_it_is_decided(): void
     {
         $version = $this->publishedVersion(['public_storefront', 'website_customization'], [], 200000, 'Branded');

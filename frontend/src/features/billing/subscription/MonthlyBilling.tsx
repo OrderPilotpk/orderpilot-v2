@@ -1,8 +1,9 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Ban, CheckCircle2, Clock, CreditCard, Download, Hourglass, Loader2, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, Clock, CreditCard, Download, Lock, Wallet, Hourglass, Loader2, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { Badge } from '../../../components/ui/badge';
+import { PREMIUM_FEATURE_LABELS, premiumLockFor, type PremiumFeature } from '../../../lib/premiumAccess';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { formatInZone } from '../../../lib/billingDisplay';
@@ -120,7 +121,7 @@ function trialProgress(sub: OwnerSubscription): { left: number; day: number; tot
  * The subscription at a glance, in the same card language as the pay-as-you-go overview: the plan and its price up front, a trial
  * countdown while there is one, then the plain-words state, the key dates and the actions (Change plan, Pay invoice) the page passes in.
  */
-export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerSubscription; timezone: string; actions?: ReactNode }) {
+export function SubscriptionStatusCard({ sub, timezone, actions, payment }: { sub: OwnerSubscription; timezone: string; actions?: ReactNode; payment?: { label: string; tone: Tone } | null }) {
   const view = STATE_VIEW[sub.state] ?? STATE_VIEW.expired;
   const copy = stateCopy(sub, timezone);
   const trial = trialProgress(sub);
@@ -131,7 +132,10 @@ export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerS
           <span className="rounded-xl border border-accent/30 bg-accent-soft p-2 text-accent" aria-hidden="true"><CreditCard className="w-4 h-4" /></span>
           Your subscription
         </h2>
-        <StatusBadge view={view} testId="subscription-state" />
+        <div className="flex flex-wrap items-center gap-2">
+          {payment && <Badge variant={payment.tone} data-testid="payment-state"><Wallet className="w-3.5 h-3.5" aria-hidden="true" />{payment.label}</Badge>}
+          <StatusBadge view={view} testId="subscription-state" />
+        </div>
       </div>
 
       {sub.plan && (
@@ -209,6 +213,36 @@ export function AiUsageCard({ usage, timezone }: { usage: AiUsage | null; timezo
   );
 }
 
+const PLAN_MODULES: PremiumFeature[] = ['public_storefront', 'web_ordering', 'website_customization', 'table_ordering', 'meta_cloud_api', 'whatsapp_gateway', 'ai_bot', 'order_placement', 'analytics', 'knowledge_faqs', 'menu_flyer_processing'];
+
+/** What the plan includes, read from the same entitlements that lock and unlock every screen (so this list can never disagree with them). */
+export function PlanFeaturesCard({ onChangePlan, canChange }: { onChangePlan: () => void; canChange: boolean }) {
+  const features = useWorkspaceStore((st) => st.currentWorkspace.features);
+  const entitlements = useWorkspaceStore((st) => st.currentWorkspace.entitlements);
+  const isSuperAdmin = useWorkspaceStore((st) => Boolean(st.currentUser?.is_superadmin));
+  const rows = PLAN_MODULES.filter((f) => entitlements?.[f] !== undefined || features?.[f] !== undefined)
+    .map((f) => ({ f, included: premiumLockFor(f, features, isSuperAdmin, entitlements) === null }));
+  if (rows.length === 0) return null;
+  return (
+    <Card className="p-4 sm:p-5 rounded-xl space-y-3" data-testid="plan-features-card" aria-labelledby="plan-features-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="plan-features-heading" className="text-base font-semibold text-ink sm:text-lg">What is in your plan</h2>
+        {canChange && <Button type="button" variant="outline" size="sm" onClick={onChangePlan} data-testid="compare-plans">Compare plans</Button>}
+      </div>
+      <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+        {rows.map(({ f, included }) => (
+          <li key={f} className="flex items-center gap-2" data-testid={`plan-feature-${f}`} data-included={included}>
+            {included
+              ? <CheckCircle2 className="w-4 h-4 shrink-0 text-accent" aria-hidden="true" />
+              : <Lock className="w-4 h-4 shrink-0 text-ink-subtle" aria-hidden="true" />}
+            <span className={included ? 'text-ink' : 'text-ink-muted'}>{PREMIUM_FEATURE_LABELS[f]}{included ? '' : ' (not in your plan)'}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function useDownload() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -271,6 +305,12 @@ export function MonthlyBilling() {
   const openInvoice = (invoices.data ?? []).find((i) => i.status === 'open') ?? null;
   const pendingPayment = openInvoice?.payment?.status === 'pending_verification' ? openInvoice.payment : null;
   const history = invoices.data ?? [];
+  // The payment is its own status, independent of the subscription: a submitted payment does not make the plan paid, and an unpaid
+  // renewal does not make an active plan inactive.
+  const paymentState: { label: string; tone: Tone } | null = !invoices.isSuccess ? null
+    : pendingPayment ? { label: 'Payment awaiting verification', tone: 'warning' }
+    : openInvoice ? { label: `Invoice due ${formatPkrMinor(openInvoice.amount_minor)}`, tone: 'warning' }
+    : { label: 'No payment due', tone: 'neutral' };
 
   return (
     <div className="space-y-4" data-testid="monthly-billing">
@@ -281,11 +321,11 @@ export function MonthlyBilling() {
         </Card>
       ) : (
         <SubscriptionStatusCard
-          sub={sub} timezone={timezone}
+          sub={sub} timezone={timezone} payment={paymentState}
           actions={isOwner ? (
             <>
               {openInvoice && !pendingPayment && (
-                <Button type="button" className="min-h-11" disabled={servicingOff} onClick={() => { remember(); setPayOpen(true); }} data-testid="pay-invoice-hero">Pay this invoice</Button>
+                <Button type="button" className="min-h-11" disabled={servicingOff} title={servicingOff ? 'Submitting a payment is temporarily unavailable.' : undefined} onClick={() => { remember(); setPayOpen(true); }} data-testid="pay-invoice">Pay this invoice</Button>
               )}
               <Button type="button" variant="outline" className="min-h-11" onClick={() => setChangeOpen(true)} data-testid="change-plan-billing"><Sparkles className="w-4 h-4 mr-1.5" aria-hidden="true" />Change plan</Button>
             </>
@@ -294,6 +334,7 @@ export function MonthlyBilling() {
       )}
 
       <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />
+      <PlanFeaturesCard onChangePlan={() => setChangeOpen(true)} canChange={isOwner} />
 
       <Card className="p-4 sm:p-5 rounded-xl space-y-4" data-testid="open-invoice-card" aria-labelledby="open-invoice-heading">
         <h2 id="open-invoice-heading" className="text-base font-semibold text-ink sm:text-lg">Current invoice</h2>
@@ -327,15 +368,6 @@ export function MonthlyBilling() {
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              {isOwner && !pendingPayment && (
-                <Button
-                  type="button" className="min-h-11" data-testid="pay-invoice" disabled={servicingOff}
-                  title={servicingOff ? 'Submitting a payment is temporarily unavailable.' : undefined}
-                  onClick={() => { remember(); setPayOpen(true); }}
-                >
-                  Pay this invoice
-                </Button>
-              )}
               <Button
                 type="button" variant="outline" className="min-h-11" data-testid="download-open-invoice"
                 disabled={download.busy === openInvoice.id}

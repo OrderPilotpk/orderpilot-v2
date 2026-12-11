@@ -1,3 +1,4 @@
+import { useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 import { useState } from 'react';
 import { BusinessLogoImage } from '../shared/BusinessLogoImage';
 import { ConfirmModal } from '../ui/confirm-modal';
@@ -53,6 +54,7 @@ export function Sidebar() {
     if (!feature || premiumLockFor(feature, currentWorkspace.features, Boolean(currentUser?.is_superadmin), currentWorkspace.entitlements) === null) return null;
     return <Lock aria-label="Locked" data-testid={`lock-${href.slice(1)}`} className={cn('w-3.5 h-3.5 shrink-0 stroke-[1.75]', sidebarCollapsed && 'lg:hidden', isActive ? 'text-ink-muted' : 'text-ink-subtle')} />;
   };
+  const waInPlan = useWhatsAppInPlan();   // no WhatsApp in the plan: no connection status anywhere
   const waConnected = Boolean(currentWorkspace.whatsappConnected);
   const waDotClass = waConnected ? 'bg-success' : 'bg-danger';
   const waStatusTitle = waConnected ? 'WhatsApp connected' : 'WhatsApp disconnected';
@@ -252,7 +254,7 @@ export function Sidebar() {
                                   {repliedChats > 99 ? '99+' : repliedChats}
                                 </span>
                               )}
-                              {item.href === '/inbox' && repliedChats === 0 && (
+                              {item.href === '/inbox' && waInPlan && repliedChats === 0 && (
                                 <span
                                   className={cn(
                                     'h-2 w-2 shrink-0 rounded-full',

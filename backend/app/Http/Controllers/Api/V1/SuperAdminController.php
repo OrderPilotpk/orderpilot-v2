@@ -502,6 +502,17 @@ class SuperAdminController extends Controller
         if ($monthlyStatus !== null) {
             $planAccess['monthly_subscription'] = $monthlyStatus->toArray() + ['subscription_id' => $monthlyStatus->subscriptionId, 'plan_version_id' => $monthlyStatus->entitledVersionId];
             $planAccess['trial_expired'] = false;
+            // The plan a monthly restaurant is really on (the entitled published version), not the legacy subscription row or "No active plan".
+            $entitledVersion = \App\Models\SubscriptionPlanVersion::query()->find($monthlyStatus->entitledVersionId);
+            if ($entitledVersion !== null) {
+                $planAccess['active_subscription'] = [
+                    'id' => (string) $monthlyStatus->subscriptionId, 'plan_id' => (string) $entitledVersion->plan_id,
+                    'plan_name' => $entitledVersion->name.' (version '.$entitledVersion->version.')', 'status' => $monthlyStatus->state,
+                    'billing_cycle' => 'monthly', 'amount' => $entitledVersion->price_minor / 100, 'currency' => $entitledVersion->currency ?? 'PKR',
+                    'starts_at' => $monthlyStatus->since?->toIso8601String(), 'trial_ends_at' => $monthlyStatus->state === 'trialing' ? $monthlyStatus->coveredUntil?->toIso8601String() : null,
+                    'current_period_ends_at' => $monthlyStatus->coveredUntil?->toIso8601String(),
+                ];
+            }
         }
 
         $computedStatus = match ($business->approval_status) {

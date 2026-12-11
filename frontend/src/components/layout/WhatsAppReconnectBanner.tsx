@@ -1,3 +1,4 @@
+import { useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 import { Link } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
@@ -11,9 +12,10 @@ export const META_TOKEN_INVALID = 'META_TOKEN_INVALID';
  */
 export function WhatsAppReconnectBanner() {
   const { connection } = useWhatsAppConnection();
+  const inPlan = useWhatsAppInPlan();
   const needsReconnect = connection?.transport === 'meta_cloud' && String(connection?.lastError ?? '').startsWith(META_TOKEN_INVALID);
 
-  if (!needsReconnect) return null;
+  if (!needsReconnect || !inPlan) return null;
 
   return (
     <div role="alert" data-testid="whatsapp-reconnect-banner" className="border-b border-danger/30 bg-danger-soft px-4 py-3 text-danger sm:px-6">

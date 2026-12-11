@@ -1,0 +1,36 @@
+# Billing product-integration audit (PR #249)
+
+Method: real local backend + real browser (seeded restaurants: trial, active, entitled, expired, renew, PAYG; SuperAdmin), screenshots in `docs/billing/audit-screenshots/`, plus targeted regression tests. The single source of truth for what a restaurant may use is the entitlement resolver; the UI only presents it (`premiumLockFor` / `useFeatureLock`).
+
+## Feature-by-surface matrix
+
+| Surface | Confirmed defect | Expected | Fix | Verified by |
+|---|---|---|---|---|
+| Overview store-link card | Showed, copied and shared the public URL even when the plan has no public page | Link only with `public_storefront`; if only *website customization* is excluded the link stays | `StoreLinkCard` renders a lock notice (and does not request the address) when `public_storefront` is locked | `crossProductEntitlements.test.tsx`, browser (`excactive-overview.png`) |
+| Overview quick actions / "Recent WhatsApp chats" / go-live checklist | Asked to connect WhatsApp and listed chats for plans without WhatsApp; checklist pointed at a store link that does not exist | Only offer what the plan has | `buildHomeActions`, `buildGoLive`, section gated by `useWhatsAppInPlan` / storefront | `crossProductEntitlements.test.tsx`, `goLiveModel` tests |
+| Overview Today figures | Revenue/analytics numbers shown without Analytics | Lock notice, in-progress count kept | `ModuleLockNotice feature="analytics"` | browser |
+| Sidebar, mobile nav, topbar, reconnect banner, orders header | WhatsApp status dot / chip / "reconnect" warnings with no WhatsApp in plan | Hidden without WhatsApp | `useWhatsAppInPlan` | `crossProductEntitlements.test.tsx` |
+| Settings → WhatsApp tab | Configurable with no WhatsApp in plan | Lock notice with Change plan | `ModuleLockNotice feature="meta_cloud_api"` | tsc + settings tests |
+| Billing page | Two "Pay" buttons; payment and subscription status mixed; no view of what the plan includes | One primary action per state; payment status separate from subscription status; plan contents visible | single `pay-invoice`, `payment-state` badge, `PlanFeaturesCard` (reads the same entitlements as the locks) | `monthlyBillingOwnerUi` (45), `expired-billing.png` |
+| Change plan | Plan list only reachable from a lock | Locked feature → Change plan → all published plans; request only, no immediate charge | `ChangePlanDialog`, `plan_change` recommendation | phase 7 tests, e2e |
+| SuperAdmin businesses list | Wrong plan | Real monthly plan | batch `monthly_plan` in `businesses` | `AdminVisibilityTest`, `admin-businesses.png` |
+| SuperAdmin Business 360 | "No active plan" for monthly restaurants | Entitled plan name/version, price, status, dates | `showBusiness` overrides `plan_access.active_subscription` | `AdminVisibilityTest` |
+| SuperAdmin notifications | Upgrade request produced no notification | Badge, toast, deep link to the waiting queue | `pending_upgrade_requests`, `useAdminNotifications`, sidebar badge | `AdminVisibilityTest`, vitest |
+| Approval dialog | Asked SuperAdmin to pick a plan | Applicant's plan is read-only; change only via Change plan (fresh consent) | `ApproveBusinessDialog` | `approveBusinessDialog` tests, e2e |
+
+## Distinctions kept
+- Public storefront, web ordering and website customization are separate features. Excluding customization never hides the public menu or its link.
+- Dependencies stay in the resolver (web/table ordering need the public page; AI needs the WhatsApp foundation). `UNREPORTED_IS_OPEN` features are never locked on silence, so PAYG and legacy restaurants are untouched (PAYG audit screenshot: no monthly UI).
+- Expired plans keep what the contract promises (sign in, billing, inbox, finishing orders, public menu) — MA-3.
+
+## Verification run
+- Frontend: `tsc` clean; full vitest 203 files / 2031 tests passed.
+- Backend: `MonthlyPhase7` 22 passed; `--filter=SuperAdmin` 177 passed with local monthly flags off (they only fail when a developer's `.env` turns monthly controls on).
+- Browser: owner journeys (trial, active, entitled, expired, renew, PAYG) and SuperAdmin screens captured against the real local backend.
+
+## Remaining blockers / not done
+- Staging acceptance still needs staging logins or seed access (no AWS access from here).
+- Direct-API/URL, cache-invalidation and tenant-switch behaviour rely on the existing `RequirePremiumFeature` middleware and resolver tests; not re-proved in the browser in this pass.
+- A branded-menu-only and a WhatsApp-only plan were not seeded locally; covered by unit tests (`plan([...])` fixtures), not by a browser screenshot.
+- Incremental cost: no new infrastructure or paid service; a PlanFeaturesCard and lock notices only. Actual spend cannot be read from here.
+- Owner decisions still open: retention, notice copy approval, SPF/DKIM, trial-on-login wording.

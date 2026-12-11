@@ -1213,6 +1213,7 @@ export function SettingsPage() {
 
         {/* 2. WHATSAPP */}
         <TabsContent value="whatsapp" className="mt-0 space-y-6">
+          <ModuleLockNotice feature="meta_cloud_api" />
           <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
             <div className="flex items-center justify-between pb-4 border-b border-line">
               <div className="flex items-center gap-3">

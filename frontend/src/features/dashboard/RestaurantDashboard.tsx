@@ -17,6 +17,8 @@ import { dismissChatKeys, useDismissedChats } from '../alerts/dismissedChats';
 import { GoLiveChecklist } from './GoLiveChecklist';
 import { StoreLinkCard } from './StoreLinkCard';
 import { useGoLive } from './useGoLive';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
+import { useFeatureAvailable, useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 
 function Section({ title, aside, children, testId }: { title: string; aside?: ReactNode; children: ReactNode; testId?: string }) {
   return (
@@ -50,6 +52,9 @@ export function RestaurantDashboard() {
   const { currentUser, currentWorkspace } = useWorkspaceStore();
   const openOrderDetail = useUIStore((s) => s.openOrderDetail);
 
+  const waInPlan = useWhatsAppInPlan();   // WhatsApp widgets, chats and warnings exist only when the plan has WhatsApp
+  const storefrontInPlan = useFeatureAvailable('public_storefront');
+  const analyticsInPlan = useFeatureAvailable('analytics');
   const isOwnerOrManager = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
 
   // Same query key and options as the alert strip, so the cache is shared and no extra request is made.
@@ -85,6 +90,8 @@ export function RestaurantDashboard() {
     businessId: currentWorkspace?.id,
     enabled: isOwnerOrManager,
     whatsappConnected: Boolean(currentWorkspace?.whatsappConnected),
+    whatsappInPlan: waInPlan,
+    storefrontInPlan,
     dineInEnabled: currentWorkspace?.dineInEnabled === true,
     orderCount: ordersLoading || ordersError ? null : orders.length,
   });
@@ -102,14 +109,14 @@ export function RestaurantDashboard() {
 
   const dismissedChats = useDismissedChats();
   const actions = useMemo(() => {
-    const raw = buildHomeActions(orders, inboxConversations as unknown[], Boolean(currentWorkspace?.whatsappConnected), Date.now(), dismissedChats);
+    const raw = buildHomeActions(orders, waInPlan ? inboxConversations as unknown[] : [], waInPlan ? Boolean(currentWorkspace?.whatsappConnected) : true, Date.now(), dismissedChats);
     // Inside AppShell, if the setup checklist's current step is already "Connect WhatsApp", don't repeat a second WhatsApp CTA right below it.
     if (inAppShell && goLive.visible && goLive.summary.next?.id === 'whatsapp') {
       return raw.filter((action) => action.id !== 'whatsapp');
     }
     return raw;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders, inboxConversations, dismissedChats, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
+  }, [orders, inboxConversations, waInPlan, dismissedChats, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
 
   const ordersToday = analytics?.orders_today?.count ?? analytics?.ordersTodayData?.count ?? analytics?.ordersToday ?? 0;
   const ordersChange = analytics?.orders_today?.change_pct ?? analytics?.ordersTodayData?.changePct ?? analytics?.ordersChangePct ?? null;
@@ -188,7 +195,12 @@ export function RestaurantDashboard() {
 
       {/* 2. Today, in one calm group. A comparison appears only when the server sent a real, non-zero percentage. */}
       <Section title="Today" testId="home-today">
-        {isAnalyticsForbidden ? (
+        {!analyticsInPlan ? (
+          <div className="space-y-2" data-testid="home-today-locked">
+            <ModuleLockNotice feature="analytics" />
+            {typeof inProgress === 'number' && <p className="text-sm text-ink-muted">{inProgress} {inProgress === 1 ? 'order is' : 'orders are'} in progress.</p>}
+          </div>
+        ) : isAnalyticsForbidden ? (
           <p className="text-sm text-ink-muted">Sales and customer figures are visible to owners and managers. {typeof inProgress === 'number' ? `${inProgress} ${inProgress === 1 ? 'order is' : 'orders are'} in progress.` : ''}</p>
         ) : analyticsError ? (
           <div className="flex flex-wrap items-center gap-3" role="alert">
@@ -233,7 +245,7 @@ export function RestaurantDashboard() {
           )}
         </Section>
 
-        <Section title="Recent WhatsApp chats" aside={<MoreLink to="/inbox">Open inbox</MoreLink>} testId="home-recent-chats">
+        {waInPlan && <Section title="Recent WhatsApp chats" aside={<MoreLink to="/inbox">Open inbox</MoreLink>} testId="home-recent-chats">
           {conversationsLoading ? (
             <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
           ) : conversationsError ? (
@@ -255,7 +267,7 @@ export function RestaurantDashboard() {
               ))}
             </ul>
           )}
-        </Section>
+        </Section>}
       </div>
     </div>
   );

@@ -3,6 +3,8 @@ import { Copy, ExternalLink, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
 import { pickStoreLink, storeShareMessage, whatsappShareUrl } from './storeLink';
+import { useFeatureLock } from '../../hooks/useFeatureLock';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 
 const linkButton =
   'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-paper px-3 text-sm font-semibold text-ink transition-colors hover:bg-counter focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9 shrink-0';
@@ -21,14 +23,17 @@ async function copyLink(url: string) {
  * Nothing is shown while the link is loading or if the server has none, so the card never shows a made-up address.
  */
 export function StoreLinkCard({ businessId, storeName }: { businessId: string | undefined; storeName: string }) {
+  // A plan without the public page has no usable link anywhere: no address, no copy, no share, no open (the lock notice offers the upgrade).
+  const lock = useFeatureLock('public_storefront');
   const { data: url } = useQuery({
     queryKey: ['store-link', businessId],
     queryFn: async () => pickStoreLink(await workspaceApi.getStorefrontDomain()),
-    enabled: Boolean(businessId),
+    enabled: Boolean(businessId) && lock === null,
     staleTime: 5 * 60_000,
     retry: false,
   });
 
+  if (lock !== null) return <ModuleLockNotice feature="public_storefront" />;
   if (!url) return null;
 
   return (

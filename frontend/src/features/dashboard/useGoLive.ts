@@ -20,6 +20,10 @@ interface UseGoLiveOptions {
   /** Only owners and managers set a restaurant up; for everyone else nothing is fetched and nothing is shown. */
   enabled: boolean;
   whatsappConnected: boolean;
+  /** False when the plan has no WhatsApp: the step is left out. */
+  whatsappInPlan?: boolean;
+  /** False when the plan has no public page: the first-order step no longer points at a store link. */
+  storefrontInPlan?: boolean;
   dineInEnabled: boolean;
   /** Orders already loaded by the Home screen: null while they are still loading or failed. */
   orderCount: number | null;
@@ -33,7 +37,7 @@ export interface GoLiveState {
 }
 
 /** Works out the get-live checklist and remembers, per restaurant and per browser, that the owner hid it. */
-export function useGoLive({ businessId, enabled, whatsappConnected, dineInEnabled, orderCount }: UseGoLiveOptions): GoLiveState {
+export function useGoLive({ businessId, enabled, whatsappConnected, whatsappInPlan = true, storefrontInPlan = true, dineInEnabled, orderCount }: UseGoLiveOptions): GoLiveState {
   const [hidden, setHidden] = useState(() => (businessId ? readHidden(businessId) : false));
   const active = Boolean(enabled && businessId && !hidden);
 
@@ -63,6 +67,8 @@ export function useGoLive({ businessId, enabled, whatsappConnected, dineInEnable
   const summary = buildGoLive({
     menuItemCount: menu.data ?? null,
     whatsappConnected,
+    whatsappInPlan,
+    storefrontInPlan,
     orderCount,
     tableCount: tables.data ?? null,
     dineInEnabled,
