@@ -119,35 +119,40 @@ describe('a locked screen says why, with the four causes told apart', () => {
 });
 
 describe('benefits and dynamic plan recommendations', () => {
-  it('shows what the feature gives and the published plans that unlock it, and the owner can ask for one', async () => {
+  it('shows what the feature gives and a Change plan window with every published plan; the owner can choose one', async () => {
     open('whatsappOnly', 'owner');
     wrap(<PremiumFeatureGuard feature="website_customization"><Probe /></PremiumFeatureGuard>);
     expect(screen.getByTestId('feature-benefits').textContent).toMatch(/colours and fonts/);
-    expect(await screen.findByTestId('recommended-qr-web')).toBeTruthy();
-    expect(screen.getByTestId('recommended-premium').textContent).toMatch(/Rs\. 9,000/);
-    expect(getRecommendations).toHaveBeenCalledWith('website_customization');
+    expect(getRecommendations).not.toHaveBeenCalled();   // plans load only when the window opens
 
-    fireEvent.click(screen.getAllByText('Ask for this plan')[0]);
-    await waitFor(() => expect(requestUpgrade).toHaveBeenCalledWith('website_customization', 'v1'));
+    fireEvent.click(screen.getByTestId('change-plan-open'));
+    expect(await screen.findByTestId('plan-card-qr-web')).toBeTruthy();
+    expect(screen.getByTestId('plan-card-premium').textContent).toMatch(/Rs\. 9,000/);
+    expect(getRecommendations).toHaveBeenCalledWith('plan_change');
+
+    fireEvent.click(screen.getByTestId('choose-qr-web'));
+    await waitFor(() => expect(requestUpgrade).toHaveBeenCalledWith('plan_change', 'v1', 'Asked from Website'));
   });
 
-  it('a manager sees the plans but cannot ask; a pending request is shown instead of the button', async () => {
+  it('a manager sees the plans but cannot choose; a pending request is shown instead of the button', async () => {
     open('whatsappOnly', 'manager');
     wrap(<PremiumFeatureGuard feature="website_customization"><Probe /></PremiumFeatureGuard>);
-    expect(await screen.findByTestId('recommended-qr-web')).toBeTruthy();
-    expect(screen.queryByText('Ask for this plan')).toBeNull();
+    fireEvent.click(screen.getByTestId('change-plan-open'));
+    expect(await screen.findByTestId('plan-card-qr-web')).toBeTruthy();
+    expect(screen.queryByTestId('choose-qr-web')).toBeNull();
     expect(screen.getByText('Only the restaurant owner can ask for a plan change.')).toBeTruthy();
     cleanup();
 
     getRecommendations.mockResolvedValue({
-      feature: 'website_customization', label: null, description: null, plans: [{ slug: 'qr-web', name: 'QR and Web', description: null, plan_id: 'p1', plan_version_id: 'v1', is_current: false, price: { amount_minor: 400000, currency: 'PKR', interval: 'month' }, features: [] }],
-      pending_request: { id: 'r1', feature: 'website_customization', plan_version_id: 'v1', status: 'pending', note: null, resolution_note: null },
+      feature: 'plan_change', label: null, description: null, plans: [{ slug: 'qr-web', name: 'QR and Web', description: null, plan_id: 'p1', plan_version_id: 'v1', is_current: false, price: { amount_minor: 400000, currency: 'PKR', interval: 'month' }, features: [] }],
+      pending_request: { id: 'r1', feature: 'plan_change', plan_version_id: 'v1', status: 'pending', note: null, resolution_note: null },
     });
     open('whatsappOnly', 'owner');
     wrap(<PremiumFeatureGuard feature="website_customization"><Probe /></PremiumFeatureGuard>);
+    fireEvent.click(screen.getByTestId('change-plan-open'));
     expect(await screen.findByTestId('upgrade-pending')).toBeTruthy();
     expect(screen.getByText('Request sent')).toBeTruthy();
-    expect(screen.queryByText('Ask for this plan')).toBeNull();
+    expect(screen.queryByTestId('choose-qr-web')).toBeNull();
   });
 
   it('opens and mounts the page in a package that includes the feature', () => {

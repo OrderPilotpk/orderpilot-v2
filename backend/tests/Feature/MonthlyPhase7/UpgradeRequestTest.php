@@ -56,6 +56,18 @@ class UpgradeRequestTest extends TestCase
         return [$business, $owner, $plans];
     }
 
+    public function test_the_change_plan_window_lists_every_published_plan_and_a_request_for_any_of_them_is_accepted(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+
+        $r = $this->asOwner($owner, $business, 'GET', 'recommendations?feature=plan_change')->assertOk();
+        $this->assertEqualsCanonicalizing(array_map(fn ($p) => $p->id, array_values($plans)), array_column($r->json('data.plans'), 'plan_version_id'));
+        $this->assertTrue(collect($r->json('data.plans'))->firstWhere('plan_version_id', $plans['whatsapp']->id)['is_current']);
+
+        $this->asOwner($owner, $business, 'POST', 'upgrade-requests', ['feature' => 'plan_change', 'plan_version_id' => $plans['qrweb']->id, 'note' => 'Asked from Website'])
+            ->assertStatus(201)->assertJsonPath('data.feature', 'plan_change');
+    }
+
     public function test_a_locked_feature_recommends_exactly_the_published_plans_that_unlock_it_cheapest_first(): void
     {
         [$business, $owner, $plans] = $this->world();

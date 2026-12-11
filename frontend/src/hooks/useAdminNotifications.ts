@@ -93,7 +93,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
     queryClient.invalidateQueries({ queryKey: ['upgrade-requests'] });
     if (!announce) return;
     toast.info('Plan upgrade requested', {
-      description: fresh.length === 1 ? `${fresh[0].business_name} asked for a plan with ${fresh[0].feature.replace(/_/g, ' ')}.` : `${fresh.length} restaurants asked for a plan upgrade.`,
+      description: fresh.length === 1 ? `${fresh[0].business_name} asked to change plan${fresh[0].feature === 'plan_change' ? '' : ` for ${fresh[0].feature.replace(/_/g, ' ')}`}.` : `${fresh.length} restaurants asked for a plan upgrade.`,
       duration: 15_000,
       action: { label: 'Review', onClick: () => navigate('/admin/finance?section=subscriptions&view=upgrades') },
     });

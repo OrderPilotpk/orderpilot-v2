@@ -112,8 +112,8 @@ export interface FeatureRecommendations { feature: string; label: string | null;
 export const subscriptionBillingApi = {
   getRecommendations: async (feature: string): Promise<FeatureRecommendations> =>
     (await apiClient<Envelope<FeatureRecommendations>>(`/billing/subscription/recommendations?feature=${encodeURIComponent(feature)}`)).data,
-  requestUpgrade: async (feature: string, planVersionId: string): Promise<UpgradeRequest> =>
-    (await apiClient<Envelope<UpgradeRequest>>('/billing/subscription/upgrade-requests', { method: 'POST', body: JSON.stringify({ feature, plan_version_id: planVersionId }) })).data,
+  requestUpgrade: async (feature: string, planVersionId: string, note?: string): Promise<UpgradeRequest> =>
+    (await apiClient<Envelope<UpgradeRequest>>('/billing/subscription/upgrade-requests', { method: 'POST', body: JSON.stringify({ feature, plan_version_id: planVersionId, ...(note ? { note } : {}) }) })).data,
   withdrawUpgrade: async (id: string): Promise<UpgradeRequest> =>
     (await apiClient<Envelope<UpgradeRequest>>(`/billing/subscription/upgrade-requests/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
   getNoticeLanguage: async (): Promise<NoticeLanguageSetting> => (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language')).data,

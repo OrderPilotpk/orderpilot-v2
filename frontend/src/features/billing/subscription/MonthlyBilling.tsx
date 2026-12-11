@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Ban, CheckCircle2, Clock, Download, Hourglass, Loader2, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, Clock, CreditCard, Download, Hourglass, Loader2, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -9,6 +9,7 @@ import { formatInZone } from '../../../lib/billingDisplay';
 import { formatPkrMinor, walletBillingApi } from '../../settings/api/walletBillingApi';
 import { useRestoreFocus } from '../../superadmin/finance/plans/useRestoreFocus';
 import { PayInvoiceDialog } from './PayInvoiceDialog';
+import { ChangePlanDialog } from '../../../components/shared/ChangePlanDialog';
 import { NoticeLanguageSetting } from './NoticeLanguageSetting';
 import {
   saveBlob, subscriptionBillingApi,
@@ -101,15 +102,55 @@ function stateCopy(sub: OwnerSubscription, tz: string): { headline: string; deta
   }
 }
 
-export function SubscriptionStatusCard({ sub, timezone }: { sub: OwnerSubscription; timezone: string }) {
+const DAY_MS = 86_400_000;
+
+/** Days left and "day X of N" of a free trial, from the server's two dates (display only; nothing is decided from it). */
+function trialProgress(sub: OwnerSubscription): { left: number; day: number; total: number; percent: number } | null {
+  if (sub.state !== 'trialing' || !sub.trial_ends_at) return null;
+  const end = Date.parse(sub.trial_ends_at);
+  const start = sub.started_at ? Date.parse(sub.started_at) : NaN;
+  if (!Number.isFinite(end) || !Number.isFinite(start) || end <= start) return null;
+  const total = Math.max(1, Math.round((end - start) / DAY_MS));
+  const left = Math.max(0, Math.ceil((end - Date.now()) / DAY_MS));
+  const day = Math.min(total, Math.max(1, total - left + 1));
+  return { left, day, total, percent: Math.min(100, Math.max(2, Math.round(((total - left) / total) * 100))) };
+}
+
+/**
+ * The subscription at a glance, in the same card language as the pay-as-you-go overview: the plan and its price up front, a trial
+ * countdown while there is one, then the plain-words state, the key dates and the actions (Change plan, Pay invoice) the page passes in.
+ */
+export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerSubscription; timezone: string; actions?: ReactNode }) {
   const view = STATE_VIEW[sub.state] ?? STATE_VIEW.expired;
   const copy = stateCopy(sub, timezone);
+  const trial = trialProgress(sub);
   return (
-    <Card className="p-5 sm:p-6 rounded-2xl space-y-4" data-testid="subscription-status-card" aria-labelledby="subscription-status-heading">
+    <Card className="p-5 sm:p-6 rounded-2xl space-y-5" data-testid="subscription-status-card" aria-labelledby="subscription-status-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="subscription-status-heading" className="text-base font-semibold text-ink">Your subscription</h2>
+        <h2 id="subscription-status-heading" className="flex items-center gap-2 text-sm font-semibold text-ink-muted">
+          <span className="rounded-xl border border-accent/30 bg-accent-soft p-2 text-accent" aria-hidden="true"><CreditCard className="w-4 h-4" /></span>
+          Your subscription
+        </h2>
         <StatusBadge view={view} testId="subscription-state" />
       </div>
+
+      {sub.plan && (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <p className="text-2xl font-bold tracking-tight text-ink" data-testid="plan-name">{sub.plan.name}<span className="text-sm font-normal text-ink-muted">, version {sub.plan.version}</span></p>
+          <p className="text-ink" data-testid="plan-price"><span className="text-2xl font-bold tracking-tight tabular-nums">{formatPkrMinor(sub.plan.price_minor)}</span><span className="text-sm text-ink-muted">{sub.plan.interval === 'month' ? ' per month' : ''}</span></p>
+        </div>
+      )}
+
+      {trial && (
+        <div className="space-y-1.5" data-testid="trial-progress">
+          <p className="text-sm font-semibold text-ink">{trial.left} {trial.left === 1 ? 'day' : 'days'} of free trial left</p>
+          <div className="h-2 w-full rounded-full bg-counter overflow-hidden" role="progressbar" aria-label="Free trial progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={trial.percent}>
+            <div className="h-full rounded-full bg-accent" style={{ width: `${trial.percent}%` }} />
+          </div>
+          <p className="flex justify-between text-[11px] text-ink-muted"><span>Day {trial.day} of {trial.total}</span><span>Nothing is charged during the trial</span></p>
+        </div>
+      )}
+
       <div role="status" aria-live="polite" className="space-y-1" data-testid="subscription-state-copy">
         <p className="text-sm font-medium text-ink">{copy.headline}</p>
         <p className="text-sm text-ink-muted">{copy.detail}</p>
@@ -126,20 +167,18 @@ export function SubscriptionStatusCard({ sub, timezone }: { sub: OwnerSubscripti
         </p>
       )}
 
-      <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-        {sub.plan && (
-          <>
-            <div><dt className="text-xs text-ink-muted">Plan</dt><dd className="font-semibold text-ink" data-testid="plan-name">{planText(sub.plan)}</dd></div>
-            <div><dt className="text-xs text-ink-muted">Price</dt><dd className="font-semibold text-ink tabular-nums" data-testid="plan-price">{priceText(sub.plan)}</dd></div>
-          </>
-        )}
-        {sub.covered_until && (
-          <div><dt className="text-xs text-ink-muted">{sub.state === 'expired' || sub.state === 'cancelled' ? 'Ended' : 'Paid until'}</dt><dd className="font-semibold text-ink" data-testid="covered-until">{formatInZone(sub.covered_until, timezone)}</dd></div>
-        )}
-        {sub.state === 'grace' && sub.grace_ends_at && (
-          <div><dt className="text-xs text-ink-muted">Pay by</dt><dd className="font-semibold text-ink" data-testid="grace-ends">{formatInZone(sub.grace_ends_at, timezone)}</dd></div>
-        )}
-      </dl>
+      {(sub.covered_until || (sub.state === 'grace' && sub.grace_ends_at)) && (
+        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+          {sub.covered_until && (
+            <div className="rounded-xl border border-line bg-counter/60 p-3"><dt className="text-xs text-ink-muted">{sub.state === 'expired' || sub.state === 'cancelled' ? 'Ended' : 'Paid until'}</dt><dd className="font-semibold text-ink" data-testid="covered-until">{formatInZone(sub.covered_until, timezone)}</dd></div>
+          )}
+          {sub.state === 'grace' && sub.grace_ends_at && (
+            <div className="rounded-xl border border-line bg-counter/60 p-3"><dt className="text-xs text-ink-muted">Pay by</dt><dd className="font-semibold text-ink" data-testid="grace-ends">{formatInZone(sub.grace_ends_at, timezone)}</dd></div>
+          )}
+        </dl>
+      )}
+
+      {actions && <div className="flex flex-wrap gap-2 border-t border-line pt-4" data-testid="subscription-actions">{actions}</div>}
     </Card>
   );
 }
@@ -206,6 +245,7 @@ export function MonthlyBilling() {
   const accounts = useQuery({ queryKey: ['wallet-receiving-accounts', workspaceId], queryFn: walletBillingApi.getReceivingAccounts, enabled: enabled && isOwner, staleTime: 60_000 });
 
   const [payOpen, setPayOpen] = useState(false);
+  const [changeOpen, setChangeOpen] = useState(false);
   const { remember, onCloseAutoFocus } = useRestoreFocus('[data-testid="download-open-invoice"]');
   const download = useDownload();
   const paymentsById = new Map<string, SubscriptionPayment>((payments.data ?? []).map((p) => [p.id, p]));
@@ -240,7 +280,17 @@ export function MonthlyBilling() {
           <p className="text-sm text-ink-muted">Please contact OrderPilot support.</p>
         </Card>
       ) : (
-        <SubscriptionStatusCard sub={sub} timezone={timezone} />
+        <SubscriptionStatusCard
+          sub={sub} timezone={timezone}
+          actions={isOwner ? (
+            <>
+              {openInvoice && !pendingPayment && (
+                <Button type="button" className="min-h-11" disabled={servicingOff} onClick={() => { remember(); setPayOpen(true); }} data-testid="pay-invoice-hero">Pay this invoice</Button>
+              )}
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => setChangeOpen(true)} data-testid="change-plan-billing"><Sparkles className="w-4 h-4 mr-1.5" aria-hidden="true" />Change plan</Button>
+            </>
+          ) : undefined}
+        />
       )}
 
       <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />
@@ -402,6 +452,7 @@ export function MonthlyBilling() {
       </Card>
 
       <NoticeLanguageSetting workspaceId={workspaceId} isOwner={isOwner} />
+      <ChangePlanDialog open={changeOpen} onOpenChange={setChangeOpen} />
 
       {isOwner && openInvoice && (
         <PayInvoiceDialog

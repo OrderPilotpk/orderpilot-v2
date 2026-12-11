@@ -1,7 +1,7 @@
 {
   "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
   "branch": "test/monthly-phase-4-integrated-journeys",
-  "restaurant": "INT Chain Grill 3005460",
+  "restaurant": "INT Chain Grill 9348911",
   "leadDaysForJobs": 60,
   "steps": [
     {
@@ -32,7 +32,7 @@
     {
       "step": "verify-initial",
       "result": "pass",
-      "detail": "SuperAdmin verifies; first period ends 24-Jan-2027."
+      "detail": "SuperAdmin verifies; first period ends 25-Jan-2027."
     },
     {
       "step": "owner-pays-renewal",
@@ -42,7 +42,7 @@
     {
       "step": "contiguous",
       "result": "pass",
-      "detail": "Renewal period starts 24-Jan-2027 = end of the first period (24-Jan-2027); ends 24-Feb-2027. No gap, no overlap."
+      "detail": "Renewal period starts 25-Jan-2027 = end of the first period (25-Jan-2027); ends 25-Feb-2027. No gap, no overlap."
     },
     {
       "step": "reverse",
@@ -52,7 +52,7 @@
     {
       "step": "owner-sees",
       "result": "pass",
-      "detail": "Owner: the renewal invoice is open again, the payment shows Reversed, \"Paid until\" is back to 24-Jan-2027."
+      "detail": "Owner: the renewal invoice is open again, the payment shows Reversed, \"Paid until\" is back to 25-Jan-2027."
     }
   ]
 }
