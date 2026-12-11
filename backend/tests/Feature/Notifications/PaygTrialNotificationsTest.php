@@ -43,6 +43,9 @@ class PaygTrialNotificationsTest extends TestCase
         parent::setUp();
         config(['commercial_billing.prepaid_enabled' => true]);
         $this->ends = CarbonImmutable::parse('2026-12-15 09:00:00', 'UTC');
+        // The scenario is fixed on this date: freeze the clock inside it so rows created by a test are never "from the future" once the real date passes it.
+        CarbonImmutable::setTestNow($this->ends->subHours(100));
+        \Carbon\Carbon::setTestNow($this->ends->subHours(100));
     }
 
     // ---- defaults and modes ------------------------------------------------------------------------------------------------
