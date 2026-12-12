@@ -7,7 +7,7 @@ Test layers used: backend suites (Laravel, simulated clock via `CarbonImmutable:
 ## Signup and onboarding
 | # | Scenario | Result | Evidence |
 |---|---|---|---|
-| 1 | Marketing site plan -> signup | PASS (dashboard side, real browser) / **FAIL (gap)** (marketing site) | `/signup?plan=pkg-premium` preselects Premium and leaves both consent boxes unticked; an unknown slug selects nothing (`signup-plan-premium.png`, `signup-plan-unknown.png`, `monthlySignupPlanStep`). The marketing repo (`D:\orderpilot-website`, unpushed local changes) has **no pricing card or link that carries `?plan=`**, so the end-to-end path does not exist yet. Owner decision: build it in the marketing repo (not pushed by this work) |
+| 1 | Marketing site plan -> signup | PASS (dashboard side and marketing site, local preview) | The marketing `/pricing` page now lists the published packages from the public API (server-side, cached 5 minutes), shows the API price, and each package links to `/signup?plan=<slug>`, where it is preselected and consent is never pre-ticked (`audit4.spec.ts`, `marketing-pricing-packages.png`, `marketing-to-signup.png`). API down, malformed payload, a hostile slug and a negative price all fall back to the existing static page. Marketing change is **uncommitted in `D:\orderpilot-website`** (that repo also holds unrelated local edits); nothing was pushed or deployed. Set `ORDERPILOT_API_BASE` and `NEXT_PUBLIC_APP_URL` there before a real deploy |
 | 2 | Direct signup package selection | PASS | `MonthlySignupConsentTest`, journey 06 |
 | 3 | Changed price / invalid plan | PASS | `a_changed_price_is_refused_with_the_current_quote`, `private_draft_archived_and_unknown_plans_are_not_available` |
 | 4 | Approval with the selected plan | PASS | `MonthlyApprovalTest`, `approveBusinessDialog`, journey 06 |
@@ -115,7 +115,7 @@ Atomic results. PASS means an assertion ran in a real browser or a test; screens
 | 65 | Cancel then resume | PASS | `cancelme-cancel-dialog.png`, `cancelme-cancelled-pending.png`, journey 07 |
 | 66 | Entitlement follows a server-side plan change: a new tab, a refresh, and a revocation | PASS (real browser, real backend) | `audit2.spec.ts` multi-tab: locked -> plan switched on the server -> a new tab is unlocked, the old tab is right after refresh, a downgrade locks again on the next load. The server reports the new entitlement immediately (no stale server cache) |
 | 67 | SuperAdmin hears about a new upgrade request while already signed in | PASS | `audit3.spec.ts`: an owner asks in one browser; the open admin session shows the toast within one 30 s refresh and its Review action opens the Upgrades view with that restaurant |
-| 68 | SuperAdmin "bell" | N/A by design | SuperAdmin has no bell: it gets the sidebar badge, the toast and the Upgrades view. The restaurant topbar bell is the owner's. Finding (P3, not changed): the admin dashboard "Needs attention" panel says nothing needs attention while the Finance badge shows pending upgrade requests |
+| 68 | SuperAdmin "bell" | N/A by design | SuperAdmin has no bell: it gets the sidebar badge, the toast and the Upgrades view. The restaurant topbar bell is the owner's. Finding (P3) FIXED: the dashboard "Needs attention" panel now lists pending plan change requests with business names and a Review button that opens the Upgrades view (`superadminWalletTopUps.test.tsx`) |
 | 69 | Customer-selected plan is not replaced at approval | PASS | `MonthlyApprovalTest`, `approveBusinessDialog`, journey 06 |
 | 70 | Direct API refuses a module the plan lacks | PASS | analytics returns 403 for the WhatsApp-only restaurant against the live local API; `Enforcement/*Test`, `PreLaunchAcceptanceTest` |
 | 71 | Package combinations A-G (WhatsApp-only, QR+Web, Branded menu, Premium, PAYG, custom plans) | PASS for A, B, C(branded), E(Premium), G(PAYG) in the browser; D (basic digital menu) and F (custom combination) covered by `ModularPackagesTest` and the seeded custom plans (Basic/Pro) only | No separate "Basic digital menu" package exists in the local catalogue; it is the Branded menu in practice |
@@ -154,6 +154,7 @@ Residual risks: dependency advisories (below); `application/pdf` proofs are serv
 | symfony/filesystem 7.4.18 | CVE-2026-135803 `scheme://` treated as root | 7.4.23 | Not on user input | **FIXED** -> 7.4.26 |
 | league/commonmark | PKSA-m4t9-vsgq-8khn quadratic table parsing | >2.10.1 | Markdown not rendered from user input | **FIXED** -> 2.10.12 |
 | smalot/pdfparser | CVE-2026-134129, PKSA-ktsg-5w3y-mfc6 | 2.15.0 | Used by one test only; was declared as a production dependency | **FIXED**: moved to `require-dev` and bumped to 2.15.0 |
+| (Laravel) | | | | **PR #250** upgrades laravel/framework to 12.77.0: `composer audit` reports no advisories; backend suite 3805 passed; one real Laravel-12 behaviour change found and fixed (container no longer injects a constructor `= null` default, which made `CommercialStatementService` ignore the platform payment-terms policy) |
 | react-router / react-router-dom 6.30.6 | GHSA-x8j4-g9rr-8j87 ReDoS in `matchPath`/`matchRoutes` (high); GHSA-wrjc-x8rr-h8h6, GHSA-7m2v-44vx-v55w open redirects; GHSA-337j-9hxr-rhxg SSR | 7.18.3 (no 6.x patch) | ReDoS: a crafted link can hang the visitor's own tab (client-side, no data impact). Open redirects: the login redirect uses router state set by the app, not a URL parameter. SSR: not used (SPA) | **OPEN** - major upgrade, separate PR |
 | zod 3.25.76 | GHSA-mrhx-c7xc-m3w5 memory exhaustion on oversized collections | 4.6.6 | Only owner-entered product-form arrays are validated; self-inflicted | **OPEN** - major upgrade, separate PR |
 Composer advisories: 64 -> 43 (high 9 -> 3, all three laravel/framework). npm webui: 0. Full backend suite re-run after the bumps: 3861 passed. Upgrade plan: `DEPENDENCY_UPGRADE_PLAN.md`.
@@ -176,11 +177,50 @@ Composer advisories: 64 -> 43 (high 9 -> 3, all three laravel/framework). npm we
 | Targeted performance | PASS (CI) | `PostgresMonthlyAuthMeCostTest` (query-count guard for the auth/me path). No load test was run |
 | Backups and restore, IAM, production inventory, historical-order audit, ledger review, receiving-account verification, authenticated staging | **BLOCKED** | no AWS, production or staging credentials in this environment |
 
+## Staging release readiness (before merging #249)
+What the repository proves, what only AWS can prove, and the exact owner actions. Nothing below touched production.
+
+| Check | Result | Evidence / owner action |
+|---|---|---|
+| PR #249 changes the database | **No** (verified) | `git diff origin/develop..#249 -- backend/database` is empty: no migrations. The staging deploy runs `php artisan migrate --force` on merge, and it will have nothing new to run for this PR |
+| PR #249 changes infrastructure or runtime config | **No** (verified) | the diff touches no `infra/`, no `backend/config`, no `bootstrap`; the only workflow change is the CI test list. One route file adds owner cancel/uncancel |
+| Staging deploy cannot target production | PASS (repository) | `deploy-staging.yml` refuses to run unless the ECS service, log group, task family and secret ARN prefix (`staging/orderpilot/backend-`) are the staging ones; production deploys only by manual dispatch with `dry_run` ticked by default; monthly controls on staging are literal workflow values |
+| Staging database is a different database from production | **BLOCKED** (needs AWS) | The task definition reads `DB_HOST`, `DB_DATABASE`, `DB_USERNAME`, `REDIS_HOST`, `AWS_BUCKET` from the staging Secrets Manager secret. **Owner action:** compare `staging/orderpilot/backend` with the production secret in ap-south-1 and confirm all five differ and that the staging DB user has no grant on the production database. Record yes/no only, never the values |
+| Backup readiness | **BLOCKED** (needs AWS) | **Owner action:** confirm automated backups are on for the staging RDS instance (retention 7 days or more), take a manual snapshot immediately before the merge and note its id. Because #249 has no migration, rollback is "redeploy the previous image"; the snapshot is a safety net, not a dependency |
+| Staging monthly controls and notices | **BLOCKED** (needs GitHub variables) | **Owner action:** confirm the `STAGING_COMMERCIAL_MONTHLY_*` variables keep notices at `observe` and e-mail off. Nothing in #249 changes them |
+| Authenticated staging accounts for acceptance | **BLOCKED** | **Owner action:** provide (or create) one SuperAdmin with 2FA enrolled and two test restaurants (one owner, one manager) on staging, through the owner's own channel |
+
+Pre-merge staging baseline (anonymous, read-only, today): `/up` 200 with `X-Content-Type-Options: nosniff` and HSTS; `GET /auth/me` without a token 401; credentialed CORS preflight: `https://evil.example` and the look-alike `https://orderpilot.pk.evil.example` get **no** `Access-Control-Allow-Origin`; `https://staging.orderpilot.pk` gets its own origin with `Allow-Credentials: true` and `x-requested-with` allowed (the header the CSRF fix needs).
+
+### Verification to run on staging immediately after the approved merge
+| # | Check | How |
+|---|---|---|
+| 1 | CSRF protection deployed | a cookie-only form POST (no `X-Requested-With`) to a state-changing route is refused 401 while the SPA works |
+| 2 | Credentialed CORS | repeat the preflight probes above after deploy |
+| 3 | SuperAdmin 2FA | log in as the SuperAdmin: the 2FA challenge is required; no bypass variable is set |
+| 4 | Tenant isolation | owner A requests owner B's invoice, payment, proof and upgrade request: 404/403, nothing changes |
+| 5 | Payment verification | owner submits a proof, a **different** SuperAdmin verifies, the period starts; the submitter cannot verify |
+| 6 | Entitlement enforcement | a WhatsApp-only restaurant gets 403 on analytics at the API and a locked screen in the UI; the public page of a plan without it is absent |
+| 7 | Scheduler and worker health | CloudWatch shows the `subscriptions:*` and `commercial:reconcile-access-lifecycle` schedule firing and the queue draining; no failed jobs |
+| 8 | Real e-mail stays off | notices mode `observe`, no outbound subscription e-mail in the mail log |
+
+## Production gates (none can be passed from this environment)
+| Gate | Status | Owner action |
+|---|---|---|
+| Production inventory (businesses by billing model, open trials, wallets) | BLOCKED | run the read-only inventory against a production replica or snapshot and record the counts |
+| Backup and restore | BLOCKED | restore the latest production snapshot to a scratch instance and run the migrations dry-run against it |
+| Rollback floor | BLOCKED | confirm the lowest migration the previous image can run against; #249 adds none |
+| Historical order audit and ledger review | BLOCKED | run the existing reconciliation commands against the restored copy; zero unexplained differences required |
+| Receiving-account verification | BLOCKED | confirm the bank/JazzCash/Easypaisa details shown in the pay dialog with the finance owner |
+| Workers, scheduler, IAM | BLOCKED | confirm ECS worker and scheduler services run and the task roles have no access to the other environment |
+| Laravel advisories | OPEN | PR #250 (Laravel 12.77, composer audit clean) must be merged and soaked on staging first |
+
 ## Release decisions
 | Audience | Decision |
 |---|---|
 | Local acceptance | GO |
-| Staging deployment | CONDITIONAL GO: owner approves the merge; notices stay in `observe`, e-mail off |
+| Staging deployment of #249 | CONDITIONAL GO: code-only change (no migration, no infra change); needs the owner to confirm staging DB isolation and take a snapshot (see Staging release readiness), then approve the merge; notices stay in `observe`, e-mail off |
+| Staging deployment of #250 (Laravel 12) | NOT YET: separate approval after #249 is accepted on staging and #250 CI is green |
 | Restaurant demo | CONDITIONAL GO: after staging deploy and one authenticated smoke test |
 | Controlled pilot | NO-GO until: authenticated staging acceptance, backup/restore proof, worker and scheduler health, the production data gates, and an owner decision on the open Laravel advisories (or the upgrade) |
 | Full production | NO-GO until the Laravel upgrade ships and the pilot gates pass |
