@@ -114,6 +114,7 @@ export interface ModelTransitionNote { code: string; message: string }
 export interface OwnerModelTransition { id: string; status: 'scheduled' | 'blocked' | 'failed' | 'executed' | 'cancelled' | 'superseded'; to_model: string; effective_at: string | null; is_pending: boolean }
 export interface OwnerModelTransitionState {
   current_model: string | null;
+  payg_terms_version?: string;
   enabled: boolean;
   effective_at: string | null;
   readiness: { eligible: boolean; blockers: ModelTransitionNote[]; advisories: ModelTransitionNote[] } | null;
@@ -122,8 +123,8 @@ export interface OwnerModelTransitionState {
 
 export const subscriptionBillingApi = {
   getModelTransition: async (): Promise<OwnerModelTransitionState> => (await apiClient<Envelope<OwnerModelTransitionState>>('/billing/subscription/model-transition')).data,
-  requestModelTransition: async (idempotencyKey: string): Promise<OwnerModelTransition> =>
-    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', { method: 'POST', body: JSON.stringify({ consent: true, idempotency_key: idempotencyKey }) })).data,
+  requestModelTransition: async (idempotencyKey: string, paygTermsVersion: string): Promise<OwnerModelTransition> =>
+    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', { method: 'POST', body: JSON.stringify({ consent: true, payg_terms_version: paygTermsVersion, idempotency_key: idempotencyKey }) })).data,
   withdrawModelTransition: async (id: string): Promise<OwnerModelTransition> =>
     (await apiClient<Envelope<OwnerModelTransition>>(`/billing/subscription/model-transition/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
   getRecommendations: async (feature: string): Promise<FeatureRecommendations> =>
@@ -182,6 +183,7 @@ export function saveBlob(blob: Blob, filename: string): void {
 
 /** Opens the browser's print dialog for a downloaded PDF through a hidden frame (the same document as the download, so print and PDF never differ). */
 export function printBlob(blob: Blob): void {
+  if (blob.type !== 'application/pdf') return;   // only ever print a PDF, never an error body
   const url = URL.createObjectURL(blob);
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');

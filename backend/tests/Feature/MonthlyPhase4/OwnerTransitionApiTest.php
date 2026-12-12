@@ -15,6 +15,11 @@ class OwnerTransitionApiTest extends TestCase
 {
     use RefreshDatabase, TransitionFixtures;
 
+    private function terms(): string
+    {
+        return app(\App\Domain\CommercialBilling\Onboarding\PublicPaygOffer::class)->fingerprint();
+    }
+
     private const URL = '/api/v1/billing/subscription/model-transition';
 
     protected function setUp(): void
@@ -44,6 +49,16 @@ class OwnerTransitionApiTest extends TestCase
         return $this->actingAs($user)->withHeader('X-Business-Id', $business->id);
     }
 
+    public function test_consent_is_bound_to_the_payg_terms_shown(): void
+    {
+        [$b] = $this->monthlyWithPeriod($this->t0->addDays(10));
+        $owner = $this->member($b, 'owner');
+        $this->assertSame($this->terms(), $this->as($owner, $b)->getJson(self::URL)->json('data.payg_terms_version'));
+        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 't-1'])->assertStatus(422);
+        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => 'stale', 'idempotency_key' => 't-2'])->assertStatus(409)->assertJsonPath('error.code', 'PAYG_TERMS_CHANGED');
+        $this->assertSame(0, \App\Models\BusinessCommercialModelTransition::query()->where('business_id', $b->id)->count());
+    }
+
     public function test_the_owner_schedules_and_withdraws_and_nothing_is_switched_early(): void
     {
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(10));
@@ -53,9 +68,9 @@ class OwnerTransitionApiTest extends TestCase
         $this->assertNotNull($show->json('data.effective_at'));
 
         $this->as($owner, $b)->postJson(self::URL, ['idempotency_key' => 'o-1'])->assertStatus(422);           // consent is required
-        $created = $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'o-1'])->assertCreated()
+        $created = $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'o-1'])->assertCreated()
             ->assertJsonPath('data.status', 'scheduled')->assertJsonPath('data.to_model', 'payg')->assertJsonMissingPath('data.scheduled_by_id');
-        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'o-1'])->assertOk()->assertJsonPath('meta.replayed', true);
+        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'o-1'])->assertOk()->assertJsonPath('meta.replayed', true);
         $this->assertSame(1, Transition::query()->count());
         $this->assertSame('monthly_subscription', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $b->id));
         $this->assertSame('Requested by the restaurant owner', Transition::query()->first()->reason);
@@ -70,17 +85,17 @@ class OwnerTransitionApiTest extends TestCase
         $manager = $this->member($b, 'manager');
         $operator = $this->member($b, 'operator');
         $this->as($manager, $b)->getJson(self::URL)->assertOk();
-        $this->as($manager, $b)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'm-1'])->assertForbidden();
+        $this->as($manager, $b)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'm-1'])->assertForbidden();
         $this->as($operator, $b)->getJson(self::URL)->assertForbidden();
         $this->assertSame(0, Transition::query()->count());
 
         $owner = $this->member($b, 'owner');
         $this->enable(false, true);
         $this->as($owner, $b)->getJson(self::URL)->assertOk()->assertJsonPath('data.enabled', false);
-        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'd-1'])->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_MODEL_TRANSITIONS_DISABLED');
+        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'd-1'])->assertStatus(409)->assertJsonPath('error.code', 'COMMERCIAL_MODEL_TRANSITIONS_DISABLED');
         $this->enable();
         $this->makeOrder($b, ['status' => 'new']);                                                                 // advisory only when scheduled: checked again at the effective time
-        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'r-1'])->assertCreated();
+        $this->as($owner, $b)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'r-1'])->assertCreated();
         $this->assertSame(1, Transition::query()->count());
     }
 
@@ -96,15 +111,15 @@ class OwnerTransitionApiTest extends TestCase
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(10));
         $ownerA = $this->member($a, 'owner');
         $ownerB = $this->member($b, 'owner');
-        $id = $this->as($ownerA, $a)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'a-1'])->assertCreated()->json('data.id');
+        $id = $this->as($ownerA, $a)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'a-1'])->assertCreated()->json('data.id');
 
         $this->as($ownerB, $b)->deleteJson(self::URL.'/'.$id)->assertNotFound()->assertJsonPath('error.code', 'COMMERCIAL_MODEL_TRANSITION_NOT_FOUND');
-        $this->as($ownerB, $a)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'x'])->assertForbidden();   // not a member of A
+        $this->as($ownerB, $a)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'x'])->assertForbidden();   // not a member of A
         $this->assertSame('scheduled', Transition::query()->findOrFail($id)->status);
 
         $payg = $this->paygBusiness();
         $paygOwner = $this->member($payg, 'owner');
         $this->as($paygOwner, $payg)->getJson(self::URL)->assertOk()->assertJsonPath('data.enabled', false)->assertJsonPath('data.readiness', null);
-        $this->as($paygOwner, $payg)->postJson(self::URL, ['consent' => true, 'idempotency_key' => 'p-1'])->assertStatus(404)->assertJsonPath('error.code', 'SUBSCRIPTION_NOT_FOUND');
+        $this->as($paygOwner, $payg)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'p-1'])->assertStatus(404)->assertJsonPath('error.code', 'SUBSCRIPTION_NOT_FOUND');
     }
 }

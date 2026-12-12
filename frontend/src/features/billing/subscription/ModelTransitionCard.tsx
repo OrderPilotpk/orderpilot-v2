@@ -26,7 +26,7 @@ export function ModelTransitionCard({ workspaceId, timezone }: { workspaceId: st
   const idemKey = useRef<string | null>(null);
   const invalidate = () => queryClient.invalidateQueries({ queryKey: key });
   const request = useMutation({
-    mutationFn: () => subscriptionBillingApi.requestModelTransition((idemKey.current ??= newKey())),
+    mutationFn: () => subscriptionBillingApi.requestModelTransition((idemKey.current ??= newKey()), state.data?.payg_terms_version ?? ''),
     onSuccess: () => { idemKey.current = null; setOpen(false); setConsent(false); void invalidate(); },
   });
   const withdraw = useMutation({ mutationFn: (id: string) => subscriptionBillingApi.withdrawModelTransition(id), onSuccess: () => void invalidate() });

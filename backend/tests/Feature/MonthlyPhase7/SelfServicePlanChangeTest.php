@@ -154,6 +154,41 @@ class SelfServicePlanChangeTest extends TestCase
         $this->assertSame($plans['basic']->id, \App\Models\SubscriptionInvoice::query()->whereKey($invoice->id)->value('plan_version_id'), 'the issued invoice keeps the plan it was issued on');
     }
 
+    public function test_a_downgrade_is_scheduled_the_same_way_and_a_pending_payment_is_left_untouched(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+        $sub = BusinessSubscription::query()->where('business_id', $business->id)->first();
+        $payment = $this->verifiedPayment($sub, $plans['basic'], CarbonImmutable::now()->addMonth());
+        $before = $payment->fresh()->only(['status', 'amount_minor', 'accepted_plan_version_id', 'subscription_invoice_id']);
+        $cheaper = $this->published(['ai_bot'], 100000, 'Lite');
+
+        $this->asUser($owner, $business, 'POST', ['plan_version_id' => $cheaper->id, 'accepted_price_minor' => 100000, 'consent' => true])->assertOk();
+        $fresh = BusinessSubscription::query()->where('business_id', $business->id)->first();
+        $this->assertSame($cheaper->id, $fresh->scheduled_plan_version_id);
+        $this->assertSame($plans['basic']->id, $fresh->plan_version_id, 'still on the paid plan until the renewal');
+        $this->assertSame($before, $payment->fresh()->only(['status', 'amount_minor', 'accepted_plan_version_id', 'subscription_invoice_id']), 'the payment and its invoice are untouched');
+    }
+
+    public function test_old_and_new_workflows_cannot_create_conflicting_scheduled_changes(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+        config(['commercial_billing.subscription.upgrade_requests_enabled' => true]);
+        $admin = User::factory()->create(['is_superadmin' => true, 'email_verified_at' => now()]);
+        $req = fn () => $this->actingAs($owner)->withHeaders(['X-Business-Id' => $business->id])->postJson('/api/v1/billing/subscription/upgrade-requests', ['feature' => 'plan_change', 'plan_version_id' => $plans['pro']->id]);
+
+        // a legacy request pending, then the owner's own change wins, and approving the old one afterwards cannot schedule a second change
+        $id = $req()->assertStatus(201)->json('data.id');
+        $this->asUser($owner, $business, 'POST', ['plan_version_id' => $plans['pro']->id, 'accepted_price_minor' => 900000, 'consent' => true])->assertOk();
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/subscription-billing/upgrade-requests/$id/approve", ['note' => 'late approval'])->assertStatus(409);
+        $this->assertSame(1, \App\Models\SubscriptionUpgradeRequest::query()->where('business_id', $business->id)->count());
+        $this->assertSame('withdrawn', \App\Models\SubscriptionUpgradeRequest::find($id)->status);
+
+        // while a change is scheduled no new legacy request can be created, and a second self-service change is refused
+        $req()->assertStatus(409)->assertJsonPath('error.code', 'PLAN_CHANGE_ALREADY_SCHEDULED');
+        $this->asUser($owner, $business, 'POST', ['plan_version_id' => $plans['pro']->id, 'accepted_price_minor' => 900000, 'consent' => true])->assertStatus(409)->assertJsonPath('error.code', 'PLAN_CHANGE_ALREADY_SCHEDULED');
+        $this->assertSame($plans['pro']->id, BusinessSubscription::query()->where('business_id', $business->id)->value('scheduled_plan_version_id'));
+    }
+
     public function test_legacy_upgrade_requests_can_be_retired_without_losing_history(): void
     {
         [$business, $owner, $plans] = $this->world();

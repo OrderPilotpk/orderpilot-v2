@@ -45,6 +45,8 @@ class OwnerBillingModelController extends Controller
             'current_model' => $model,
             'enabled' => $this->transitions->enabled() && $offered,
             'to_model' => BusinessCommercialModel::MODEL_PAYG,
+            // The PAYG terms the owner is shown; the schedule call must carry them back, so the consent is bound to exactly these terms.
+            'payg_terms_version' => app(\App\Domain\CommercialBilling\Onboarding\PublicPaygOffer::class)->fingerprint(),
             'effective_at' => $pending?->effective_at?->toIso8601String() ?? $boundary?->toIso8601String(),
             'readiness' => $check === null ? null : [
                 'eligible' => $check['eligible'],
@@ -57,7 +59,10 @@ class OwnerBillingModelController extends Controller
 
     public function schedule(Request $request): JsonResponse
     {
-        $data = $request->validate(['consent' => ['required', 'accepted'], 'idempotency_key' => ['nullable', 'string', 'max:191']]);
+        $data = $request->validate(['consent' => ['required', 'accepted'], 'payg_terms_version' => ['required', 'string', 'max:64'], 'idempotency_key' => ['nullable', 'string', 'max:191']]);
+        if (! hash_equals(app(\App\Domain\CommercialBilling\Onboarding\PublicPaygOffer::class)->fingerprint(), (string) $data['payg_terms_version'])) {
+            return ApiResponse::error('PAYG_TERMS_CHANGED', 'The pay-as-you-go terms have changed since you opened this window. Review them and confirm again.', 409);
+        }
         try {
             $result = $this->transitions->scheduleAsOwner((string) $this->business()->id, (string) $request->user()->id, (string) ($data['idempotency_key'] ?? $request->header('Idempotency-Key') ?? ''));
         } catch (TransitionException|SubscriptionException $e) {
