@@ -174,7 +174,8 @@ class PostgresMonthlyTransitionRaceTest extends TestCase
                     $this->assertSame('payg', $order->commercial_model, 'an order placed after the switch carries the new model');
                 }
             } else {
-                $this->assertSame(Transition::STATUS_BLOCKED, $row->status, 'the in-progress order blocked it: '.json_encode($results));
+                // Founder decision 1 (changed from STATUS_BLOCKED): an in-progress order is a TEMPORARY blocker, so inside the grace the row stays scheduled.
+                $this->assertSame(Transition::STATUS_SCHEDULED, $row->status, 'the in-progress order deferred it: '.json_encode($results));
                 $this->assertSame('IN_PROGRESS_ORDERS', $row->blocked_reasons[0]['code']);
                 $this->assertContains('monthly_subscription', $orders->pluck('commercial_model')->all());
                 $this->assertSame('monthly_subscription', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelFor($business->id));
@@ -360,5 +361,144 @@ class PostgresMonthlyTransitionRaceTest extends TestCase
         $this->assertSame(1, BusinessSubscription::query()->where('business_id', $business->id)->count(), 'one subscription');
         $this->assertSame(1, Transition::query()->where('business_id', $business->id)->count());
         $this->assertConsistent($business->id);
+    }
+    // ---- decisions 1 and 2: deferral, stale recovery, automatic blocked re-check. NOT RUN locally: PostgreSQL only runs in CI. ----------------
+
+    /**
+     * A DUE (or stale) owner-door transition: the paid period ended `$endedAgoSeconds` ago. 73 h ago is past the stale deadline (72 h grace).
+     *
+     * @return array{0: Business, 1: BusinessSubscription, 2: Transition, 3: string, 4: string} business, subscription, row, owner id, superadmin id
+     */
+    private function dueOwnerTransition(int $endedAgoSeconds, string $status = Transition::STATUS_SCHEDULED, bool $inProgressOrder = false): array
+    {
+        [$business, $subscription, $row, $admin] = $this->dueTransition($endedAgoSeconds);
+        $owner = User::factory()->create();
+        \App\Models\BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $update = ['reason' => \App\Domain\CommercialBilling\Transitions\ModelTransitionService::OWNER_REASON, 'scheduled_by_id' => (string) $owner->id];
+        if ($status === Transition::STATUS_BLOCKED) {
+            $update += ['status' => Transition::STATUS_BLOCKED, 'blocked_at' => $this->t0->subHour(), 'block_attempts' => 1, 'blocked_reasons' => json_encode([['code' => 'IN_PROGRESS_ORDERS', 'message' => 'x']])];
+        }
+        DB::table('business_commercial_model_transitions')->where('id', $row->id)->update($update);
+        if ($inProgressOrder) {
+            $customer = \App\Models\Customer::create(['business_id' => $business->id, 'name' => 'PG', 'phone' => '+92300'.random_int(1000000, 9999999)]);
+            RestaurantOrder::create(['business_id' => $business->id, 'commercial_model' => 'monthly_subscription', 'order_number' => 'PG-'.Str::upper(Str::random(10)), 'customer_id' => $customer->id, 'status' => 'preparing',
+                'fulfillment_type' => 'delivery', 'subtotal' => '1000.00', 'delivery_fee' => '0.00', 'discount' => '0.00', 'total' => '1000.00', 'payment_method' => 'cod', 'payment_status' => 'pending',
+                'source' => 'whatsapp_ai', 'is_test' => false, 'placed_at' => now()]);
+        }
+
+        return [$business, $subscription, $row->fresh(), (string) $owner->id, $admin];
+    }
+
+    private function auditCount(string $businessId, string $action): int
+    {
+        return DB::table('commercial_audit_records')->where('business_id', $businessId)->where('action', $action)->count();
+    }
+
+    public function test_scheduled_execution_racing_the_owner_cancel_ends_executed_or_cancelled_never_both_and_never_unbilled(): void
+    {
+        for ($round = 0; $round < 4; $round++) {
+            [$business, $subscription, $row, $owner] = $this->dueOwnerTransition(5);
+            $results = $this->workers([['action' => 'execute', 'transition_id' => $row->id], ['action' => 'owner_cancel', 'transition_id' => $row->id, 'actor_id' => $owner]]);
+
+            $row = $row->fresh();
+            $this->assertContains($row->status, [Transition::STATUS_EXECUTED, Transition::STATUS_CANCELLED], json_encode($results));
+            if ($row->status === Transition::STATUS_EXECUTED) {
+                $this->assertNull($row->cancelled_at, 'an executed row was never also cancelled');
+                $this->assertSame('payg', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelFor($business->id));
+                $this->assertNull($subscription->fresh()->current_guard);
+                $this->assertSame('COMMERCIAL_MODEL_TRANSITION_NOT_PENDING', $results[1]['refused'] ?? null, 'the late cancel is refused');
+            } else {
+                $this->assertNull($row->executed_at);
+                $this->assertSame('monthly_subscription', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelFor($business->id));
+                $this->assertSame('current', $subscription->fresh()->current_guard);
+                // renewal behaviour restored exactly once
+                $invoices = app(\App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService::class);
+                $invoices->issueDue((string) $subscription->id, CarbonImmutable::now('UTC'));
+                $invoices->issueDue((string) $subscription->id, CarbonImmutable::now('UTC'));
+                $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->count());
+            }
+            $this->assertSame($row->status === Transition::STATUS_EXECUTED ? 1 : 0, BusinessCommercialModel::query()->where('business_id', $business->id)->where('model', 'payg')->count(), 'one PAYG history row if and only if it executed');
+            $this->assertConsistent($business->id);
+        }
+    }
+
+    public function test_stale_recovery_racing_invoice_issuance_leaves_one_or_no_invoice_and_never_a_gap(): void
+    {
+        for ($round = 0; $round < 4; $round++) {
+            // (a) nothing blocks: the stale row executes; whichever side won, the end state has NO open invoice and at most one (void) invoice.
+            [$business, $subscription, $row] = $this->dueOwnerTransition(73 * 3600);
+            $results = $this->workers([['action' => 'execute', 'transition_id' => $row->id], ['action' => 'issue', 'subscription_id' => $subscription->id]]);
+            $this->assertSame(Transition::STATUS_EXECUTED, $row->fresh()->status, json_encode($results));
+            $this->assertSame('payg', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelFor($business->id));
+            $all = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->get();
+            $this->assertLessThanOrEqual(1, $all->count(), 'never two invoices: '.json_encode($results));
+            $this->assertSame(0, $all->where('status', 'open')->count(), 'an unused reactivation invoice is closed, never left open');
+            $this->assertSame(0, $all->where('status', 'paid')->count());
+            $this->assertSame($all->count() === 1, ($results[1]['result']['issued'] ?? false) === true, 'an invoice exists only if the issuer ran before the switch');
+            $this->assertConsistent($business->id);
+
+            // (b) an order in progress: the stale row is blocked, so renewal invoicing resumes: exactly ONE invoice in the end, never none (gap), never two.
+            [$business, $subscription, $row] = $this->dueOwnerTransition(73 * 3600, Transition::STATUS_SCHEDULED, true);
+            $results = $this->workers([['action' => 'execute', 'transition_id' => $row->id], ['action' => 'issue', 'subscription_id' => $subscription->id]]);
+            $this->assertSame(Transition::STATUS_BLOCKED, $row->fresh()->status, json_encode($results));
+            app(\App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService::class)->issueDue((string) $subscription->id, CarbonImmutable::now('UTC'));
+            $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->count(), 'exactly one: '.json_encode($results));
+            $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->distinct('issue_key')->count('issue_key'));
+            $this->assertSame('monthly_subscription', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelFor($business->id));
+            $this->assertConsistent($business->id);
+        }
+    }
+
+    public function test_two_simultaneous_stale_recovery_runs_recover_once(): void
+    {
+        for ($round = 0; $round < 3; $round++) {
+            [$business, , $row] = $this->dueOwnerTransition(73 * 3600, Transition::STATUS_SCHEDULED, true);
+            $this->workers([['action' => 'execute_due'], ['action' => 'execute_due'], ['action' => 'execute', 'transition_id' => $row->id]]);
+
+            $row = $row->fresh();
+            $this->assertSame(Transition::STATUS_BLOCKED, $row->status);
+            $this->assertSame(1, (int) $row->block_attempts, 'one recovery attempt, the others saw it');
+            $this->assertSame(1, $this->auditCount($business->id, 'billing_model.transition_stale_recovered'), 'one stale record');
+            $this->assertSame(1, $this->auditCount($business->id, 'billing_model.transition_blocked'), 'one blocked record');
+            $this->assertConsistent($business->id);
+        }
+    }
+
+    public function test_two_simultaneous_deferrals_of_a_temporary_blocker_count_one_attempt(): void
+    {
+        [$business, , $row] = $this->dueOwnerTransition(5, Transition::STATUS_SCHEDULED, true);
+        $this->workers([['action' => 'execute_due'], ['action' => 'execute_due'], ['action' => 'execute', 'transition_id' => $row->id]]);
+
+        $row = $row->fresh();
+        $this->assertSame(Transition::STATUS_SCHEDULED, $row->status, 'owner intent survives the temporary blocker');
+        $this->assertSame(1, (int) $row->block_attempts);
+        $this->assertSame(1, $this->auditCount($business->id, 'billing_model.transition_deferred'));
+        $this->assertSame(0, SubscriptionInvoice::query()->where('business_id', $business->id)->count(), 'no renewal invoice while deferred');
+        $this->assertConsistent($business->id);
+    }
+
+    public function test_a_blocked_retry_racing_the_owner_cancel_ends_executed_or_cancelled_never_both(): void
+    {
+        foreach (['execute', 'retry'] as $action) {
+            for ($round = 0; $round < 3; $round++) {
+                [$business, $subscription, $row, $owner, $admin] = $this->dueOwnerTransition(73 * 3600, Transition::STATUS_BLOCKED);
+                $job = $action === 'retry' ? ['action' => 'retry', 'transition_id' => $row->id, 'actor_id' => $admin] : ['action' => 'execute', 'transition_id' => $row->id];
+                $results = $this->workers([$job, ['action' => 'owner_cancel', 'transition_id' => $row->id, 'actor_id' => $owner]]);
+
+                $row = $row->fresh();
+                $this->assertContains($row->status, [Transition::STATUS_EXECUTED, Transition::STATUS_CANCELLED], $action.' '.json_encode($results));
+                if ($row->status === Transition::STATUS_EXECUTED) {
+                    $this->assertNull($row->cancelled_at);
+                    $this->assertSame('payg', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelFor($business->id));
+                    $this->assertSame('COMMERCIAL_MODEL_TRANSITION_NOT_PENDING', $results[1]['refused'] ?? null);
+                } else {
+                    $this->assertNull($row->executed_at);
+                    $this->assertSame('monthly_subscription', app(\App\Domain\CommercialBilling\BillingModeService::class)->modelFor($business->id));
+                    $this->assertSame('current', $subscription->fresh()->current_guard);
+                }
+                $this->assertSame(0, SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('status', 'open')->count());
+                $this->assertConsistent($business->id);
+            }
+        }
     }
 }

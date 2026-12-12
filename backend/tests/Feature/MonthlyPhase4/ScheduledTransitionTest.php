@@ -187,7 +187,7 @@ class ScheduledTransitionTest extends TestCase
         config(['commercial_billing.monthly.notices_mode' => 'observe']);
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->enable();
         Event::fake([SubscriptionLifecycleEvent::class]);
@@ -217,7 +217,7 @@ class ScheduledTransitionTest extends TestCase
         config(['commercial_billing.monthly.notices_mode' => 'observe']);
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
 
@@ -232,7 +232,7 @@ class ScheduledTransitionTest extends TestCase
     {
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $order = $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $blocked = $row->fresh();
@@ -255,7 +255,7 @@ class ScheduledTransitionTest extends TestCase
     {
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $this->refused('COMMERCIAL_MODEL_TRANSITION_VERSION_CONFLICT', fn () => $this->service->retry($row->id, $this->admin, null, 0));
@@ -265,7 +265,7 @@ class ScheduledTransitionTest extends TestCase
     {
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');                                          // the paid period ended yesterday; no renewal invoice was generated
+        $this->advanceTo('2027-02-14 10:00:00');                                          // the paid period ended yesterday; no renewal invoice was generated  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $blocked = $row->fresh();
@@ -297,7 +297,7 @@ class ScheduledTransitionTest extends TestCase
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
         $this->refused('COMMERCIAL_MODEL_TRANSITION_NOT_BLOCKED', fn () => $this->service->switchNow($b->id, 'payg', $this->admin, 'Switch now please', 'k0', null, 'payg_terms', $row->id));
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $order = $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $this->assertSame(Transition::STATUS_BLOCKED, $row->fresh()->status);

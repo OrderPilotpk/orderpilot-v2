@@ -39,7 +39,7 @@ describe('PendingTermsCard (fresh consent while waiting for approval)', () => {
     render(<PendingTermsCard email="o@x.pk" password="pw" />);
     fireEvent.click(await screen.findByTestId('pending-terms-accept-checkbox'));
     fireEvent.click(screen.getByTestId('pending-terms-accept'));
-    await waitFor(() => expect(acceptPendingTerms).toHaveBeenCalledWith('o@x.pk', 'pw', 'fp-1'));
+    await waitFor(() => expect(acceptPendingTerms).toHaveBeenCalledWith('o@x.pk', 'pw', 'fp-1', undefined));
     expect((await screen.findByTestId('pending-terms-done')).textContent).toMatch(/recorded/);
     expect(screen.queryByTestId('pending-terms-card')).toBeNull();
   });
@@ -54,7 +54,7 @@ describe('PendingTermsCard (fresh consent while waiting for approval)', () => {
     await waitFor(() => expect((screen.getByTestId('pending-terms-accept-checkbox') as HTMLInputElement).checked).toBe(false));
     fireEvent.click(screen.getByTestId('pending-terms-accept-checkbox'));
     fireEvent.click(screen.getByTestId('pending-terms-accept'));
-    await waitFor(() => expect(acceptPendingTerms).toHaveBeenLastCalledWith('o@x.pk', 'pw', 'fp-2'));
+    await waitFor(() => expect(acceptPendingTerms).toHaveBeenLastCalledWith('o@x.pk', 'pw', 'fp-2', undefined));
   });
 
   it('renders nothing when there is nothing to accept or the account is not the owner', async () => {
@@ -73,5 +73,19 @@ describe('PendingTermsCard (fresh consent while waiting for approval)', () => {
     render(<PendingTermsCard email="o@x.pk" password="pw" />);
     expect((await screen.findByRole('alert')).textContent).toMatch(/no longer available/);
     expect(screen.queryByTestId('pending-terms-accept')).toBeNull();
+  });
+
+  it('asks the owner to choose when several restaurants are waiting, then loads and accepts for that one only', async () => {
+    getPendingTerms.mockReset()
+      .mockRejectedValueOnce(Object.assign(new Error('choose'), { code: 'BUSINESS_SELECTION_REQUIRED', details: { businesses: [{ id: 'b1', name: 'Burger House' }, { id: 'b2', name: 'Pizza Place' }] } }))
+      .mockResolvedValue({ ...VIEW, business: { id: 'b2', name: 'Pizza Place' } });
+    render(<PendingTermsCard email="o@x.pk" password="pw" />);
+    expect((await screen.findByTestId('pending-terms-choose')).textContent).toContain('Pizza Place');
+    expect(screen.queryByTestId('pending-terms-accept')).toBeNull();
+    fireEvent.click(screen.getByTestId('pending-choose-b2'));
+    await waitFor(() => expect(getPendingTerms).toHaveBeenLastCalledWith('o@x.pk', 'pw', 'b2'));
+    fireEvent.click(await screen.findByTestId('pending-terms-accept-checkbox'));
+    fireEvent.click(screen.getByTestId('pending-terms-accept'));
+    await waitFor(() => expect(acceptPendingTerms).toHaveBeenCalledWith('o@x.pk', 'pw', 'fp-1', 'b2'));
   });
 });

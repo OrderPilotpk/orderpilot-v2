@@ -98,6 +98,10 @@ return [
     */
     // The version of the pricing-consent text an applicant accepts at sign-up. Bump it when the wording changes.
     'monthly_pricing_terms_version' => (string) env('COMMERCIAL_MONTHLY_PRICING_TERMS_VERSION', 'monthly-pricing-2026-12'),
+    // A pricing-text version bump (copy / formatting) does NOT block approval or ask pending customers to re-accept: fresh consent is required
+    // for material terms (model, plan version and its price, PAYG commission / fee cap / top-up and the other PAYG terms). Set this to true only
+    // when the founder-approved legal wording itself changed materially and every pending customer must accept it again.
+    'pricing_text_change_is_material' => (bool) env('COMMERCIAL_PRICING_TEXT_CHANGE_IS_MATERIAL', false),
 
     'monthly' => [
         'onboarding_enabled' => (bool) env('COMMERCIAL_MONTHLY_ONBOARDING_ENABLED', false),
@@ -130,6 +134,9 @@ return [
     */
     'transitions' => [
         'recent_completion_seconds' => (int) env('COMMERCIAL_TRANSITION_RECENT_COMPLETION_SECONDS', 900),
+        // How often the executor re-checks a scheduled transition deferred by a temporary blocker (and a blocked one). A scheduled transition
+        // that has not executed `subscription.grace_hours` after its effective time is recovered (executed if eligible, else blocked).
+        'retry_minutes' => max(1, (int) env('COMMERCIAL_TRANSITION_RETRY_MINUTES', 15)),
     ],
 
     /*

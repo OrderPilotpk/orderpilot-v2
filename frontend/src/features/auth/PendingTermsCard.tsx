@@ -58,14 +58,19 @@ export function PendingTermsCard({ email, password }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  // Several of the owner's restaurants are waiting: they choose which one (the server never picks for them).
+  const [choices, setChoices] = useState<Array<{ id: string; name: string }> | null>(null);
+  const [businessId, setBusinessId] = useState<string | undefined>(undefined);
 
   const load = useCallback(async () => {
     try {
-      setView(await onboardingApi.getPendingTerms(email, password));
-    } catch {
+      setChoices(null);
+      setView(await onboardingApi.getPendingTerms(email, password, businessId));
+    } catch (e: any) {
       setView(null); // not the owner, or nothing to show: the plain "waiting for approval" message stays as it is
+      if (e?.code === 'BUSINESS_SELECTION_REQUIRED' && Array.isArray(e?.details?.businesses)) setChoices(e.details.businesses);
     }
-  }, [email, password]);
+  }, [email, password, businessId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -76,6 +81,21 @@ export function PendingTermsCard({ email, password }: Props) {
       </div>
     );
   }
+  if (choices && !view) {
+    return (
+      <section aria-labelledby="pending-choose-heading" data-testid="pending-terms-choose" className="mb-5 space-y-2 rounded-xl border border-line bg-paper p-4">
+        <h2 id="pending-choose-heading" className="text-base font-semibold text-ink">Choose a restaurant</h2>
+        <p className="text-sm text-ink-muted">More than one of your restaurants is waiting for approval. Choose the one whose terms you want to review.</p>
+        <ul className="space-y-2">
+          {choices.map((c) => (
+            <li key={c.id}>
+              <Button type="button" variant="outline" className="h-11 w-full justify-start sm:w-auto" onClick={() => setBusinessId(c.id)} data-testid={`pending-choose-${c.id}`}>{c.name}</Button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
   if (!view || !view.required || !view.fingerprint) return null;
 
   const accept = async () => {
@@ -83,7 +103,7 @@ export function PendingTermsCard({ email, password }: Props) {
     setBusy(true);
     setError(null);
     try {
-      await onboardingApi.acceptPendingTerms(email, password, view.fingerprint);
+      await onboardingApi.acceptPendingTerms(email, password, view.fingerprint, businessId);
       setDone(true);
     } catch (e: any) {
       if (e?.code === 'FRESH_CONSENT_STALE') {

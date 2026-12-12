@@ -127,16 +127,16 @@ export const onboardingApi = {
     return res.data;
   },
 
-  /** A restaurant waiting for approval cannot sign in: the owner proves themselves with the sign-up email and password. */
-  getPendingTerms: async (email: string, password: string): Promise<PendingTermsView> => {
-    const res = await apiClient<{ data: PendingTermsView }>('/auth/pending-terms', { method: 'POST', body: JSON.stringify({ email, password }) });
+  /** A restaurant waiting for approval cannot sign in: the owner proves themselves with the sign-up email and password. `businessId` is needed only when several of their restaurants are waiting. */
+  getPendingTerms: async (email: string, password: string, businessId?: string): Promise<PendingTermsView> => {
+    const res = await apiClient<{ data: PendingTermsView }>('/auth/pending-terms', { method: 'POST', body: JSON.stringify({ email, password, ...(businessId ? { business_id: businessId } : {}) }) });
     return res.data;
   },
 
-  acceptPendingTerms: async (email: string, password: string, fingerprint: string): Promise<{ already_accepted: boolean; view: PendingTermsView }> => {
+  acceptPendingTerms: async (email: string, password: string, fingerprint: string, businessId?: string): Promise<{ already_accepted: boolean; view: PendingTermsView }> => {
     const res = await apiClient<{ data: { already_accepted: boolean; view: PendingTermsView } }>('/auth/pending-terms/accept', {
       method: 'POST',
-      body: JSON.stringify({ email, password, fingerprint, accept: true }),
+      body: JSON.stringify({ email, password, fingerprint, accept: true, ...(businessId ? { business_id: businessId } : {}) }),
     });
     return res.data;
   },

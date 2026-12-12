@@ -381,7 +381,7 @@ class OwnerBothWaysTransitionTest extends TestCase
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $owner = $this->member($b, 'owner');
         $this->as($owner, $b)->postJson(self::URL, $this->paygBody('bl-1'))->assertCreated();
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         app(ModelTransitionService::class)->executeDue();
         $this->assertSame(Transition::STATUS_BLOCKED, Transition::query()->sole()->status);
@@ -425,7 +425,7 @@ class OwnerBothWaysTransitionTest extends TestCase
         $owner = $this->member($b, 'owner');
         $svc = app(ModelTransitionService::class);
         $id = $this->as($owner, $b)->postJson(self::URL, $this->paygBody('ob-1'))->assertCreated()->json('data.id');
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $svc->executeDue();
         $this->assertSame(Transition::STATUS_BLOCKED, Transition::query()->findOrFail($id)->status);

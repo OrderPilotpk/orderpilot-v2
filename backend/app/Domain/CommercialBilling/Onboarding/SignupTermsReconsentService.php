@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Fresh consent before approval. The customer's accepted selection (business.metadata.signup_selection) is what approval honours. If
- * the commercial model, the package (plan version) or the pay-as-you-go terms version, or the pricing consent text, differs from what the
+ * the commercial model, the package (plan version) or the pay-as-you-go terms version (or, only when flagged material, the pricing consent text) differs from what the
  * customer accepted, the business CANNOT be approved until the customer explicitly accepts the new terms.
  *
  * A SuperAdmin change at approval time is stored as a `proposal` on the selection and approval is refused with 409 FRESH_CONSENT_REQUIRED.
@@ -69,7 +69,11 @@ final class SignupTermsReconsentService
     {
         $key = ($terms['model'] ?? null) === BusinessCommercialModel::MODEL_PAYG ? ($terms['payg_terms']['terms_version'] ?? '') : ($terms['plan_version_id'] ?? '');
 
-        return substr(hash('sha256', json_encode([$terms['model'] ?? '', (string) $key, (string) ($terms['pricing_terms_version'] ?? '')])), 0, 24);
+        // Material terms only: the model, the plan version (immutable, so its price) or the PAYG terms fingerprint. The pricing-text version is
+        // copy/format and joins the fingerprint only when `commercial_billing.pricing_text_change_is_material` says the wording changed materially.
+        $text = (bool) config('commercial_billing.pricing_text_change_is_material', false) ? (string) ($terms['pricing_terms_version'] ?? '') : '';
+
+        return substr(hash('sha256', json_encode([$terms['model'] ?? '', (string) $key, $text])), 0, 24);
     }
 
     /** Why `$target` is not what the customer accepted (`model_changed`, `package_changed`, `terms_updated`), or null when it is the same. */

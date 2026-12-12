@@ -46,6 +46,7 @@ try {
     $result = match ($payload['action']) {
         'execute' => ['status' => $transitions->execute($payload['transition_id'], CarbonImmutable::now(), null, false, null, null)->status],
         'execute_due' => $transitions->executeDue(),
+        'retry' => ['status' => $transitions->retry($payload['transition_id'], $payload['actor_id'], 'PG retry')->status],
         'switch' => (function () use ($transitions, $payload) {
             $r = $transitions->switchNow($payload['business_id'], $payload['to'], $payload['actor_id'], 'Concurrent switch '.$payload['key'], $payload['key'], $payload['plan_version_id'] ?? null, $payload['pricing_choice'] ?? null);
 

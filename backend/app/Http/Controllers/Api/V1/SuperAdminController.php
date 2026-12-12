@@ -865,6 +865,22 @@ class SuperAdminController extends Controller
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
+        if (! app(SignupPlanConsentService::class)->enabled()) {
+            return $this->approveBusinessUnderGate($request, $id);
+        }
+
+        // Fresh consent is validated under the same lock propose() and accept() take (the business row), inside the approval transaction:
+        // a concurrent propose/accept waits for this transaction (or we wait for it), so approval never applies terms the customer has not
+        // accepted. The gate and the approval read the locked row; nothing is read from before the lock.
+        return DB::transaction(function () use ($request, $id): JsonResponse {
+            Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+
+            return $this->approveBusinessUnderGate($request, $id);
+        });
+    }
+
+    private function approveBusinessUnderGate(Request $request, string $id): JsonResponse
+    {
         $pending = Business::findOrFail($id);
         $selection = null;
         $paygMismatchReason = null;

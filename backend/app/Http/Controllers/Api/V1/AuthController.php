@@ -369,11 +369,17 @@ class AuthController extends Controller
         if (RateLimiter::tooManyAttempts($key, (int) config('security.login.max_attempts'))) {
             return [null, ApiResponse::error('TOO_MANY_LOGIN_ATTEMPTS', 'Too many attempts. Please wait a few minutes and try again.', 429), null];
         }
-        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($v['email']))])->first();
-        if (! $user || ! Hash::check($v['password'], $user->password)) {
+        $user = $this->authService->verifyCredentials($v['email'], $v['password']);
+        if (! $user) {
             RateLimiter::hit($key, (int) config('security.login.lockout_seconds'));
 
             return [null, ApiResponse::error('INVALID_CREDENTIALS', 'Invalid email or password.', 401), null];
+        }
+        // Same rule as sign-in: no consent (or any view of the terms) before the email is verified.
+        try {
+            $this->authService->assertEmailVerified($user);
+        } catch (EmailVerificationRequiredException $e) {
+            return [null, ApiResponse::error('EMAIL_VERIFICATION_REQUIRED', $e->getMessage(), 403), null];
         }
         // Only the tenant's own pending registrations; a business id from anywhere else is simply not found.
         $memberships = BusinessMember::withoutGlobalScopes()->where('user_id', $user->id)->where('is_active', true)
@@ -382,12 +388,19 @@ class AuthController extends Controller
         if ($memberships->isEmpty()) {
             return [null, ApiResponse::error('NOT_FOUND', 'There is no registration waiting for approval for this account.', 404), null];
         }
-        $owned = $memberships->firstWhere('role', 'owner');
-        if (! $owned) {
+        $owned = $memberships->where('role', 'owner')->values();
+        if ($owned->isEmpty()) {
             return [null, ApiResponse::error('OWNER_ONLY', 'Only the owner of the restaurant can review and accept its terms.', 403), null];
         }
+        if ($owned->count() > 1) {
+            // Never pick one silently: the owner chooses (listed only after the credentials were verified).
+            $businesses = Business::withoutGlobalScopes()->whereIn('id', $owned->pluck('business_id'))->orderBy('name')->get(['id', 'name'])
+                ->map(fn ($b) => ['id' => (string) $b->id, 'name' => (string) $b->name])->all();
 
-        return [Business::withoutGlobalScopes()->findOrFail($owned->business_id), null, $user];
+            return [null, ApiResponse::error('BUSINESS_SELECTION_REQUIRED', 'More than one of your restaurants is waiting for approval. Choose which one.', 422, ['businesses' => $businesses]), null];
+        }
+
+        return [Business::withoutGlobalScopes()->findOrFail($owned->first()->business_id), null, $user];
     }
 
     /** Second step of a superadmin sign-in: the ticket from login plus a code (or a recovery code). */

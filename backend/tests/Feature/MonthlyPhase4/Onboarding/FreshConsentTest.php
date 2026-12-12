@@ -62,13 +62,23 @@ class FreshConsentTest extends TestCase
         config(['commercial_billing.payg_launch_defaults.minimum_topup_minor' => $topup, 'commercial_billing.payg_defaults.minimum_topup_minor' => $topup]);
     }
 
+    /** The owner has verified their email (the pending-terms endpoints refuse an unverified one, as sign-in does). */
+    private function verified(string $name): void
+    {
+        User::where('email', $this->creds($name)['email'])->update(['email_verified_at' => now()]);
+    }
+
     private function termsView(string $name)
     {
+        $this->verified($name);
+
         return $this->postJson('/api/v1/auth/pending-terms', $this->creds($name));
     }
 
     private function accept(string $name, string $fingerprint, array $extra = [])
     {
+        $this->verified($name);
+
         return $this->postJson('/api/v1/auth/pending-terms/accept', $this->creds($name) + ['fingerprint' => $fingerprint, 'accept' => true] + $extra);
     }
 
@@ -157,14 +167,31 @@ class FreshConsentTest extends TestCase
         $this->assertSame(['proposed', 'withdrawn'], array_column($b->fresh()->metadata['signup_selection']['history'], 'type'));
     }
 
-    public function test_the_consent_text_version_changing_also_needs_a_fresh_consent(): void
+    public function test_a_copy_only_change_of_the_pricing_text_version_does_not_block_approval(): void
     {
         $b = $this->pendingBusiness('Text Grill', $this->publicPlan());
         config(['commercial_billing.monthly_pricing_terms_version' => 'v-next']);
 
-        $this->approve($b)->assertStatus(409)->assertJsonPath('error.code', 'FRESH_CONSENT_REQUIRED');
-        $this->accept('Text Grill', $this->termsView('Text Grill')->json('data.fingerprint'))->assertOk();
         $this->approve($b)->assertOk();
+        $this->assertArrayNotHasKey('history', $b->fresh()->metadata['signup_selection']);
+    }
+
+    public function test_the_pricing_text_version_blocks_approval_only_when_the_wording_is_flagged_material(): void
+    {
+        $b = $this->pendingBusiness('Material Grill', $this->publicPlan());
+        config(['commercial_billing.monthly_pricing_terms_version' => 'v-next', 'commercial_billing.pricing_text_change_is_material' => true]);
+
+        $this->approve($b)->assertStatus(409)->assertJsonPath('error.code', 'FRESH_CONSENT_REQUIRED');
+        $this->accept('Material Grill', $this->termsView('Material Grill')->json('data.fingerprint'))->assertOk();
+        $this->approve($b)->assertOk();
+    }
+
+    public function test_a_material_plan_or_payg_term_change_still_blocks_with_the_text_version_unchanged(): void
+    {
+        $this->assertFalse(config('commercial_billing.pricing_text_change_is_material'));
+        $b = $this->paygSignup('Material Payg');
+        $this->movePaygTerms();
+        $this->approve($b)->assertStatus(409)->assertJsonPath('error.details.reason', 'terms_updated');
     }
 
     public function test_replayed_stale_and_unmatched_acceptances_are_refused(): void
@@ -291,5 +318,138 @@ class FreshConsentTest extends TestCase
         $this->onboardingOn(false);
         $b = $this->pendingBusiness('Off Grill');
         $this->approve($b)->assertOk();
+    }
+
+    private function secondPendingBusiness(string $ownerName, string $businessName, string $role = 'owner'): Business
+    {
+        $owner = User::where('email', $this->creds($ownerName)['email'])->firstOrFail();
+        $first = Business::where('name', $ownerName)->firstOrFail();
+        $b = Business::create(['name' => $businessName, 'slug' => 'second-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234500', 'currency' => 'PKR', 'is_active' => false,
+            'approval_status' => 'pending', 'requested_plan' => 'trial', 'metadata' => ['signup_selection' => $first->metadata['signup_selection']]]);
+        BusinessMember::create(['business_id' => $b->id, 'user_id' => $owner->id, 'role' => $role, 'is_active' => true]);
+
+        return $b;
+    }
+
+    public function test_two_pending_businesses_need_an_explicit_choice_listed_only_after_the_credentials_check_out(): void
+    {
+        $first = $this->paygSignup('Chain Grill');
+        $second = $this->secondPendingBusiness('Chain Grill', 'Chain Grill Two');
+        $this->movePaygTerms();
+        $this->verified('Chain Grill');
+
+        $r = $this->termsView('Chain Grill')->assertStatus(422)->assertJsonPath('error.code', 'BUSINESS_SELECTION_REQUIRED');
+        $this->assertEqualsCanonicalizing([['id' => $first->id, 'name' => 'Chain Grill'], ['id' => $second->id, 'name' => 'Chain Grill Two']], $r->json('error.details.businesses'));
+        // Accepting without the choice changes nothing for either business.
+        $this->accept('Chain Grill', 'whatever')->assertStatus(422)->assertJsonPath('error.code', 'BUSINESS_SELECTION_REQUIRED');
+        $this->assertArrayNotHasKey('history', $first->fresh()->metadata['signup_selection']);
+        $this->assertArrayNotHasKey('history', $second->fresh()->metadata['signup_selection']);
+        // A wrong password never sees the list.
+        $bad = $this->postJson('/api/v1/auth/pending-terms', ['email' => 'chaingrill@example.com', 'password' => 'nope'])->assertStatus(401);
+        $this->assertStringNotContainsString('Chain Grill Two', $bad->getContent());
+
+        $view = $this->postJson('/api/v1/auth/pending-terms', $this->creds('Chain Grill') + ['business_id' => $second->id])->assertOk()->assertJsonPath('data.business.id', $second->id)->json('data');
+        $this->accept('Chain Grill', $view['fingerprint'], ['business_id' => $second->id])->assertOk();
+        $this->assertCount(1, $second->fresh()->metadata['signup_selection']['history']);
+        $this->assertArrayNotHasKey('history', $first->fresh()->metadata['signup_selection']);
+    }
+
+    public function test_a_business_the_user_does_not_own_is_never_chosen_for_them(): void
+    {
+        $this->paygSignup('Mixed Grill');
+        $managed = $this->secondPendingBusiness('Mixed Grill', 'Mixed Managed', 'manager');
+        $this->movePaygTerms();
+        $this->verified('Mixed Grill');
+
+        // One owned pending business plus one they only manage: the owned one is used, as with a single business.
+        $this->termsView('Mixed Grill')->assertOk()->assertJsonPath('data.business.name', 'Mixed Grill');
+        // Naming the managed one is refused.
+        $this->postJson('/api/v1/auth/pending-terms', $this->creds('Mixed Grill') + ['business_id' => $managed->id])->assertStatus(403)->assertJsonPath('error.code', 'OWNER_ONLY');
+        $this->accept('Mixed Grill', 'x', ['business_id' => $managed->id])->assertStatus(403);
+        $this->assertArrayNotHasKey('history', $managed->fresh()->metadata['signup_selection']);
+    }
+
+    public function test_an_unknown_email_and_a_wrong_password_get_the_same_answer(): void
+    {
+        $this->paygSignup('Known Grill');
+        $strip = function ($r): array {
+            $j = $r->json();
+            unset($j['error']['request_id']);
+
+            return ['status' => $r->getStatusCode(), 'body' => $j];
+        };
+        foreach (['/api/v1/auth/pending-terms' => [], '/api/v1/auth/pending-terms/accept' => ['fingerprint' => 'x', 'accept' => true], '/api/v1/auth/login' => []] as $url => $extra) {
+            $wrong = $strip($this->postJson($url, ['email' => 'knowngrill@example.com', 'password' => 'bad-password'] + $extra));
+            $unknown = $strip($this->postJson($url, ['email' => 'nobody-here@example.com', 'password' => 'bad-password'] + $extra));
+            $this->assertSame(401, $wrong['status'], $url);
+            $this->assertSame($wrong, $unknown, $url);
+        }
+    }
+
+    public function test_an_unknown_email_still_pays_for_a_password_hash_check(): void
+    {
+        $this->paygSignup('Timing Grill');
+        // One hash check per unknown-email request on each endpoint (a throwaway hash of the configured cost), never zero.
+        \Illuminate\Support\Facades\Hash::partialMock()->shouldReceive('check')->twice()->andReturn(false);
+        foreach (['/api/v1/auth/pending-terms', '/api/v1/auth/login'] as $url) {
+            $this->postJson($url, ['email' => 'ghost-'.uniqid().'@example.com', 'password' => 'whatever'])->assertStatus(401);
+        }
+    }
+
+    public function test_unknown_and_known_emails_hit_the_same_attempt_limit(): void
+    {
+        $this->paygSignup('Limit Grill');
+        $max = (int) config('security.login.max_attempts');
+        foreach (['limitgrill@example.com' => '198.51.100.1', 'ghost-limit@example.com' => '198.51.100.2'] as $email => $ip) {
+            $this->withServerVariables(['REMOTE_ADDR' => $ip]);   // a fresh address per email keeps the route-level throttle out of the way
+            for ($i = 0; $i < $max; $i++) {
+                $this->postJson('/api/v1/auth/pending-terms', ['email' => $email, 'password' => 'bad-password'])->assertStatus(401);
+            }
+            $this->postJson('/api/v1/auth/pending-terms', ['email' => $email, 'password' => 'bad-password'])->assertStatus(429)->assertJsonPath('error.code', 'TOO_MANY_LOGIN_ATTEMPTS');
+        }
+    }
+
+    public function test_an_unverified_owner_can_neither_view_nor_accept_and_gets_the_sign_in_answer(): void
+    {
+        $b = $this->paygSignup('Unverified Grill');
+        $this->movePaygTerms();
+        $creds = $this->creds('Unverified Grill');
+        $this->assertNull(User::where('email', $creds['email'])->value('email_verified_at'));
+
+        $login = $this->postJson('/api/v1/auth/login', $creds)->assertStatus(403)->assertJsonPath('error.code', 'EMAIL_VERIFICATION_REQUIRED');
+        $view = $this->postJson('/api/v1/auth/pending-terms', $creds)->assertStatus(403)->assertJsonPath('error.code', 'EMAIL_VERIFICATION_REQUIRED');
+        $this->postJson('/api/v1/auth/pending-terms/accept', $creds + ['fingerprint' => 'x', 'accept' => true])->assertStatus(403)->assertJsonPath('error.code', 'EMAIL_VERIFICATION_REQUIRED');
+        $this->assertSame($login->json('error.message'), $view->json('error.message'));
+        $this->assertArrayNotHasKey('history', $b->fresh()->metadata['signup_selection']);
+        // A wrong password still looks like any other wrong password.
+        $this->postJson('/api/v1/auth/pending-terms', ['email' => $creds['email'], 'password' => 'bad-password'])->assertStatus(401)->assertJsonPath('error.code', 'INVALID_CREDENTIALS');
+    }
+
+    public function test_the_approval_service_itself_refuses_terms_the_customer_has_not_accepted(): void
+    {
+        $asked = $this->publicPlan(500000, 'public', 'Starter');
+        $other = $this->publicPlan(900000, 'private', 'Bespoke');
+        $b = $this->pendingBusiness('Service Grill', $asked);
+        $svc = app(\App\Domain\CommercialBilling\Onboarding\MonthlyBusinessApprovalService::class);
+        $admin = (string) $this->superAdmin->id;
+        $body = ['plan_version_id' => $other->id, 'reason' => 'Custom deal', 'reconsent_required' => true];
+
+        // A different, unaccepted plan straight into the transaction (as a race with a propose/accept would leave it).
+        try {
+            $svc->approve($b->id, $body, $admin);
+            $this->fail('expected FRESH_CONSENT_REQUIRED');
+        } catch (\App\Domain\CommercialBilling\Onboarding\OnboardingException $e) {
+            $this->assertSame('FRESH_CONSENT_REQUIRED', $e->errorCode);
+            $this->assertSame(409, $e->status);
+        }
+        // A stored proposal blocks even the accepted plan.
+        app(\App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService::class)->propose($b->id, app(\App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService::class)->termsFor('monthly_subscription', $other->id), 'Custom deal', true, $admin);
+        try {
+            $svc->approve($b->id, ['plan_version_id' => $asked->id], $admin);
+            $this->fail('expected FRESH_CONSENT_REQUIRED');
+        } catch (\App\Domain\CommercialBilling\Onboarding\OnboardingException $e) {
+            $this->assertSame('FRESH_CONSENT_REQUIRED', $e->errorCode);
+        }
+        $this->assertSame('pending', $b->fresh()->approval_status);
     }
 }
