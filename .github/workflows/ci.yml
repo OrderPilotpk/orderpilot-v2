@@ -20,6 +20,8 @@ on:
       - feat/ai-bedrock-managed-runtime
       # Stacked monthly-billing PRs (each phase targets the previous phase branch) get the same required checks.
       - 'feat/monthly-billing-phase-*'
+      # PR #251 (billing simplification) is stacked on PR #249 and targets its branch; it gets the same required checks.
+      - fix/monthly-staging-feedback-1
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
