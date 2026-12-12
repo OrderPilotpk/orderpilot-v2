@@ -187,7 +187,7 @@ class AuthController extends Controller
         // With the control off none of these fields is read, so the sign-up is exactly what it always was.
         $planConsents = app(SignupPlanConsentService::class);
         if ($planConsents->enabled() && $planConsents->requested($request->all())) {
-            $validated['plan_choice'] = $request->only(['plan_slug', 'plan_version', 'price_minor', 'currency', 'pricing_consent', 'pricing_terms_version']);
+            $validated['plan_choice'] = $request->only(['plan_slug', 'plan_version', 'price_minor', 'currency', 'pricing_consent', 'pricing_terms_version', 'commercial_model', 'payg_terms_version']);
             $validated['plan_choice_ip'] = $request->ip();
         }
 

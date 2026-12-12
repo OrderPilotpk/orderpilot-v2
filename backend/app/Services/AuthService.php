@@ -38,7 +38,9 @@ class AuthService
             $planChoice = null;
             if (! empty($data['plan_choice'])) {
                 $consents = app(SignupPlanConsentService::class);
-                $planChoice = $consents->validate($data['plan_choice']);
+                $planChoice = $consents->wantsPayg($data['plan_choice'])
+                    ? $consents->validatePayg($data['plan_choice'])
+                    : $consents->validate($data['plan_choice']);
             }
 
             $user = User::create([
@@ -88,7 +90,12 @@ class AuthService
             ]);
 
             if ($planChoice !== null) {
-                app(SignupPlanConsentService::class)->record((string) $business->id, $planChoice, $data['plan_choice_ip'] ?? null);
+                $consents = app(SignupPlanConsentService::class);
+                if (($planChoice['model'] ?? null) !== 'payg') {
+                    $consents->record((string) $business->id, $planChoice, $data['plan_choice_ip'] ?? null);
+                }
+                // The customer's selected model and package, kept for approval to honour (never silently replaced).
+                $business->update(['metadata' => array_merge($business->metadata ?? [], ['signup_selection' => $consents->selectionSnapshot($planChoice, $data['plan_choice_ip'] ?? null)])]);
             }
 
             // Sign-up does not ask for opening hours. Without any schedule a restaurant counts as closed and cannot take

@@ -1,5 +1,5 @@
 import { CheckCircle2 } from 'lucide-react';
-import type { PublicPlan } from '../../api/onboarding.api';
+import type { PublicPayg, PublicPlan } from '../../api/onboarding.api';
 import { formatPrice } from '../superadmin/finance/plans/planLogic';
 
 interface Props {
@@ -8,6 +8,10 @@ interface Props {
   onSelect: (slug: string) => void;
   consent: boolean;
   onConsent: (accepted: boolean) => void;
+  /** The public pay-as-you-go option, listed next to the monthly plans when the backend offers it. */
+  payg?: PublicPayg | null;
+  paygSelected?: boolean;
+  onSelectPayg?: () => void;
   /** Shown above the plans: a refused choice (changed price, missing choice or consent). */
   notice?: string | null;
 }
@@ -17,8 +21,13 @@ interface Props {
  * choice, Space selects, and the consent checkbox names the plan, its version and the price. Only what the public plans API returns is
  * shown, so no unavailable feature is ever advertised.
  */
-export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConsent, notice }: Props) {
-  const selected = plans.find((p) => p.slug === selectedSlug) ?? null;
+export function paygTermsText(p: PublicPayg): string {
+  const cap = p.max_fee_minor === null ? 'with no per-order maximum' : `up to ${formatPrice(p.max_fee_minor)} per order`;
+  return `${p.commission_percent}% commission on each eligible order (${cap}), prepaid wallet, minimum top-up ${formatPrice(p.minimum_topup_minor)}`;
+}
+
+export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConsent, notice, payg, paygSelected = false, onSelectPayg }: Props) {
+  const selected = paygSelected ? null : plans.find((p) => p.slug === selectedSlug) ?? null;
   return (
     <fieldset className="space-y-4 border-t border-line pt-6" data-testid="signup-plan-step">
       <legend className="sr-only">Choose your plan</legend>
@@ -61,7 +70,31 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
             </label>
           );
         })}
+        {payg && onSelectPayg && (
+          <label
+            htmlFor="plan-payg"
+            className={`flex cursor-pointer flex-col gap-3 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-accent hover:bg-counter/60 ${paygSelected ? 'border-accent bg-accent-soft/40' : 'border-line bg-paper'}`}
+            data-testid="plan-option-payg"
+          >
+            <span className="flex items-start gap-3">
+              <input id="plan-payg" type="radio" name="plan" value="payg" checked={paygSelected} onChange={onSelectPayg} className="mt-1 h-5 w-5 shrink-0 accent-accent" />
+              <span className="min-w-0">
+                <span className="block text-base font-semibold text-ink">Pay as you go</span>
+                <span className="block text-sm text-ink-muted" data-testid="payg-terms">{paygTermsText(payg)}</span>
+              </span>
+            </span>
+          </label>
+        )}
       </div>
+
+      {paygSelected && payg && (
+        <div className="flex items-start gap-3">
+          <input id="plan-consent" type="checkbox" checked={consent} onChange={(e) => onConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 rounded border-line-strong accent-accent focus-visible:ring-2 focus-visible:ring-accent" />
+          <label htmlFor="plan-consent" className="cursor-pointer select-none text-base text-ink" data-testid="plan-consent-label">
+            I accept pay as you go: {paygTermsText(payg)}, starting after my free trial.
+          </label>
+        </div>
+      )}
 
       {selected && (
         <div className="flex items-start gap-3">

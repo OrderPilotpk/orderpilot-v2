@@ -786,12 +786,25 @@ class SuperAdminController extends Controller
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
-        Business::findOrFail($id);
+        $pending = Business::findOrFail($id);
+        $selection = null;
+        $paygMismatchReason = null;
 
         // Monthly onboarding control ON: the SuperAdmin must confirm the commercial model. With the control OFF this block is skipped
         // entirely and the request is handled exactly as before.
         if (app(SignupPlanConsentService::class)->enabled()) {
-            $model = $request->input('commercial_model');
+            // The customer's own selection at sign-up is the default: approval never silently replaces it.
+            $selection = is_array($pending->metadata['signup_selection'] ?? null) ? $pending->metadata['signup_selection'] : null;
+            $model = $request->input('commercial_model') ?: ($selection['model'] ?? null);
+            if ($model === BusinessCommercialModel::MODEL_PAYG && $selection !== null && ($selection['model'] ?? null) !== BusinessCommercialModel::MODEL_PAYG) {
+                // The customer chose a monthly package; approving them onto PAYG is a material change that needs a reason and a fresh consent.
+                $reason = trim((string) $request->input('reason', ''));
+                $reconsent = filter_var($request->input('reconsent_required'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                if (mb_strlen($reason) < 3 || $reconsent === null) {
+                    return ApiResponse::error('VALIDATION_ERROR', 'The customer chose a monthly plan. Give a reason and say whether they must accept pay-as-you-go again.', 422, ['reason' => ['Give a reason for choosing a model the applicant did not accept.'], 'reconsent_required' => ['Say whether the owner must accept the new model again.']]);
+                }
+                $paygMismatchReason = ['reason' => $reason, 'reconsent_required' => $reconsent];
+            }
             if (! in_array($model, [BusinessCommercialModel::MODEL_MONTHLY, BusinessCommercialModel::MODEL_PAYG], true)) {
                 return ApiResponse::error('VALIDATION_ERROR', 'Confirm the commercial model for this restaurant: monthly subscription or pay-as-you-go.', 422, ['commercial_model' => ['Choose monthly_subscription or payg.']]);
             }
@@ -829,6 +842,17 @@ class SuperAdminController extends Controller
         }
 
         $business = $result->business;
+        if ($selection !== null) {
+            // Record what approval did with the customer's selection (kept, or changed with a reason). A PAYG selection whose terms
+            // moved on since the customer accepted them needs a fresh consent.
+            $current = app(\App\Domain\CommercialBilling\Onboarding\PublicPaygOffer::class)->terms();
+            $termsMoved = ($selection['model'] ?? null) === BusinessCommercialModel::MODEL_PAYG && $current !== null
+                && (string) ($selection['payg_terms']['terms_version'] ?? '') !== (string) $current['terms_version'];
+            $selection['confirmed'] = ['model' => BusinessCommercialModel::MODEL_PAYG, 'at' => now()->toIso8601String(), 'by' => (string) $request->user()?->id,
+                'changed_from_selection' => ($selection['model'] ?? null) !== BusinessCommercialModel::MODEL_PAYG,
+                'reconsent_required' => $termsMoved || (bool) ($paygMismatchReason['reconsent_required'] ?? false), 'terms_changed_since_consent' => $termsMoved, 'reason' => $paygMismatchReason['reason'] ?? null];
+            $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['signup_selection' => $selection])])->save();
+        }
         $pricingNote = $result->pricing === CommercialPricingProvisioner::APPLIED ? ' Commercial pricing was applied.' : ' Its existing commercial pricing was kept.';
         $trialNote = $result->trialKept
             ? 'Its original free trial dates were kept.'

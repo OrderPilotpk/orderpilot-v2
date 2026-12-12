@@ -31,7 +31,61 @@ final class SignupPlanConsentService
     /** Whether this sign-up request carries a plan choice at all (when onboarding is on). */
     public function requested(array $input): bool
     {
-        return isset($input['plan_slug']) && trim((string) $input['plan_slug']) !== '';
+        return (isset($input['plan_slug']) && trim((string) $input['plan_slug']) !== '') || $this->wantsPayg($input);
+    }
+
+    /** The applicant chose pay-as-you-go instead of a monthly plan. */
+    public function wantsPayg(array $input): bool
+    {
+        return isset($input['commercial_model']) && strtolower(trim((string) $input['commercial_model'])) === 'payg';
+    }
+
+    /**
+     * PAYG sign-up choice: the applicant accepts the PAYG terms they were shown (their fingerprint is compared with the terms in force now).
+     * Throws OnboardingException; writes nothing.
+     *
+     * @return array{model: string, payg: array<string, mixed>, terms_version: string}
+     */
+    public function validatePayg(array $input): array
+    {
+        if (isset($input['plan_slug']) && trim((string) $input['plan_slug']) !== '') {
+            throw new OnboardingException('VALIDATION_ERROR', 'Choose either a monthly plan or pay-as-you-go, not both.', 422, ['commercial_model' => ['Choose either a monthly plan or pay-as-you-go.']]);
+        }
+        $offer = app(PublicPaygOffer::class)->terms();
+        if ($offer === null) {
+            throw new OnboardingException('PAYG_NOT_AVAILABLE', 'Pay-as-you-go is not available right now. Choose one of the plans shown.', 422);
+        }
+        if (! isset($input['payg_terms_version']) || trim((string) $input['payg_terms_version']) === '' || ! isset($input['pricing_terms_version']) || trim((string) $input['pricing_terms_version']) === '') {
+            throw new OnboardingException('VALIDATION_ERROR', 'The pay-as-you-go choice is incomplete.', 422, ['payg_terms_version' => ['The payg_terms_version and pricing_terms_version fields are required with pay-as-you-go.']]);
+        }
+        if (! filter_var($input['pricing_consent'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            throw new OnboardingException('PRICING_CONSENT_REQUIRED', 'Accept the pay-as-you-go terms to continue.', 422, ['pricing_consent' => ['You must accept the pay-as-you-go terms.']]);
+        }
+        if ((string) $input['pricing_terms_version'] !== $this->termsVersion()) {
+            throw new OnboardingException('PRICING_TERMS_CHANGED', 'The pricing terms changed while you were signing up. Review them and accept again.', 409, ['pricing_terms_version' => $this->termsVersion()]);
+        }
+        if ((string) $input['payg_terms_version'] !== (string) $offer['terms_version']) {
+            throw new OnboardingException('PAYG_TERMS_CHANGED', 'The pay-as-you-go terms changed since you saw them. Review the current terms and accept again.', 409, ['payg' => $offer]);
+        }
+
+        return ['model' => 'payg', 'payg' => $offer, 'terms_version' => $this->termsVersion()];
+    }
+
+    /**
+     * What the customer selected and accepted, kept on the business (business.metadata.signup_selection) so approval can honour it.
+     * A monthly choice also has its consent row (record()); PAYG has only this snapshot of the terms they accepted.
+     *
+     * @return array<string, mixed>
+     */
+    public function selectionSnapshot(array $validated, ?string $ip, ?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now();
+        $base = ['consented_at' => $now->toIso8601String(), 'consent_ip' => $ip, 'pricing_terms_version' => $validated['terms_version']];
+        if (($validated['model'] ?? null) === 'payg') {
+            return $base + ['model' => 'payg', 'payg_terms' => $validated['payg']];
+        }
+
+        return $base + ['model' => 'monthly_subscription', 'plan_slug' => $validated['plan']->slug, 'plan_version_id' => $validated['version']->id, 'price_minor' => (int) $validated['version']->price_minor, 'currency' => (string) $validated['version']->currency];
     }
 
     /**

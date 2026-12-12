@@ -189,7 +189,7 @@ class MonthlyApprovalTest extends TestCase
         $this->onboardingOn();
         $business = $this->pendingBusiness('Payg Grill', $this->publicPlan());
 
-        $this->approve($business, ['commercial_model' => 'payg', 'plan_id' => 'business'])->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
+        $this->approve($business, ['commercial_model' => 'payg', 'plan_id' => 'business', 'reason' => 'Applicant chose monthly; owner moved them to PAYG', 'reconsent_required' => true])->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
 
         $f = $this->footprint($business);
         $this->assertSame([1, 2, 1], [$f['legacy_subscriptions'], $f['pricing_versions'], $f['billing_modes']]);

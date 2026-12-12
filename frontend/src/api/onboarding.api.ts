@@ -19,6 +19,18 @@ export interface PublicPlan {
   display_order: number;
 }
 
+/** The public pay-as-you-go option (every figure comes from the backend PAYG terms in force). */
+export interface PublicPayg {
+  model: 'payg';
+  currency: string;
+  trial_days: number;
+  commission_basis_points: number;
+  commission_percent: string;
+  max_fee_minor: number | null;
+  minimum_topup_minor: number;
+  terms_version: string;
+}
+
 export interface ApprovalPlanOption {
   plan_id: string;
   slug: string;
@@ -68,6 +80,12 @@ export const onboardingApi = {
   getPublicPlans: async (): Promise<PublicPlan[]> => {
     const res = await apiClient<{ data: { plans: PublicPlan[] } }>('/public/subscription-plans');
     return res.data.plans;
+  },
+
+  /** The public PAYG option, or null when it is not offered (or the API does not list it). */
+  getPublicPayg: async (): Promise<PublicPayg | null> => {
+    const res = await apiClient<{ data: { payg?: PublicPayg | null } }>('/public/subscription-plans');
+    return res.data.payg ?? null;
   },
 
   getApprovalContext: async (businessId: string): Promise<ApprovalContext> => {
