@@ -361,7 +361,7 @@ class ModelTransitionService
 
                 return $row;
             }
-            if (! $retry && $row->blocked_at !== null && CarbonImmutable::instance($row->blocked_at)->greaterThan($now->subMinutes($this->retryMinutes()))) {
+            if (! $retry && $row->blocked_at !== null && ($row->status === Transition::STATUS_BLOCKED || $now->lessThan(PendingTransitionGuard::staleAfter(CarbonImmutable::instance($row->effective_at)))) && CarbonImmutable::instance($row->blocked_at)->greaterThan($now->subMinutes($this->retryMinutes()))) {
                 return $row;                                                                           // checked a moment ago (also by a competing runner): bounded cadence
             }
 
@@ -483,11 +483,11 @@ class ModelTransitionService
         $effective = $row->effective_at !== null ? CarbonImmutable::instance($row->effective_at) : $now;
         $staleAfter = PendingTransitionGuard::staleAfter($effective);
         if ($row->status === Transition::STATUS_SCHEDULED && ! $retry) {
-            if ($codes !== [] && array_diff($codes, self::TEMPORARY_BLOCKERS) === [] && $now->lessThanOrEqualTo($staleAfter)) {
+            if ($codes !== [] && array_diff($codes, self::TEMPORARY_BLOCKERS) === [] && $now->lessThan($staleAfter)) {
                 return $this->defer($row, $readiness, $now, $staleAfter);
             }
             $blocked = $this->markBlocked($row, $readiness, $now, $actorId, Transition::STATUS_BLOCKED);
-            if ($now->greaterThan($staleAfter)) {
+            if ($now->greaterThanOrEqualTo($staleAfter)) {
                 $this->alarmStale($blocked, $codes, $now, $staleAfter);
             }
 

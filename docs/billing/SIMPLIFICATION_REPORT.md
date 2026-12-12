@@ -78,3 +78,37 @@ One **P1 found and fixed**: after the owner accepted PAYG, a SuperAdmin approvin
 3. PAYG->monthly is immediate only (no scheduled variant).
 4. Unverified-email customers never see the consent card (login stops at verification).
 5. A pricing-text version bump blocks every pending approval until each customer re-accepts.
+
+
+---
+## Policy freeze update (final commit: see PR #251 head)
+
+### Historical findings (CLOSED, with evidence)
+| Finding | Resolution | Evidence |
+|---|---|---|
+| P1 stale monthly consent fallback after PAYG accept | gate requires plan version when accepted model is not monthly | FreshConsentTest (executed, passing) |
+| P2 PAYG terms binding on owner transition | `payg_terms_version` bound | OwnerTransitionApiTest |
+| Consent validation outside lock (P3) | gate + approval inside one transaction under the business row lock; `MonthlyBusinessApprovalService` re-checks | FreshConsentTest; PostgreSQL race tests **NOT RUN** (written) |
+| First owned pending business picked silently (P3) | 422 `BUSINESS_SELECTION_REQUIRED` with own owned list after credentials; 403 for non-owner | FreshConsentTest + vitest |
+| Unknown-email timing/body (P3) | `AuthService::verifyCredentials` dummy hash for login and pending-terms; identical 401 body and limiter | FreshConsentTest (Hash spy, not wall-clock) |
+| Stale scheduled transition suppressing invoices indefinitely | suppression ends at `effective_at + grace_hours`; recovery executes/supersedes/blocks, alarm + audit, invoicing resumes once | ScheduledTransitionRecoveryTest (12) |
+| Temporary blockers trapping the customer | in-progress orders / unsettled orders / pending payment defer the scheduled row (intent kept, no invoice, no access added), re-validated every `transitions.retry_minutes` (15) | ScheduledTransitionRecoveryTest |
+| Unused unpaid reactivation invoice blocking PAYG exit | closed via the existing audited system void, only if no pending/verified payment or reversal, same savepoint as the switch | ScheduledTransitionRecoveryTest |
+| Fresh consent on cosmetic copy | fingerprint = model + plan version + PAYG terms fingerprint; pricing-text version material only if `COMMERCIAL_PRICING_TEXT_CHANGE_IS_MATERIAL` | FreshConsentTest |
+| Email verification before consent | pending-terms view/accept refuse unverified owners (403, after the password check) | FreshConsentTest |
+| Trial usage counters / quota abuse | repeated switches and plan-change requests in a trial never reset `ai_daily_usage_counters` or limits; trial dates unmoved | TrialQuotaAbuseTest (2) |
+| Boundary at exactly `staleAfter` (review P2) | deferral now ends at `<` staleAfter (matches the guard); cadence no longer delays the first recovery | Phase4 suite passes; exact-boundary instant not separately asserted |
+| Marketing change | local commit `e367058` in `D:\orderpilot-website` branch `feat/published-plans-pricing`, **not pushed** | |
+
+### Current unresolved findings (genuine, none blocks local acceptance)
+1. PostgreSQL race tests (transitions: cancel vs execute, recovery vs issuance, double recovery, deferrals, blocked retry vs cancel; consent: approve vs propose/accept, double accept, ordering) are written and `php -l` checked only: **NOT RUN**. CI on the exact final commit: **BLOCKED** (GitHub Actions billing).
+2. P3: if the releasable-invoice count mismatches the void result the row becomes `failed` (SuperAdmin retry) rather than `blocked`.
+3. P3: a structural blocker (open payment exception) keeps a customer on monthly with invoicing on after the stale alarm (alarmed, manual resolution).
+4. P3: PAYG `BusinessApprovalService::approve` relies on the controller's gate (single caller).
+5. Unreviewed: signup and forgot-password enumeration.
+6. A text-only change that is genuinely material is only detected when the material flag is set (suggest an alert on version drift).
+7. Voiding of the unused reactivation invoice happens only at execution, not on cancel (a cancelled customer remains monthly; voiding would leave nothing billable). Confirmed here as the safe reading of the decision.
+8. A withdrawal inside a failed approval now rolls back with it (considered safer).
+9. Not tested: native print dialog; choose-restaurant list in a browser; full-suite PostgreSQL run.
+
+Frozen scope: no new features or models after this update.
