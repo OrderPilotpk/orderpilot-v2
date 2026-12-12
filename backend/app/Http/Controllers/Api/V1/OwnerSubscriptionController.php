@@ -56,9 +56,7 @@ class OwnerSubscriptionController extends Controller
         if ($subscription === null) {
             return ApiResponse::error('NO_SUBSCRIPTION', 'This restaurant has no monthly subscription.', 404);
         }
-        // Only what the Change plan window offers: published, public, the plan's current version. A private or bespoke plan is never self-service.
-        $offered = collect(app(\App\Domain\CommercialBilling\Subscriptions\Upgrades\UpgradeRecommendations::class)->forFeature(\App\Domain\CommercialBilling\Subscriptions\Upgrades\UpgradeRecommendations::ANY, $this->reader->statusOf($subscription)->entitledVersionId))
-            ->firstWhere('plan_version_id', $data['plan_version_id']);
+        $offered = $this->offeredPlan($subscription, (string) $data['plan_version_id']);
         if ($offered === null) {
             return ApiResponse::error('PLAN_VERSION_NOT_AVAILABLE', 'That plan is no longer available. Review the plans and choose again.', 422);
         }
@@ -89,6 +87,34 @@ class OwnerSubscriptionController extends Controller
             ->update(['status' => \App\Models\SubscriptionUpgradeRequest::WITHDRAWN, 'resolved_at' => now(), 'resolution_note' => 'Superseded by a self-service plan change']);
 
         return $this->show();
+    }
+
+    /** What choosing a plan would do, before the owner confirms: the actual date it starts and the price difference. Changes nothing. */
+    public function planChangePreview(Request $request): JsonResponse
+    {
+        $data = $request->validate(['plan_version_id' => ['required', 'uuid']]);
+        $business = CurrentBusinessResolver::get();
+        $subscription = $this->modes->isMonthly((string) $business->id) ? $this->reader->subscriptionFor($business) : null;
+        if ($subscription === null) {
+            return ApiResponse::error('NO_SUBSCRIPTION', 'This restaurant has no monthly subscription.', 404);
+        }
+        if ($this->offeredPlan($subscription, (string) $data['plan_version_id']) === null) {
+            return ApiResponse::error('PLAN_VERSION_NOT_AVAILABLE', 'That plan is no longer available. Review the plans and choose again.', 422);
+        }
+        try {
+            $preview = $this->control->planChangePreview($subscription, (string) $data['plan_version_id'], null, true);
+        } catch (SubscriptionException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+
+        return ApiResponse::success(['effective_start' => $preview['suggested_effective_start'], 'price_delta_minor' => $preview['price_delta_minor'], 'direction' => $preview['direction']]);
+    }
+
+    /** Only what the Change plan window offers: published, public, the plan's current version. A private or bespoke plan is never self-service. */
+    private function offeredPlan(\App\Models\BusinessSubscription $subscription, string $versionId): ?array
+    {
+        return collect(app(\App\Domain\CommercialBilling\Subscriptions\Upgrades\UpgradeRecommendations::class)->forFeature(\App\Domain\CommercialBilling\Subscriptions\Upgrades\UpgradeRecommendations::ANY, $this->reader->statusOf($subscription)->entitledVersionId))
+            ->firstWhere('plan_version_id', $versionId);
     }
 
     /** The owner withdraws a scheduled change while no invoice carries the new plan yet. */

@@ -31,7 +31,7 @@ class PostgresMonthlyUpgradeRequestRaceTest extends TestCase
         parent::setUp();
         $this->assertSame('pgsql', config('database.default'));
         $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'));
-        config(['commercial_billing.monthly.servicing_enabled' => true, 'commercial_billing.monthly.plan_publication_enabled' => true]);
+        config(['commercial_billing.monthly.servicing_enabled' => true, 'commercial_billing.monthly.plan_publication_enabled' => true, 'commercial_billing.subscription.upgrade_requests_enabled' => true]);
         if (! Schema::hasTable('plan_worker_barriers')) {
             Schema::create('plan_worker_barriers', function (Blueprint $table) {
                 $table->string('barrier');

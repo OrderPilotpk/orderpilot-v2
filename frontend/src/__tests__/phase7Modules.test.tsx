@@ -20,7 +20,7 @@ const getRecommendations = vi.fn();
 const changePlan = vi.fn();
 const withdrawPlanChange = vi.fn();
 vi.mock('../features/billing/subscription/subscriptionBillingApi', () => ({
-  subscriptionBillingApi: { getRecommendations: (...a: unknown[]) => getRecommendations(...a), changePlan: (...a: unknown[]) => changePlan(...a), withdrawPlanChange: (...a: unknown[]) => withdrawPlanChange(...a) },
+  subscriptionBillingApi: { getRecommendations: (...a: unknown[]) => getRecommendations(...a), previewPlanChange: () => Promise.resolve({ effective_start: '2030-02-01T00:00:00Z', price_delta_minor: 100000, direction: 'upgrade' }), changePlan: (...a: unknown[]) => changePlan(...a), withdrawPlanChange: (...a: unknown[]) => withdrawPlanChange(...a) },
 }));
 
 const ent = (feature: string, allowed: boolean, reason: string | null = null, state: EntitlementState = allowed ? 'core' : 'not_purchased'): FeatureEntitlement => ({

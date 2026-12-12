@@ -34,6 +34,8 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
   const overviewKey = ['subscription-overview', workspaceId];
   const [confirming, setConfirming] = useState<RecommendedPlan | null>(null);
   const [agreed, setAgreed] = useState(false);
+  // The real start date of the chosen plan (it moves past a renewal invoice that is already issued), asked from the server, never computed here.
+  const preview = useQuery({ queryKey: ['plan-change-preview', workspaceId, confirming?.plan_version_id], queryFn: () => subscriptionBillingApi.previewPlanChange(confirming!.plan_version_id), enabled: confirming !== null, staleTime: 0, retry: false });
   const save = useMutation({
     mutationFn: (p: RecommendedPlan) => subscriptionBillingApi.changePlan(p.plan_version_id, p.price.amount_minor),
     onSuccess: (overview) => { queryClient.setQueryData(overviewKey, overview); setConfirming(null); setAgreed(false); void queryClient.invalidateQueries({ queryKey: key }); },
@@ -48,7 +50,8 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
   const overview = useQuery({ queryKey: overviewKey, queryFn: subscriptionBillingApi.getOverview, enabled: false });
   const timezone = useWorkspaceStore((s) => s.currentWorkspace.timezone) || 'Asia/Karachi';
   const coveredUntil = overview.data?.subscription?.covered_until ?? null;
-  const startsAt = coveredUntil ? formatInZone(coveredUntil, timezone) : 'your next renewal';
+  const baseStartsAt = coveredUntil ? formatInZone(coveredUntil, timezone) : 'your next renewal';
+  const startsAt = confirming && preview.data?.effective_start ? formatInZone(preview.data.effective_start, timezone) : baseStartsAt;
   const current = plans.find((p) => p.is_current) ?? null;
   const currentKeys = new Set((current?.features ?? []).map((f) => f.key));
   // Recommended: when the owner came from a locked feature, the cheapest plan that includes it.
@@ -80,12 +83,13 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
         {confirming && (
           <div className="rounded-xl border border-accent bg-accent-soft/40 p-4 text-sm text-ink" role="group" aria-label="Confirm plan change" data-testid="plan-change-confirm">
             <p>Move to <strong>{confirming.name}</strong> at <strong>{formatPrice(confirming.price.amount_minor)}</strong> per month, starting {startsAt}. You keep your current plan until then and nothing is charged now. You pay the new invoice after you have seen it.</p>
+            {preview.isError && <p className="mt-2 text-danger" role="alert" data-testid="plan-change-preview-error">This change cannot be scheduled right now. Close this window and try again later.</p>}
             <label className="mt-3 flex items-start gap-2">
               <input type="checkbox" className="mt-1 h-4 w-4" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} data-testid="plan-change-consent" />
               <span>I agree to change to {confirming.name} at {formatPrice(confirming.price.amount_minor)} per month from {startsAt}.</span>
             </label>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button className="min-h-11" disabled={!agreed || save.isPending} onClick={() => save.mutate(confirming)} data-testid="plan-change-confirm-button">
+              <Button className="min-h-11" disabled={!agreed || save.isPending || preview.isLoading || preview.isError} onClick={() => save.mutate(confirming)} data-testid="plan-change-confirm-button">
                 {save.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}Confirm change
               </Button>
               <Button variant="outline" className="min-h-11" onClick={() => { setConfirming(null); setAgreed(false); save.reset(); }}>Back</Button>
@@ -140,7 +144,7 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
                       </li>
                     ))}
                   </ul>
-                  {!p.is_current && <p className="text-xs text-ink-muted" data-testid={`effective-${p.slug}`}>Starts {startsAt}. No immediate charge.</p>}
+                  {!p.is_current && <p className="text-xs text-ink-muted" data-testid={`effective-${p.slug}`}>Starts {baseStartsAt}. No immediate charge.</p>}
                 </li>
               );
             })}

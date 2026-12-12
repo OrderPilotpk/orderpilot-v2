@@ -119,6 +119,7 @@ class SelfServicePlanChangeTest extends TestCase
             ->assertStatus(422)->assertJsonPath('error.code', 'PLAN_VERSION_NOT_AVAILABLE');
         $this->assertNull(BusinessSubscription::query()->where('business_id', $business->id)->value('scheduled_plan_version_id'));
 
+        config(['commercial_billing.subscription.upgrade_requests_enabled' => true]);   // a request created before retirement
         $this->actingAs($owner)->withHeaders(['X-Business-Id' => $business->id])->postJson('/api/v1/billing/subscription/upgrade-requests', ['feature' => 'plan_change', 'plan_version_id' => $plans['pro']->id])->assertStatus(201);
         $this->asUser($owner, $business, 'POST', ['plan_version_id' => $plans['pro']->id, 'accepted_price_minor' => 900000, 'consent' => true])->assertOk();
         $this->assertSame('withdrawn', \App\Models\SubscriptionUpgradeRequest::query()->where('business_id', $business->id)->value('status'));
@@ -134,10 +135,29 @@ class SelfServicePlanChangeTest extends TestCase
         $this->asUser($user, $business, 'POST', ['plan_version_id' => $plans['pro']->id, 'accepted_price_minor' => 900000, 'consent' => true])->assertStatus(404);
     }
 
+    public function test_when_the_next_invoice_is_already_issued_the_change_starts_at_the_following_renewal_and_the_invoice_is_untouched(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+        $sub = BusinessSubscription::query()->where('business_id', $business->id)->first();
+        $covered = app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionPeriodAppender::class)->coveredUntil($sub);
+        $invoice = app(\App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService::class)->issueDue($sub->id, $covered->subDays(3));
+        $this->assertNotNull($invoice, 'the renewal invoice is issued inside the lead window');
+
+        $r = $this->actingAs($owner)->withHeaders(['X-Business-Id' => $business->id])->getJson('/api/v1/billing/subscription/plan-change/preview?plan_version_id='.$plans['pro']->id)->assertOk();
+        $effective = CarbonImmutable::parse($r->json('data.effective_start'));
+        $this->assertTrue($effective->greaterThan($covered), 'after the issued renewal invoice, not at it');
+        $this->assertSame('upgrade', $r->json('data.direction'));
+
+        $this->asUser($owner, $business, 'POST', ['plan_version_id' => $plans['pro']->id, 'accepted_price_minor' => 900000, 'consent' => true])->assertOk();
+        $fresh = BusinessSubscription::query()->where('business_id', $business->id)->first();
+        $this->assertTrue($fresh->scheduled_effective_period_start->equalTo($effective));
+        $this->assertSame($plans['basic']->id, \App\Models\SubscriptionInvoice::query()->whereKey($invoice->id)->value('plan_version_id'), 'the issued invoice keeps the plan it was issued on');
+    }
+
     public function test_legacy_upgrade_requests_can_be_retired_without_losing_history(): void
     {
         [$business, $owner, $plans] = $this->world();
-        config(['commercial_billing.subscription.upgrade_requests_enabled' => false]);
+        $this->assertFalse(config('commercial_billing.subscription.upgrade_requests_enabled'), 'retired by default');
 
         $this->actingAs($owner)->withHeaders(['X-Business-Id' => $business->id])->postJson('/api/v1/billing/subscription/upgrade-requests', ['feature' => 'plan_change', 'plan_version_id' => $plans['pro']->id])
             ->assertStatus(410)->assertJsonPath('error.code', 'UPGRADE_REQUESTS_RETIRED');

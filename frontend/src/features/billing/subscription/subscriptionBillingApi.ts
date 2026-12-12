@@ -119,6 +119,8 @@ export const subscriptionBillingApi = {
   /** Self-service plan change: scheduled at the next renewal with the owner's acceptance of the shown price. No approval step. */
   changePlan: async (planVersionId: string, acceptedPriceMinor: number): Promise<OwnerSubscriptionOverview> =>
     (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/plan-change', { method: 'POST', body: JSON.stringify({ plan_version_id: planVersionId, accepted_price_minor: acceptedPriceMinor, consent: true }) })).data,
+  previewPlanChange: async (planVersionId: string): Promise<{ effective_start: string | null; price_delta_minor: number; direction: 'upgrade' | 'downgrade' | 'same_price' }> =>
+    (await apiClient<Envelope<{ effective_start: string | null; price_delta_minor: number; direction: 'upgrade' | 'downgrade' | 'same_price' }>>(`/billing/subscription/plan-change/preview?plan_version_id=${encodeURIComponent(planVersionId)}`)).data,
   withdrawPlanChange: async (): Promise<OwnerSubscriptionOverview> =>
     (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/plan-change', { method: 'DELETE' })).data,
   getNoticeLanguage: async (): Promise<NoticeLanguageSetting> => (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language')).data,
@@ -160,6 +162,21 @@ export function saveBlob(blob: Blob, filename: string): void {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Opens the browser's print dialog for a downloaded PDF through a hidden frame (the same document as the download, so print and PDF never differ). */
+export function printBlob(blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  const cleanup = () => { frame.remove(); URL.revokeObjectURL(url); };
+  frame.onload = () => {
+    try { frame.contentWindow?.focus(); frame.contentWindow?.print(); } catch { window.open(url, '_blank', 'noopener'); return; }
+    window.setTimeout(cleanup, 60_000);
+  };
+  frame.src = url;
+  document.body.appendChild(frame);
 }
 
 const PAYMENT_ERRORS: Record<string, string> = {
