@@ -23,10 +23,12 @@ final class CommercialStatementService
 {
     public function __construct(
         private readonly CommercialAuditService $audit,
-        private readonly ?CommercialPlatformPolicyService $policy = null,
-        private readonly ?CommercialReceivingAccountService $receivingAccounts = null,
-        private readonly ?CommercialStatementPdfService $pdfService = null,
-        private readonly ?CommercialBillingReminderService $reminderService = null,
+        // No "= null" defaults: since Laravel 12 the container honours a constructor default and would NOT inject these, which silently ignored the
+        // platform policy (payment terms, PDF and reminder switches) and fell back to config.
+        private readonly ?CommercialPlatformPolicyService $policy,
+        private readonly ?CommercialReceivingAccountService $receivingAccounts,
+        private readonly ?CommercialStatementPdfService $pdfService,
+        private readonly ?CommercialBillingReminderService $reminderService,
     ) {}
 
     public function generateDraft(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd, ?string $actorId = null): BusinessBillingStatement
