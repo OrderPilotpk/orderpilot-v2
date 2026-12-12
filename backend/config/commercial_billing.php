@@ -140,6 +140,9 @@ return [
         'grace_hours' => (int) env('COMMERCIAL_SUBSCRIPTION_GRACE_HOURS', 72),
         'invoice_lead_days' => (int) env('COMMERCIAL_SUBSCRIPTION_INVOICE_LEAD_DAYS', 7),
         'plan_change_notice_days' => 30,
+        // Owner-created plan-change REQUESTS (the old approval path). Plan changes are self-service now (POST billing/subscription/plan-change), so the
+        // dashboard no longer creates requests; this keeps the legacy endpoint answering until its PostgreSQL race suite is retired. Existing requests stay resolvable by a SuperAdmin.
+        'upgrade_requests_enabled' => (bool) env('COMMERCIAL_UPGRADE_REQUESTS_ENABLED', true),
         // Days before due_at at which a due reminder is raised (A-5: 3 days and 1 day). Used by subscriptions:notify-due.
         'due_reminder_offsets_days' => [3, 1],
     ],

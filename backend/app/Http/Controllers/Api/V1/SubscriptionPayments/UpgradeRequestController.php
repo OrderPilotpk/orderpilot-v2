@@ -54,6 +54,9 @@ class UpgradeRequestController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate(['feature' => 'required|string|max:64', 'plan_version_id' => 'required|uuid', 'note' => 'nullable|string|max:500']);
+        if (! config('commercial_billing.subscription.upgrade_requests_enabled', true)) {
+            return ApiResponse::error('UPGRADE_REQUESTS_RETIRED', 'Plan changes no longer need approval. Choose the plan on the Billing page.', 410);
+        }
         $business = $this->business();
         if (! $this->modes->isMonthly((string) $business->id) || $this->reader->subscriptionFor($business) === null) {
             return ApiResponse::error('UPGRADE_NOT_APPLICABLE', 'Only a restaurant on a monthly subscription can ask for a plan change.', 409);

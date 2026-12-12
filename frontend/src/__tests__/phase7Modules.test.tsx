@@ -17,9 +17,10 @@ vi.mock('../api/auth.api', async (importOriginal) => {
   return { ...actual, authApi: { ...actual.authApi, me: vi.fn(), logout: vi.fn() } };
 });
 const getRecommendations = vi.fn();
-const requestUpgrade = vi.fn();
+const changePlan = vi.fn();
+const withdrawPlanChange = vi.fn();
 vi.mock('../features/billing/subscription/subscriptionBillingApi', () => ({
-  subscriptionBillingApi: { getRecommendations: (...a: unknown[]) => getRecommendations(...a), requestUpgrade: (...a: unknown[]) => requestUpgrade(...a), withdrawUpgrade: vi.fn() },
+  subscriptionBillingApi: { getRecommendations: (...a: unknown[]) => getRecommendations(...a), changePlan: (...a: unknown[]) => changePlan(...a), withdrawPlanChange: (...a: unknown[]) => withdrawPlanChange(...a) },
 }));
 
 const ent = (feature: string, allowed: boolean, reason: string | null = null, state: EntitlementState = allowed ? 'core' : 'not_purchased'): FeatureEntitlement => ({
@@ -58,7 +59,8 @@ beforeEach(() => {
       { slug: 'premium', name: 'Premium', description: null, plan_id: 'p2', plan_version_id: 'v2', is_current: false, price: { amount_minor: 900000, currency: 'PKR', interval: 'month' }, features: [] },
     ],
   });
-  requestUpgrade.mockReset().mockResolvedValue({ id: 'r1', feature: 'website_customization', plan_version_id: 'v1', status: 'pending', note: null, resolution_note: null });
+  changePlan.mockReset().mockResolvedValue({ billing_model: 'monthly_subscription', subscription: { scheduled_change: { plan: { name: 'QR and Web' }, effective_period_start: '2030-01-01T00:00:00Z' } } });
+  withdrawPlanChange.mockReset();
 });
 afterEach(cleanup);
 
@@ -131,28 +133,23 @@ describe('benefits and dynamic plan recommendations', () => {
     expect(getRecommendations).toHaveBeenCalledWith('plan_change');
 
     fireEvent.click(screen.getByTestId('choose-qr-web'));
-    await waitFor(() => expect(requestUpgrade).toHaveBeenCalledWith('plan_change', 'v1', 'Asked from Website'));
+    // The owner sees the price and start date and must agree before anything is scheduled: no approval step.
+    expect(await screen.findByTestId('plan-change-confirm')).toBeTruthy();
+    expect((screen.getByTestId('plan-change-confirm-button') as HTMLButtonElement).disabled).toBe(true);
+    expect(changePlan).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('plan-change-consent'));
+    fireEvent.click(screen.getByTestId('plan-change-confirm-button'));
+    await waitFor(() => expect(changePlan).toHaveBeenCalledWith('v1', 400000));
+    expect(await screen.findByTestId('plan-change-scheduled')).toBeTruthy();
   });
 
-  it('a manager sees the plans but cannot choose; a pending request is shown instead of the button', async () => {
+  it('a manager sees the plans but cannot choose', async () => {
     open('whatsappOnly', 'manager');
     wrap(<PremiumFeatureGuard feature="website_customization"><Probe /></PremiumFeatureGuard>);
     fireEvent.click(screen.getByTestId('change-plan-open'));
     expect(await screen.findByTestId('plan-card-qr-web')).toBeTruthy();
     expect(screen.queryByTestId('choose-qr-web')).toBeNull();
-    expect(screen.getByText('Only the restaurant owner can ask for a plan change.')).toBeTruthy();
-    cleanup();
-
-    getRecommendations.mockResolvedValue({
-      feature: 'plan_change', label: null, description: null, plans: [{ slug: 'qr-web', name: 'QR and Web', description: null, plan_id: 'p1', plan_version_id: 'v1', is_current: false, price: { amount_minor: 400000, currency: 'PKR', interval: 'month' }, features: [] }],
-      pending_request: { id: 'r1', feature: 'plan_change', plan_version_id: 'v1', status: 'pending', note: null, resolution_note: null },
-    });
-    open('whatsappOnly', 'owner');
-    wrap(<PremiumFeatureGuard feature="website_customization"><Probe /></PremiumFeatureGuard>);
-    fireEvent.click(screen.getByTestId('change-plan-open'));
-    expect(await screen.findByTestId('upgrade-pending')).toBeTruthy();
-    expect(screen.getByText('Request sent')).toBeTruthy();
-    expect(screen.queryByTestId('choose-qr-web')).toBeNull();
+    expect(screen.getByText('Only the restaurant owner can change the plan.')).toBeTruthy();
   });
 
   it('opens and mounts the page in a package that includes the feature', () => {

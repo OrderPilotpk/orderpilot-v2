@@ -116,6 +116,11 @@ export const subscriptionBillingApi = {
     (await apiClient<Envelope<UpgradeRequest>>('/billing/subscription/upgrade-requests', { method: 'POST', body: JSON.stringify({ feature, plan_version_id: planVersionId, ...(note ? { note } : {}) }) })).data,
   withdrawUpgrade: async (id: string): Promise<UpgradeRequest> =>
     (await apiClient<Envelope<UpgradeRequest>>(`/billing/subscription/upgrade-requests/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
+  /** Self-service plan change: scheduled at the next renewal with the owner's acceptance of the shown price. No approval step. */
+  changePlan: async (planVersionId: string, acceptedPriceMinor: number): Promise<OwnerSubscriptionOverview> =>
+    (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/plan-change', { method: 'POST', body: JSON.stringify({ plan_version_id: planVersionId, accepted_price_minor: acceptedPriceMinor, consent: true }) })).data,
+  withdrawPlanChange: async (): Promise<OwnerSubscriptionOverview> =>
+    (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/plan-change', { method: 'DELETE' })).data,
   getNoticeLanguage: async (): Promise<NoticeLanguageSetting> => (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language')).data,
   setNoticeLanguage: async (language: NoticeLanguage): Promise<NoticeLanguageSetting> =>
     (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language', { method: 'PUT', body: JSON.stringify({ language }) })).data,

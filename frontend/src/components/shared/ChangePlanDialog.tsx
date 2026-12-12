@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Loader2, MinusCircle } from 'lucide-react';
 import { Badge } from '../ui/badge';
@@ -20,8 +21,8 @@ interface Props {
 }
 
 /**
- * Change plan: every published plan side by side, from the Billing page and from any locked feature. Choosing one sends OrderPilot a
- * request (the owner only); the move itself is made by OrderPilot at the next renewal, so nothing is charged or switched here.
+ * Change plan: every published plan side by side, from the Billing page and from any locked feature. The owner picks one, sees the price and
+ * the start date, and confirms: the change is scheduled for the next renewal on the spot (no approval step). Nothing is charged or switched now.
  */
 export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
@@ -30,18 +31,21 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
   const queryClient = useQueryClient();
   const key = ['feature-recommendations', workspaceId, ANY_PLAN];
   const recs = useQuery({ queryKey: key, queryFn: () => subscriptionBillingApi.getRecommendations(ANY_PLAN), enabled: open && Boolean(workspaceId), staleTime: 30_000, retry: false });
-  const ask = useMutation({
-    mutationFn: (planVersionId: string) => subscriptionBillingApi.requestUpgrade(ANY_PLAN, planVersionId, feature ? `Asked from ${PREMIUM_FEATURE_LABELS[feature]}` : undefined),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
+  const overviewKey = ['subscription-overview', workspaceId];
+  const [confirming, setConfirming] = useState<RecommendedPlan | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const save = useMutation({
+    mutationFn: (p: RecommendedPlan) => subscriptionBillingApi.changePlan(p.plan_version_id, p.price.amount_minor),
+    onSuccess: (overview) => { queryClient.setQueryData(overviewKey, overview); setConfirming(null); setAgreed(false); void queryClient.invalidateQueries({ queryKey: key }); },
   });
   const withdraw = useMutation({
-    mutationFn: (id: string) => subscriptionBillingApi.withdrawUpgrade(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
+    mutationFn: () => subscriptionBillingApi.withdrawPlanChange(),
+    onSuccess: (overview) => { queryClient.setQueryData(overviewKey, overview); void queryClient.invalidateQueries({ queryKey: key }); },
   });
 
   const plans: RecommendedPlan[] = recs.data?.plans ?? [];
   // The same read the Billing page and the banner use (already cached); it gives the date a change would start.
-  const overview = useQuery({ queryKey: ['subscription-overview', workspaceId], queryFn: subscriptionBillingApi.getOverview, enabled: false });
+  const overview = useQuery({ queryKey: overviewKey, queryFn: subscriptionBillingApi.getOverview, enabled: false });
   const timezone = useWorkspaceStore((s) => s.currentWorkspace.timezone) || 'Asia/Karachi';
   const coveredUntil = overview.data?.subscription?.covered_until ?? null;
   const startsAt = coveredUntil ? formatInZone(coveredUntil, timezone) : 'your next renewal';
@@ -51,8 +55,8 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
   const recommended = feature
     ? [...plans].filter((p) => !p.is_current && p.features.some((f) => f.key === feature)).sort((a, b) => a.price.amount_minor - b.price.amount_minor)[0] ?? null
     : null;
-  const pending = recs.data?.pending_request ?? null;
-  const pendingPlan = pending ? plans.find((p) => p.plan_version_id === pending.plan_version_id) : null;
+  const scheduled = overview.data?.subscription?.scheduled_change ?? null;
+  const scheduledPlan = scheduled ? plans.find((p) => p.plan_version_id === scheduled.plan.version_id) ?? null : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -66,18 +70,34 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
         {recs.isError && <p role="alert" className="rounded-xl border border-danger/30 bg-danger-soft p-3 text-sm text-danger">The plans could not be loaded. Close this window and try again.</p>}
         {!recs.isLoading && !recs.isError && plans.length === 0 && <p className="rounded-xl border border-dashed border-line p-6 text-center text-sm text-ink-muted" data-testid="no-plans">No other plans are published right now.</p>}
 
-        {pending && (
-          <p className="rounded-xl border border-line bg-counter p-3 text-sm text-ink" role="status" data-testid="upgrade-pending">
-            Your request{pendingPlan ? <> for <strong>{pendingPlan.name}</strong></> : ''} is with OrderPilot. The change starts at your next renewal.
-            {isOwner && <> <button type="button" className="font-semibold underline" onClick={() => withdraw.mutate(pending.id)}>Withdraw the request</button></>}
+        {scheduled && (
+          <p className="rounded-xl border border-line bg-counter p-3 text-sm text-ink" role="status" data-testid="plan-change-scheduled">
+            Your plan changes to <strong>{scheduledPlan?.name ?? scheduled.plan.name}</strong> {scheduled.effective_period_start ? `on ${formatInZone(scheduled.effective_period_start, timezone)}` : 'at your next renewal'}. Nothing is charged now.
+            {isOwner && <> <button type="button" className="font-semibold underline" disabled={withdraw.isPending} onClick={() => withdraw.mutate()} data-testid="withdraw-plan-change">Keep my current plan</button></>}
           </p>
+        )}
+
+        {confirming && (
+          <div className="rounded-xl border border-accent bg-accent-soft/40 p-4 text-sm text-ink" role="group" aria-label="Confirm plan change" data-testid="plan-change-confirm">
+            <p>Move to <strong>{confirming.name}</strong> at <strong>{formatPrice(confirming.price.amount_minor)}</strong> per month, starting {startsAt}. You keep your current plan until then and nothing is charged now. You pay the new invoice after you have seen it.</p>
+            <label className="mt-3 flex items-start gap-2">
+              <input type="checkbox" className="mt-1 h-4 w-4" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} data-testid="plan-change-consent" />
+              <span>I agree to change to {confirming.name} at {formatPrice(confirming.price.amount_minor)} per month from {startsAt}.</span>
+            </label>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button className="min-h-11" disabled={!agreed || save.isPending} onClick={() => save.mutate(confirming)} data-testid="plan-change-confirm-button">
+                {save.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}Confirm change
+              </Button>
+              <Button variant="outline" className="min-h-11" onClick={() => { setConfirming(null); setAgreed(false); save.reset(); }}>Back</Button>
+            </div>
+          </div>
         )}
 
         {plans.length > 0 && (
           <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="plan-cards">
             {plans.map((p) => {
               const includesFeature = feature ? p.features.some((f) => f.key === feature) : false;
-              const requested = pending?.plan_version_id === p.plan_version_id;
+              const requested = scheduledPlan?.plan_version_id === p.plan_version_id;
               return (
                 <li key={p.plan_version_id} data-testid={`plan-card-${p.slug}`}
                   className={`flex flex-col gap-3 rounded-xl border p-4 ${p.is_current ? 'border-accent bg-accent-soft/40' : 'border-line bg-paper'}`}>
@@ -98,10 +118,9 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
                   {p.is_current ? (
                     <Button variant="outline" className="min-h-11" disabled>Your current plan</Button>
                   ) : requested ? (
-                    <Button variant="outline" className="min-h-11" disabled>Request sent</Button>
+                    <Button variant="outline" className="min-h-11" disabled>Change scheduled</Button>
                   ) : isOwner ? (
-                    <Button className="min-h-11" disabled={ask.isPending || pending !== null} onClick={() => ask.mutate(p.plan_version_id)} data-testid={`choose-${p.slug}`}>
-                      {ask.isPending && ask.variables === p.plan_version_id && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    <Button className="min-h-11" disabled={scheduled !== null || save.isPending} onClick={() => { setConfirming(p); setAgreed(false); save.reset(); }} data-testid={`choose-${p.slug}`}>
                       Choose this plan
                     </Button>
                   ) : null}
@@ -127,8 +146,8 @@ export function ChangePlanDialog({ open, onOpenChange, feature }: Props) {
             })}
           </ul>
         )}
-        {!isOwner && <p className="text-sm text-ink-muted">Only the restaurant owner can ask for a plan change.</p>}
-        {ask.isError && <p className="text-sm text-danger" role="alert">We could not send the request. Please try again.</p>}
+        {!isOwner && <p className="text-sm text-ink-muted">Only the restaurant owner can change the plan.</p>}
+        {(save.isError || withdraw.isError) && <p className="text-sm text-danger" role="alert">{((save.error ?? withdraw.error) as { message?: string } | null)?.message || 'The plan change could not be saved. Please try again.'}</p>}
       </DialogContent>
     </Dialog>
   );
