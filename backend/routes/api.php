@@ -73,6 +73,8 @@ Route::prefix('v1')->group(function () {
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
         Route::post('login', [AuthController::class, 'login']);
+        Route::post('pending-terms', [AuthController::class, 'pendingTerms']);
+        Route::post('pending-terms/accept', [AuthController::class, 'acceptPendingTerms'])->middleware('throttle:5,1,post-pending-terms-accept');
         Route::post('2fa/verify', [AuthController::class, 'verifyTwoFactor']);
         Route::post('logout', [AuthController::class, 'logout']);
         Route::post('forgot-password', [AuthController::class, 'forgotPassword']);

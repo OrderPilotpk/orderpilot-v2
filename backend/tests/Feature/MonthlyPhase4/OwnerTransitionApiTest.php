@@ -119,7 +119,8 @@ class OwnerTransitionApiTest extends TestCase
 
         $payg = $this->paygBusiness();
         $paygOwner = $this->member($payg, 'owner');
-        $this->as($paygOwner, $payg)->getJson(self::URL)->assertOk()->assertJsonPath('data.enabled', false)->assertJsonPath('data.readiness', null);
-        $this->as($paygOwner, $payg)->postJson(self::URL, ['consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'p-1'])->assertStatus(404)->assertJsonPath('error.code', 'SUBSCRIPTION_NOT_FOUND');
+        // No published plan is offered here, so a PAYG restaurant is not offered the switch to monthly; PAYG -> PAYG has no subscription to schedule.
+        $this->as($paygOwner, $payg)->getJson(self::URL)->assertOk()->assertJsonPath('data.enabled', false)->assertJsonPath('data.to_model', 'monthly_subscription')->assertJsonPath('data.plans', []);
+        $this->as($paygOwner, $payg)->postJson(self::URL, ['to_model' => 'payg', 'consent' => true, 'payg_terms_version' => $this->terms(), 'idempotency_key' => 'p-1'])->assertStatus(404)->assertJsonPath('error.code', 'SUBSCRIPTION_NOT_FOUND');
     }
 }

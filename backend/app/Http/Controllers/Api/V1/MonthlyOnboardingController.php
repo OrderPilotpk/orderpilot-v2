@@ -64,9 +64,13 @@ class MonthlyOnboardingController extends Controller
             'approval_status' => $business->approval_status,
             'monthly_onboarding_enabled' => $this->consents->enabled(),
             'requested' => $requested,
+            // The model the customer chose and accepted at sign-up (null when they did not choose).
+            'selected_model' => app(\App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService::class)->selection($business)['model'] ?? null,
             'plan_options' => $options,
             'models' => $this->consents->enabled() ? ['monthly_subscription', 'payg'] : ['payg'],
             'trial_days' => 14,
+            // Approval is blocked while this is `required` (the customer has not accepted the updated terms).
+            'fresh_consent' => $this->consents->enabled() ? app(\App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService::class)->view($business) : null,
         ]);
     }
 }

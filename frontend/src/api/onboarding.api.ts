@@ -46,6 +46,8 @@ export interface ApprovalContext {
   business_id: string;
   approval_status: string;
   monthly_onboarding_enabled: boolean;
+  /** The model the customer chose and accepted at sign-up, if any. */
+  selected_model?: CommercialModelChoice | null;
   requested: {
     plan_version_id: string;
     plan_slug: string | null;
@@ -60,6 +62,8 @@ export interface ApprovalContext {
   plan_options: ApprovalPlanOption[];
   models: Array<'monthly_subscription' | 'payg'>;
   trial_days: number;
+  /** Approval is blocked while the customer has not accepted updated terms. */
+  fresh_consent?: ApprovalFreshConsent | null;
 }
 
 export type CommercialModelChoice = 'monthly_subscription' | 'payg';
@@ -69,6 +73,36 @@ export interface MonthlyApprovalInput {
   plan_version_id?: string;
   reason?: string;
   reconsent_required?: boolean;
+}
+
+/** What a customer waiting for approval is asked to accept again (the server's own description; the consent IP is never sent). */
+export interface TermsSummary {
+  model: 'payg' | 'monthly_subscription';
+  plan_name?: string | null;
+  plan_version?: number | null;
+  price_minor?: number | null;
+  commission_percent?: string | null;
+  max_fee_minor?: number | null;
+  minimum_topup_minor?: number | null;
+  currency: string;
+  trial_days: number;
+}
+
+export interface PendingTermsView {
+  business: { id: string; name: string };
+  required: boolean;
+  reason: 'model_changed' | 'package_changed' | 'terms_updated' | null;
+  previous: TermsSummary | null;
+  proposed: TermsSummary | null;
+  fingerprint: string | null;
+  available: boolean | null;
+}
+
+export interface ApprovalFreshConsent {
+  required: boolean;
+  reason: PendingTermsView['reason'];
+  previous: TermsSummary | null;
+  proposed: TermsSummary | null;
 }
 
 export const onboardingApi = {
@@ -90,6 +124,20 @@ export const onboardingApi = {
 
   getApprovalContext: async (businessId: string): Promise<ApprovalContext> => {
     const res = await apiClient<{ data: ApprovalContext }>(`/superadmin/businesses/${businessId}/approval-context`);
+    return res.data;
+  },
+
+  /** A restaurant waiting for approval cannot sign in: the owner proves themselves with the sign-up email and password. */
+  getPendingTerms: async (email: string, password: string): Promise<PendingTermsView> => {
+    const res = await apiClient<{ data: PendingTermsView }>('/auth/pending-terms', { method: 'POST', body: JSON.stringify({ email, password }) });
+    return res.data;
+  },
+
+  acceptPendingTerms: async (email: string, password: string, fingerprint: string): Promise<{ already_accepted: boolean; view: PendingTermsView }> => {
+    const res = await apiClient<{ data: { already_accepted: boolean; view: PendingTermsView } }>('/auth/pending-terms/accept', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, fingerprint, accept: true }),
+    });
     return res.data;
   },
 };

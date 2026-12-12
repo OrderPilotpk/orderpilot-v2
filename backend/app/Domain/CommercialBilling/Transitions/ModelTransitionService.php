@@ -43,6 +43,9 @@ class ModelTransitionService
         private readonly CommercialAuditService $audit,
     ) {}
 
+    /** The reason recorded on a request made through the owner door; with the actor it identifies a transition the owner may withdraw. */
+    public const OWNER_REASON = 'Requested by the restaurant owner';
+
     public function enabled(): bool
     {
         return (bool) config('commercial_billing.monthly.transitions_enabled');
@@ -55,10 +58,18 @@ class ModelTransitionService
      *
      * @throws TransitionException
      */
-    public function switchNow(string $businessId, string $to, string $actorId, string $reason, string $idempotencyKey, ?string $planVersionId = null, ?string $pricingChoice = null, ?string $cancelPendingTransitionId = null, ?CarbonImmutable $now = null): array
+    public function switchNow(string $businessId, string $to, string $actorId, string $reason, string $idempotencyKey, ?string $planVersionId = null, ?string $pricingChoice = null, ?string $cancelPendingTransitionId = null, ?CarbonImmutable $now = null, bool $actorIsOwner = false): array
     {
         $this->assertEnabled();
-        $this->assertSuperAdmin($actorId);
+        if ($actorIsOwner) {
+            // The owner door only ever starts PAYG -> monthly now; monthly -> PAYG is scheduled, and a pending row is never cancelled by an owner's switch.
+            if ($to !== Model::MODEL_MONTHLY || $cancelPendingTransitionId !== null) {
+                throw new TransitionException('COMMERCIAL_MODEL_FORBIDDEN', 'An owner can only start the switch to a monthly plan from pay-as-you-go.', 403);
+            }
+            $this->assertOwnerOf($actorId, $businessId);
+        } else {
+            $this->assertSuperAdmin($actorId);
+        }
         $reason = $this->requireReason($reason);
         $key = $this->requireKey($idempotencyKey);
         $hash = $this->hash(['kind' => Transition::KIND_IMMEDIATE, 'to' => $to, 'plan' => $planVersionId, 'pricing' => $pricingChoice]);
@@ -97,6 +108,19 @@ class ModelTransitionService
 
             return ['transition' => $row, 'replayed' => false];
         });
+    }
+
+    /**
+     * The restaurant owner moves their PAYG restaurant to a published public monthly plan, now. The same switchNow(): same readiness
+     * (every blocker still refuses, there is no owner override), locks, history, audit and idempotency. The caller (the controller) has
+     * already bound the owner's consent to the exact plan version and price shown. The wallet, orders, commissions and holds are untouched
+     * and no trial or grace is granted again (MonthlyEnrollmentService mirrors the existing trial and grants grace to a first subscription only).
+     *
+     * @return array{transition: Transition, replayed: bool}
+     */
+    public function switchToMonthlyAsOwner(string $businessId, string $ownerId, string $planVersionId, string $idempotencyKey, ?CarbonImmutable $now = null): array
+    {
+        return $this->switchNow($businessId, Model::MODEL_MONTHLY, $ownerId, self::OWNER_REASON, $idempotencyKey, $planVersionId, null, null, $now, true);
     }
 
     // ---- scheduling -----------------------------------------------------------------------------------------------------------
@@ -148,7 +172,7 @@ class ModelTransitionService
      */
     public function scheduleAsOwner(string $businessId, string $ownerId, string $idempotencyKey, ?CarbonImmutable $now = null): array
     {
-        return $this->schedule($businessId, $ownerId, 'Requested by the restaurant owner', $idempotencyKey, BillingModeService::PRICING_PAYG_TERMS, $now, true);
+        return $this->schedule($businessId, $ownerId, self::OWNER_REASON, $idempotencyKey, BillingModeService::PRICING_PAYG_TERMS, $now, true);
     }
 
     /** The owner withdraws a pending transition of their own restaurant (never gated by the rollout control, like the SuperAdmin cancel). */
@@ -166,6 +190,10 @@ class ModelTransitionService
             $probe = Transition::query()->find($transitionId);
             // An id of another restaurant answers exactly like an id that does not exist.
             $probe === null || ! $this->isOwnerOf($actorId, (string) $probe->business_id) ? throw new TransitionException('COMMERCIAL_MODEL_TRANSITION_NOT_FOUND', 'The transition does not exist.', 404) : null;
+            if (! $this->isOwnerRequest($probe)) {
+                // Scheduled, rescheduled or recovered by OrderPilot: only OrderPilot can withdraw it.
+                throw new TransitionException('COMMERCIAL_MODEL_TRANSITION_NOT_WITHDRAWABLE', 'This change was arranged by OrderPilot, so only OrderPilot can withdraw it. Contact support.', 403);
+            }
         } else {
             $this->assertSuperAdmin($actorId);
         }
@@ -375,12 +403,12 @@ class ModelTransitionService
         return [
             'subscription_lapsed' => $lapsed && $stuck,
             'note' => $stuck && $lapsed
-                ? 'The paid period has ended and no renewal invoice was issued because this transition was pending, so the restaurant currently has no active subscription. Fix the blockers and retry, or cancel the transition so renewal invoicing resumes.'
+                ? 'The paid period has ended. This transition is not confirmed while it is blocked, so renewal invoicing has resumed: a reactivation invoice is issued for the lapsed period, and an open invoice is itself a blocker for the switch to PAYG. Fix the blockers and retry, or cancel the transition to keep the restaurant monthly.'
                 : null,
             'actions' => [
                 ['action' => 'retry', 'available' => $stuck && $ready, 'description' => $stuck ? ($ready ? 'Every blocker is clear: run the transition now.' : 'Not yet: resolve the blockers first.') : 'Only for a blocked or failed transition.'],
                 ['action' => 'reschedule', 'available' => $boundary !== null && $boundary->greaterThan($now), 'description' => 'Move it to the current end of the paid period (only while that is still in the future).'],
-                ['action' => 'cancel', 'available' => true, 'description' => 'Keep the restaurant on the monthly model. Renewal invoicing resumes (a reactivation invoice is issued if the period has lapsed).'],
+                ['action' => 'cancel', 'available' => true, 'description' => 'Keep the restaurant on the monthly model. Renewal invoicing is not suppressed (a reactivation invoice is issued if the period has lapsed).'],
                 ['action' => 'switch_now', 'available' => true, 'description' => 'Cancel this transition and switch to PAYG immediately in one step (cancel_pending_transition_id). No refund is made.'],
             ],
         ];
@@ -440,7 +468,7 @@ class ModelTransitionService
         $boundary = $subscription ? $this->reader->statusOf($subscription, $now)->coveredUntil : null;
         $lapsed = $boundary !== null && $boundary->lessThanOrEqualTo($now);
         $notes = ($status === Transition::STATUS_FAILED ? 'The switch failed unexpectedly and was rolled back completely. Nothing changed. Retry, or cancel.' : 'Resolve the listed blockers, then retry. Or cancel the transition, or switch now.')
-            .($lapsed ? ' The paid period has ended and no renewal invoice was issued, so the subscription is lapsed: cancel the transition to resume renewal invoicing if the restaurant should stay monthly.' : '');
+            .($lapsed ? ' The paid period has ended and a blocked transition no longer suppresses renewal invoicing, so a reactivation invoice will be issued for the lapsed period: cancel the transition if the restaurant should stay monthly.' : '');
         $updated = $this->mutate($row, [
             'status' => $status, 'blocked_reasons' => $reasons, 'blocked_at' => $now, 'block_attempts' => (int) $row->block_attempts + 1, 'recovery_notes' => $notes, 'readiness_snapshot' => $readiness,
         ]);
@@ -510,6 +538,12 @@ class ModelTransitionService
         }
         if ($existing->request_hash !== $hash) {
             throw new TransitionException('IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for a different request.', 422);
+        }
+        if (in_array($existing->status, [Transition::STATUS_CANCELLED, Transition::STATUS_SUPERSEDED], true)) {
+            // A replay must never revive, recreate or pretend to be a live operation that was withdrawn: the caller needs a fresh key.
+            throw new TransitionException('IDEMPOTENCY_KEY_CONSUMED', "The request made with this key is {$existing->status}. It is not repeated; start a new request with a new idempotency key.", 409, [
+                'transition_id' => (string) $existing->id, 'status' => $existing->status,
+            ]);
         }
 
         return $existing;
@@ -587,6 +621,17 @@ class ModelTransitionService
         if (! $this->enabled()) {
             throw new TransitionException('COMMERCIAL_MODEL_TRANSITIONS_DISABLED', 'Billing-model transitions are switched off.', 409);
         }
+    }
+
+    /** A row the owner may withdraw: made through the owner door (its reason) by a non-SuperAdmin who is an owner of that restaurant. A SuperAdmin schedule, reschedule or recovery never qualifies. */
+    public function isOwnerRequest(Transition $row): bool
+    {
+        if ($row->reason !== self::OWNER_REASON || $row->scheduled_by_id === null) {
+            return false;
+        }
+        $maker = User::query()->find($row->scheduled_by_id);
+
+        return $maker !== null && ! $maker->is_superadmin && $this->isOwnerOf((string) $maker->id, (string) $row->business_id);
     }
 
     private function isOwnerOf(string $userId, string $businessId): bool

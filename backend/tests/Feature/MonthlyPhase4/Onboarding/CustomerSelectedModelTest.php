@@ -161,10 +161,15 @@ class CustomerSelectedModelTest extends TestCase
         $this->postJson('/api/v1/auth/signup', $this->paygPayload('Payg Moved'))->assertStatus(201);
         config(['commercial_billing.payg_launch_defaults.minimum_topup_minor' => 90000, 'commercial_billing.payg_defaults.minimum_topup_minor' => 90000]);
 
-        $this->approve(Business::where('name', 'Payg Moved')->firstOrFail())->assertOk();
+        $business = Business::where('name', 'Payg Moved')->firstOrFail();
+        // Policy change (fresh consent): approval is blocked until the customer accepts the moved PAYG terms.
+        $this->approve($business)->assertStatus(409)->assertJsonPath('error.code', 'FRESH_CONSENT_REQUIRED');
+        $this->ownerAcceptsUpdatedTerms($business);
+        $this->approve($business)->assertOk();
 
         $confirmed = Business::where('name', 'Payg Moved')->firstOrFail()->metadata['signup_selection']['confirmed'];
-        $this->assertSame([true, true], [$confirmed['terms_changed_since_consent'], $confirmed['reconsent_required']]);
+        $this->assertSame([false, true], [$confirmed['terms_changed_since_consent'], $confirmed['reconsent_required']]);
+        $this->assertSame(['accepted'], array_column($business->fresh()->metadata['signup_selection']['history'], 'type'));
     }
 
     public function test_approval_never_silently_moves_a_monthly_customer_to_payg_or_a_payg_customer_to_monthly(): void
@@ -180,6 +185,9 @@ class CustomerSelectedModelTest extends TestCase
         $this->approve($payg, ['commercial_model' => 'monthly_subscription', 'plan_version_id' => $version->id])->assertStatus(422);
         $this->assertSame(['pending', 'pending'], [$monthly->fresh()->approval_status, $payg->fresh()->approval_status]);
 
+        $this->approve($monthly, ['commercial_model' => 'payg', 'reason' => 'Customer asked by phone', 'reconsent_required' => true])->assertStatus(409);
+        // Policy change (fresh consent): the customer must accept PAYG before approval.
+        $this->ownerAcceptsUpdatedTerms($monthly);
         $this->approve($monthly, ['commercial_model' => 'payg', 'reason' => 'Customer asked by phone', 'reconsent_required' => true])->assertOk();
         $confirmed = $monthly->fresh()->metadata['signup_selection']['confirmed'];
         $this->assertSame([true, true, 'Customer asked by phone'], [$confirmed['changed_from_selection'], $confirmed['reconsent_required'], $confirmed['reason']]);

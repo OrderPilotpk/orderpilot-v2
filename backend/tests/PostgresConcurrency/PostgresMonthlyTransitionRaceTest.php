@@ -255,4 +255,110 @@ class PostgresMonthlyTransitionRaceTest extends TestCase
             $this->assertConsistent($business->id);
         }
     }
+
+    // ---- owner door races (founder decisions 3, 4, 5, 8). NOT RUN locally: PostgreSQL only runs in CI. ----------------------------------
+
+    /** A monthly restaurant covered until `$daysAhead`, with an owner member. @return array{0: Business, 1: BusinessSubscription, 2: string} */
+    private function ownedMonthly(int $daysAhead): array
+    {
+        $business = $this->monthlyBusiness($this->t0->subDays(90), $this->t0->subDays(76));
+        $version = $this->publishedVersion();
+        $subscription = BusinessSubscription::query()->create(['business_id' => $business->id, 'plan_id' => $version->plan_id, 'plan_version_id' => $version->id, 'started_at' => $this->t0->subDays(60),
+            'trial_ends_at' => $business->trial_ends_at, 'anchor_day' => 1, 'timezone' => 'UTC', 'grace_allowed' => true, 'current_guard' => 'current', 'lock_version' => 0]);
+        $this->coverage($subscription, $this->t0->addDays($daysAhead)->subMonth(), $this->t0->addDays($daysAhead));
+        $owner = User::factory()->create();
+        \App\Models\BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+
+        return [$business, $subscription, (string) $owner->id];
+    }
+
+    public function test_two_simultaneous_owner_schedules_create_exactly_one_pending_transition(): void
+    {
+        for ($round = 0; $round < 3; $round++) {
+            [$business, , $owner] = $this->ownedMonthly(10);
+            $distinct = $this->workers(array_map(fn ($i) => ['action' => 'owner_schedule', 'business_id' => $business->id, 'actor_id' => $owner, 'key' => 'pg-o-'.$round.'-'.$i], [1, 2]));
+            $this->assertCount(1, array_filter($distinct, fn ($r) => isset($r['result'])), 'exactly one of two different requests wins: '.json_encode($distinct));
+            $this->assertSame(['COMMERCIAL_MODEL_NOT_READY'], array_values(array_filter(array_column($distinct, 'refused'))), 'the loser is refused by readiness (a transition is already pending)');
+            $this->assertSame(1, Transition::query()->where('business_id', $business->id)->count());
+            $this->assertConsistent($business->id);
+
+            [$other, , $ownerB] = $this->ownedMonthly(10);
+            $same = $this->workers(array_map(fn () => ['action' => 'owner_schedule', 'business_id' => $other->id, 'actor_id' => $ownerB, 'key' => 'pg-o-same-'.$round], [1, 2]));
+            $this->assertCount(1, array_filter($same, fn ($r) => ($r['result']['replayed'] ?? null) === false), 'one execution');
+            $this->assertCount(1, array_filter($same, fn ($r) => ($r['result']['replayed'] ?? null) === true), 'the other replays it');
+            $this->assertSame(1, Transition::query()->where('business_id', $other->id)->count());
+        }
+    }
+
+    public function test_an_owner_schedule_racing_the_owner_withdrawal_never_leaves_two_live_rows_or_revives_a_cancelled_one(): void
+    {
+        for ($round = 0; $round < 4; $round++) {
+            [$business, , $owner] = $this->ownedMonthly(10);
+            $first = app(\App\Domain\CommercialBilling\Transitions\ModelTransitionService::class)->scheduleAsOwner($business->id, $owner, 'pg-r-first-'.$round)['transition'];
+
+            // (a) a NEW request racing the withdrawal of the first
+            $results = $this->workers([['action' => 'owner_schedule', 'business_id' => $business->id, 'actor_id' => $owner, 'key' => 'pg-r-new-'.$round], ['action' => 'owner_cancel', 'transition_id' => $first->id, 'actor_id' => $owner]]);
+            $this->assertSame(Transition::STATUS_CANCELLED, $first->fresh()->status, 'the withdrawal always lands: '.json_encode($results));
+            $live = Transition::query()->where('business_id', $business->id)->whereIn('status', Transition::PENDING)->count();
+            $this->assertLessThanOrEqual(1, $live);
+            if (isset($results[0]['refused'])) {
+                $this->assertSame('COMMERCIAL_MODEL_NOT_READY', $results[0]['refused'], 'the new request only lost because the first was still pending');
+                $this->assertSame(0, $live);
+            } else {
+                $this->assertSame(1, $live, 'the withdrawal committed first, so the new request created the single live row');
+            }
+            $this->assertConsistent($business->id);
+
+            // (b) a REPLAY of the first key racing a withdrawal of a live row: never a live row with that key after the cancellation
+            [$b2, , $owner2] = $this->ownedMonthly(10);
+            $row = app(\App\Domain\CommercialBilling\Transitions\ModelTransitionService::class)->scheduleAsOwner($b2->id, $owner2, 'pg-r-replay-'.$round)['transition'];
+            $results = $this->workers([['action' => 'owner_schedule', 'business_id' => $b2->id, 'actor_id' => $owner2, 'key' => 'pg-r-replay-'.$round], ['action' => 'owner_cancel', 'transition_id' => $row->id, 'actor_id' => $owner2]]);
+            $this->assertSame(Transition::STATUS_CANCELLED, $row->fresh()->status);
+            if (isset($results[0]['refused'])) {
+                $this->assertSame('IDEMPOTENCY_KEY_CONSUMED', $results[0]['refused'], 'a replay after the cancellation is refused, never answered as scheduled');
+            } else {
+                $this->assertTrue($results[0]['result']['replayed']);
+                $this->assertSame('scheduled', $results[0]['result']['status'], 'the replay won the lock first and saw the live row, before the withdrawal');
+            }
+            $this->assertSame(1, Transition::query()->where('business_id', $b2->id)->count(), 'a replay never creates a second row');
+            $this->assertSame(0, Transition::query()->where('business_id', $b2->id)->whereIn('status', Transition::PENDING)->count());
+        }
+    }
+
+    public function test_renewal_invoice_issuance_racing_a_transition_cancellation_never_duplicates_and_always_resumes(): void
+    {
+        for ($round = 0; $round < 4; $round++) {
+            [$business, $subscription, $owner] = $this->ownedMonthly(3);                       // inside the 7-day lead window
+            $row = app(\App\Domain\CommercialBilling\Transitions\ModelTransitionService::class)->scheduleAsOwner($business->id, $owner, 'pg-i-'.$round)['transition'];
+
+            $results = $this->workers([['action' => 'issue', 'subscription_id' => $subscription->id], ['action' => 'owner_cancel', 'transition_id' => $row->id, 'actor_id' => $owner]]);
+
+            $this->assertSame(Transition::STATUS_CANCELLED, $row->fresh()->status);
+            $open = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('status', 'open')->count();
+            $this->assertLessThanOrEqual(1, $open, 'never a duplicate: '.json_encode($results));
+            $this->assertSame($open === 1, (bool) ($results[0]['result']['issued'] ?? false), 'an invoice exists only if the issuer saw the cancellation first');
+            // Either way invoicing has resumed: exactly one invoice for the boundary once the issuer runs again.
+            app(\App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService::class)->issueDue((string) $subscription->id, CarbonImmutable::now('UTC'));
+            $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->count());
+            $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->distinct('issue_key')->count('issue_key'));
+            $this->assertConsistent($business->id);
+        }
+    }
+
+    public function test_two_simultaneous_owner_payg_to_monthly_switches_enrol_exactly_once(): void
+    {
+        $business = Business::create(['name' => 'PG own '.uniqid(), 'slug' => 'pg-own-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'timezone' => 'UTC',
+            'is_active' => true, 'approval_status' => 'approved', 'trial_started_at' => $this->t0->subDays(80), 'trial_ends_at' => $this->t0->subDays(66)]);
+        $this->markPrepaid($business, $this->t0->subDays(90));
+        $owner = User::factory()->create();
+        \App\Models\BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        $version = $this->publishedVersion();
+
+        $results = $this->workers(array_map(fn ($i) => ['action' => 'owner_monthly', 'business_id' => $business->id, 'actor_id' => (string) $owner->id, 'key' => 'pg-om-'.$i, 'plan_version_id' => $version->id], [1, 2, 3]));
+        $this->assertCount(1, array_filter($results, fn ($r) => isset($r['result'])), 'exactly one of the different requests wins: '.json_encode($results));
+        $this->assertSame(1, BusinessCommercialModel::query()->where('business_id', $business->id)->count(), 'one history row');
+        $this->assertSame(1, BusinessSubscription::query()->where('business_id', $business->id)->count(), 'one subscription');
+        $this->assertSame(1, Transition::query()->where('business_id', $business->id)->count());
+        $this->assertConsistent($business->id);
+    }
 }

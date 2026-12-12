@@ -56,6 +56,17 @@ try {
 
             return ['transition_id' => $r['transition']->id, 'replayed' => $r['replayed']];
         })(),
+        'owner_schedule' => (function () use ($transitions, $payload) {
+            $r = $transitions->scheduleAsOwner($payload['business_id'], $payload['actor_id'], $payload['key']);
+
+            return ['transition_id' => $r['transition']->id, 'status' => $r['transition']->status, 'replayed' => $r['replayed']];
+        })(),
+        'owner_cancel' => ['status' => $transitions->cancelAsOwner($payload['transition_id'], $payload['actor_id'])->status],
+        'owner_monthly' => (function () use ($transitions, $payload) {
+            $r = $transitions->switchToMonthlyAsOwner($payload['business_id'], $payload['actor_id'], $payload['plan_version_id'], $payload['key']);
+
+            return ['transition_id' => $r['transition']->id, 'status' => $r['transition']->status, 'replayed' => $r['replayed']];
+        })(),
         'issue' => ['issued' => app(SubscriptionInvoiceService::class)->issueDue($payload['subscription_id'], CarbonImmutable::now('UTC')) !== null],
         'cancel_subscription' => ['cancel_at_period_end' => (bool) app(SubscriptionService::class)->cancelAtPeriodEnd($payload['subscription_id'], 'Customer asked to cancel', $payload['actor_id'])->cancel_at_period_end],
         'verify' => ['status' => app(SubscriptionPaymentService::class)->verify($payload['payment_id'], $payload['actor_id'], (int) $payload['amount'])->status],

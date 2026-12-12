@@ -261,7 +261,7 @@ class ScheduledTransitionTest extends TestCase
         $this->refused('COMMERCIAL_MODEL_TRANSITION_VERSION_CONFLICT', fn () => $this->service->retry($row->id, $this->admin, null, 0));
     }
 
-    public function test_blocked_with_a_lapsed_subscription_explains_the_recovery_and_cancel_resumes_renewal_invoicing(): void
+    public function test_blocked_with_a_lapsed_subscription_explains_the_recovery_and_is_invoiced_once_not_suppressed(): void
     {
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
@@ -280,12 +280,15 @@ class ScheduledTransitionTest extends TestCase
         $this->assertTrue($actions['switch_now']['available']);
         $this->refused('COMMERCIAL_MODEL_RESCHEDULE_NOT_APPLICABLE', fn () => $this->service->reschedule($row->id, $this->admin, 'Try a later date', 'rk'));
 
-        $this->assertNull(app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0), 'still no invoice while blocked');
+        // Founder decision: a BLOCKED transition is not confirmed, so it no longer suppresses invoicing: the lapsed period is billed once.
+        $invoice = app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0);
+        $this->assertNotNull($invoice, 'a blocked transition does not suppress invoicing: the lapsed subscription is invoiced');
+        $this->assertSame('reactivation', $invoice->kind);
+        $this->assertNull(app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0), 'one open invoice: never a duplicate');
         $cancelled = $this->service->cancel($row->id, $this->admin, 'Keep the restaurant monthly');
         $this->assertSame(Transition::STATUS_CANCELLED, $cancelled->status);
-        $invoice = app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0);
-        $this->assertNotNull($invoice, 'after the cancel the lapsed subscription is invoiced again');
-        $this->assertSame('reactivation', $invoice->kind);
+        $this->assertSame('open', $invoice->fresh()->status, 'cancelling never voids an invoice that was issued');
+        $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
         $this->assertSame($cancelled->id, $this->service->cancel($row->id, $this->admin, 'Keep the restaurant monthly')->id, 'cancel is idempotent');
     }
 

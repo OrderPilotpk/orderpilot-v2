@@ -9,6 +9,7 @@ import { Input } from '../../components/ui/input';
 import { PasswordInput } from '../../components/ui/password-input';
 import { AuthField, AuthNotice, AuthShell, authLinkClass } from './AuthShell';
 import { authApi } from '../../api/auth.api';
+import { PendingTermsCard } from './PendingTermsCard';
 import { useWorkspaceStore } from '../../store/workspace.store';
 
 export function LoginPage() {
@@ -22,6 +23,8 @@ export function LoginPage() {
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [verifying, setVerifying] = useState(false);
+  // A restaurant still waiting for approval: the typed credentials (memory only) let the owner review updated terms, if there are any.
+  const [pendingCreds, setPendingCreds] = useState<{ email: string; password: string } | null>(null);
 
   const {
     register,
@@ -40,6 +43,7 @@ export function LoginPage() {
   const onSubmit = async (data: LoginFormData) => {
 
     setApiError(null);
+    setPendingCreds(null);
     try {
       const first = await authApi.login(data.email.trim(), data.password, Boolean(data.rememberMe));
       if (first.twoFactorRequired) {
@@ -48,6 +52,7 @@ export function LoginPage() {
       }
       completeSignIn(first);
     } catch (err: any) {
+      if (err?.code === 'REGISTRATION_PENDING') setPendingCreds({ email: data.email.trim(), password: data.password });
       setApiError(err.message || 'Login failed. Please check your credentials.');
     }
   };
@@ -153,6 +158,8 @@ export function LoginPage() {
           )}
         </AuthNotice>
       )}
+
+      {pendingCreds && <PendingTermsCard email={pendingCreds.email} password={pendingCreds.password} />}
 
       {challenge && (
         <form onSubmit={onSubmitCode} className="space-y-4" aria-label="Two-factor sign-in">

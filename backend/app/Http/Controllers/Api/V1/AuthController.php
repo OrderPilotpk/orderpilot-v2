@@ -6,6 +6,7 @@ use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\Onboarding\OnboardingException;
 use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
+use App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
@@ -332,6 +333,63 @@ class AuthController extends Controller
         return $this->sessionResponse($result, $rememberMe);
     }
 
+    /**
+     * A restaurant waiting for approval cannot sign in, so the owner proves who they are with the sign-up email and password (the same
+     * attempt limit as login) and sees whether updated terms need their acceptance. Owner role only; never returns the consent IP.
+     */
+    public function pendingTerms(Request $request): JsonResponse
+    {
+        [$business, $error] = $this->pendingOwnerBusiness($request);
+
+        return $error ?? ApiResponse::success(app(SignupTermsReconsentService::class)->view($business))->header('Cache-Control', 'no-store');
+    }
+
+    /** The owner accepts the terms they were shown (their fingerprint must match the terms in force now). Idempotent. */
+    public function acceptPendingTerms(Request $request): JsonResponse
+    {
+        $request->validate(['fingerprint' => 'required|string|max:64', 'accept' => 'required|accepted']);
+        [$business, $error, $user] = $this->pendingOwnerBusiness($request);
+        if ($error !== null) {
+            return $error;
+        }
+        try {
+            $done = app(SignupTermsReconsentService::class)->accept((string) $business->id, (string) $request->input('fingerprint'), (string) $user->id, $request->ip());
+        } catch (OnboardingException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+
+        return ApiResponse::success($done + ['view' => app(SignupTermsReconsentService::class)->view($business->fresh())])->header('Cache-Control', 'no-store');
+    }
+
+    /** @return array{0: ?Business, 1: ?JsonResponse, 2: ?User} */
+    private function pendingOwnerBusiness(Request $request): array
+    {
+        $v = $request->validate(['email' => 'required|email', 'password' => 'required|string', 'business_id' => 'nullable|uuid']);
+        $key = 'login:'.strtolower(trim($v['email'])).'|'.$request->ip();
+        if (RateLimiter::tooManyAttempts($key, (int) config('security.login.max_attempts'))) {
+            return [null, ApiResponse::error('TOO_MANY_LOGIN_ATTEMPTS', 'Too many attempts. Please wait a few minutes and try again.', 429), null];
+        }
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($v['email']))])->first();
+        if (! $user || ! Hash::check($v['password'], $user->password)) {
+            RateLimiter::hit($key, (int) config('security.login.lockout_seconds'));
+
+            return [null, ApiResponse::error('INVALID_CREDENTIALS', 'Invalid email or password.', 401), null];
+        }
+        // Only the tenant's own pending registrations; a business id from anywhere else is simply not found.
+        $memberships = BusinessMember::withoutGlobalScopes()->where('user_id', $user->id)->where('is_active', true)
+            ->whereIn('business_id', Business::withoutGlobalScopes()->where('approval_status', 'pending')->select('id'))
+            ->when($v['business_id'] ?? null, fn ($q, $id) => $q->where('business_id', $id))->get();
+        if ($memberships->isEmpty()) {
+            return [null, ApiResponse::error('NOT_FOUND', 'There is no registration waiting for approval for this account.', 404), null];
+        }
+        $owned = $memberships->firstWhere('role', 'owner');
+        if (! $owned) {
+            return [null, ApiResponse::error('OWNER_ONLY', 'Only the owner of the restaurant can review and accept its terms.', 403), null];
+        }
+
+        return [Business::withoutGlobalScopes()->findOrFail($owned->business_id), null, $user];
+    }
+
     /** Second step of a superadmin sign-in: the ticket from login plus a code (or a recovery code). */
     public function verifyTwoFactor(Request $request): JsonResponse
     {
@@ -641,6 +699,10 @@ class AuthController extends Controller
             ->get();
 
         foreach ($pending as $business) {
+            // Never approve over terms the customer has not accepted (a model or package change, or PAYG terms that moved).
+            if (app(SignupTermsReconsentService::class)->required($business)) {
+                continue;
+            }
             try {
                 app(BusinessApprovalService::class)->approve((string) $business->id, [], null);
                 $approved = true;

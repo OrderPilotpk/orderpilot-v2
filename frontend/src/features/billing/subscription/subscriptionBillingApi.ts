@@ -109,12 +109,20 @@ export interface UpgradeRequest {
 }
 export interface FeatureRecommendations { feature: string; label: string | null; description: string | null; plans: RecommendedPlan[]; pending_request: UpgradeRequest | null }
 
-/** The owner's request to leave the monthly plan for pay-as-you-go at the end of the paid period. Readiness is computed by Laravel. */
+/** The owner's request to change billing model, in both directions. Readiness, the plans offered and the terms to accept all come from Laravel. */
 export interface ModelTransitionNote { code: string; message: string }
-export interface OwnerModelTransition { id: string; status: 'scheduled' | 'blocked' | 'failed' | 'executed' | 'cancelled' | 'superseded'; to_model: string; effective_at: string | null; is_pending: boolean }
+export interface OwnerModelTransition { id: string; status: 'scheduled' | 'blocked' | 'failed' | 'executed' | 'cancelled' | 'superseded'; to_model: string; effective_at: string | null; is_pending: boolean; withdrawable?: boolean }
+/** The published PAYG terms in force (what the owner accepts on the way to pay-as-you-go). */
+export interface OwnerPaygTerms { commission_percent: string; max_fee_minor: number | null; minimum_topup_minor: number; currency: string; terms_version: string }
 export interface OwnerModelTransitionState {
   current_model: string | null;
+  /** The direction offered: 'payg' while on a monthly plan, 'monthly_subscription' while on pay-as-you-go. */
+  to_model?: 'payg' | 'monthly_subscription';
   payg_terms_version?: string;
+  payg_terms?: OwnerPaygTerms | null;
+  /** PAYG -> monthly: the published public plans the owner may choose, and the version of the monthly pricing terms the consent is bound to. */
+  plans?: RecommendedPlan[];
+  pricing_terms_version?: string;
   enabled: boolean;
   effective_at: string | null;
   readiness: { eligible: boolean; blockers: ModelTransitionNote[]; advisories: ModelTransitionNote[] } | null;
@@ -124,7 +132,12 @@ export interface OwnerModelTransitionState {
 export const subscriptionBillingApi = {
   getModelTransition: async (): Promise<OwnerModelTransitionState> => (await apiClient<Envelope<OwnerModelTransitionState>>('/billing/subscription/model-transition')).data,
   requestModelTransition: async (idempotencyKey: string, paygTermsVersion: string): Promise<OwnerModelTransition> =>
-    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', { method: 'POST', body: JSON.stringify({ consent: true, payg_terms_version: paygTermsVersion, idempotency_key: idempotencyKey }) })).data,
+    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', { method: 'POST', body: JSON.stringify({ to_model: 'payg', consent: true, payg_terms_version: paygTermsVersion, idempotency_key: idempotencyKey }) })).data,
+  requestMonthlyTransition: async (idempotencyKey: string, plan: RecommendedPlan, pricingTermsVersion: string): Promise<OwnerModelTransition> =>
+    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', {
+      method: 'POST',
+      body: JSON.stringify({ to_model: 'monthly_subscription', consent: true, plan_version_id: plan.plan_version_id, accepted_price_minor: plan.price.amount_minor, pricing_terms_version: pricingTermsVersion, idempotency_key: idempotencyKey }),
+    })).data,
   withdrawModelTransition: async (id: string): Promise<OwnerModelTransition> =>
     (await apiClient<Envelope<OwnerModelTransition>>(`/billing/subscription/model-transition/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
   getRecommendations: async (feature: string): Promise<FeatureRecommendations> =>
