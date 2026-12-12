@@ -55,6 +55,28 @@ class ModelTransitionService
      * at its effective time stays `scheduled` and is re-checked on a bounded cadence until `grace_hours` after the effective time. Anything
      * structural (suspended account, open payment exception, an invoice that is not an unused reactivation invoice) blocks it at once.
      */
+    public const INVOICE_RELEASE_MISMATCH = 'RELEASABLE_INVOICE_MISMATCH';
+
+    /** What the SuperAdmin does about each blocker (shown with the blocker and in the recovery notes). Unknown codes get the generic line. */
+    private const NEXT_ACTIONS = [
+        'OPEN_PAYMENT_EXCEPTION' => 'Resolve the open subscription payment exception, then retry.',
+        'OPEN_SUBSCRIPTION_INVOICE' => 'Get the open subscription invoice paid, or void it (only if nothing was paid against it), then retry.',
+        'PENDING_SUBSCRIPTION_PAYMENT' => 'Verify or reject the pending subscription payment, then retry.',
+        'PENDING_TOPUPS' => 'Verify or reject the pending wallet top-up, then retry.',
+        'UNRESOLVED_FINANCE_INCIDENT' => 'Resolve the open finance incident, then retry.',
+        'NEGATIVE_WALLET' => 'Settle the negative wallet balance, then retry.',
+        'OPEN_WALLET_HOLDS' => 'Wait for the in-flight orders to settle, then retry.',
+        'ACTIVE_PURCHASED_ADDON' => 'Wait until the purchased add-on ends, then retry.',
+        'IN_PROGRESS_ORDERS' => 'Let the in-progress orders finish or cancel them, then retry.',
+        'RECENT_COMPLETED_ORDERS_UNSETTLED' => 'Wait for the billing job to settle the completed orders, then retry.',
+        self::INVOICE_RELEASE_MISMATCH => 'Check the restaurant\'s open subscription invoices and payments; the transition re-checks automatically.',
+    ];
+
+    public static function nextAction(string $code): string
+    {
+        return self::NEXT_ACTIONS[$code] ?? 'Resolve the blocker, then retry.';
+    }
+
     public const TEMPORARY_BLOCKERS = ['IN_PROGRESS_ORDERS', 'RECENT_COMPLETED_ORDERS_UNSETTLED', 'PENDING_SUBSCRIPTION_PAYMENT'];
 
     public function enabled(): bool
@@ -386,12 +408,22 @@ class ModelTransitionService
                 $result = DB::transaction(function () use ($business, $row, $subscription, $now, $actorId, $historyId, $readiness, $release) {
                     $closed = $release === [] ? [] : app(SubscriptionInvoiceService::class)->voidOpenInvoicesForCancellation($subscription, 'Billing model changed to pay-as-you-go: the unused, unpaid reactivation invoice was closed', $actorId, $now);
                     if (count($closed) !== count($release)) {
-                        throw new \RuntimeException('An invoice that was to be closed could not be closed; nothing was changed.');
+                        throw new TransitionException(self::INVOICE_RELEASE_MISMATCH, 'An invoice that was to be closed could not be closed; nothing was changed. Check the restaurant\'s open subscription invoices (a payment may have just been attached), then retry.', 409, ['expected' => count($release), 'closed' => count($closed)]);
                     }
 
                     return $this->perform($business, $row->from_model, $row->to_model, $subscription, $now, $actorId ?? (string) $row->scheduled_by_id, (string) $row->reason, (string) $row->id, $historyId, $readiness, $row->plan_version_id, $row->pricing_choice, 'transition_scheduled') + ($closed === [] ? [] : ['closed_invoice_ids' => array_map(fn ($i) => (string) $i->id, $closed)]);
                 });
             } catch (Throwable $e) {
+                if ($e instanceof TransitionException && $e->errorCode === self::INVOICE_RELEASE_MISMATCH) {
+                    // Recoverable: the savepoint rolled back every void, so nothing is partly closed. The row stays `blocked` (re-checked automatically), not
+                    // `failed`, with an audit record, and the next check re-evaluates the invoices from scratch.
+                    $reasons = array_merge($this->reasonsOf($readiness), [['code' => self::INVOICE_RELEASE_MISMATCH, 'message' => $e->getMessage(), 'count' => count($release), 'next_action' => self::nextAction(self::INVOICE_RELEASE_MISMATCH)]]);
+                    if ($row->status === Transition::STATUS_BLOCKED && ! $retry) {
+                        return $this->mutate($row, ['blocked_reasons' => $reasons, 'blocked_at' => $now, 'block_attempts' => (int) $row->block_attempts + 1, 'readiness_snapshot' => $readiness]);
+                    }
+
+                    return $this->markBlocked($row, $readiness, $now, $actorId, Transition::STATUS_BLOCKED, $reasons);
+                }
                 report($e);
                 $codes = ['code' => $e instanceof TransitionException ? $e->errorCode : class_basename($e), 'message' => mb_substr($e->getMessage(), 0, 300)];
 
@@ -426,9 +458,11 @@ class ModelTransitionService
         $boundary = $this->readiness->paidBoundary((string) $row->business_id);
         $lapsed = $boundary !== null && $boundary->lessThanOrEqualTo($now);
         $stuck = in_array($row->status, [Transition::STATUS_BLOCKED, Transition::STATUS_FAILED], true);
-        $ready = $business !== null && $this->readiness->preview($business, $row->to_model, null, $row->id, $row->plan_version_id)['eligible'];
+        $preview = $business !== null ? $this->readiness->preview($business, $row->to_model, null, $row->id, $row->plan_version_id) : null;
+        $ready = $preview !== null && $preview['eligible'];
 
         return [
+            'blockers' => $preview === null ? [] : $this->reasonsOf($preview),
             'subscription_lapsed' => $lapsed && $stuck,
             'note' => $stuck && $lapsed
                 ? 'The paid period has ended. This transition is blocked, so renewal invoicing has resumed: a reactivation invoice can be issued for the lapsed period. The transition is re-checked automatically and, when it runs, an unused unpaid reactivation invoice (no payment attached) is closed; any other open invoice, or a payment, still blocks it. Fix the blockers and retry, or cancel the transition to keep the restaurant monthly.'
@@ -503,7 +537,7 @@ class ModelTransitionService
     /** @return list<array<string, mixed>> */
     private function reasonsOf(array $readiness): array
     {
-        return array_map(fn (array $b) => array_filter(['code' => $b['code'], 'message' => $b['message'], 'count' => $b['count'] ?? null, 'details' => $b['details'] ?? null]), $readiness['blockers']);
+        return array_map(fn (array $b) => array_filter(['code' => $b['code'], 'message' => $b['message'], 'count' => $b['count'] ?? null, 'details' => $b['details'] ?? null, 'next_action' => self::nextAction((string) $b['code'])]), $readiness['blockers']);
     }
 
     /** A temporary blocker at the effective time: the row STAYS scheduled (the confirmed intent is kept, nothing is invoiced, no access is added), re-checked on the cadence. */
@@ -588,11 +622,12 @@ class ModelTransitionService
     /** @param array<int, array<string, mixed>>|null $override */
     private function markBlocked(Transition $row, array $readiness, CarbonImmutable $now, ?string $actorId, string $status, ?array $override = null): Transition
     {
-        $reasons = $override ?? array_map(fn (array $b) => array_filter(['code' => $b['code'], 'message' => $b['message'], 'count' => $b['count'] ?? null, 'details' => $b['details'] ?? null]), $readiness['blockers']);
+        $reasons = $override ?? $this->reasonsOf($readiness);
         $subscription = $row->subscription_id !== null ? BusinessSubscription::query()->find($row->subscription_id) : null;
         $boundary = $subscription ? $this->reader->statusOf($subscription, $now)->coveredUntil : null;
         $lapsed = $boundary !== null && $boundary->lessThanOrEqualTo($now);
-        $notes = ($status === Transition::STATUS_FAILED ? 'The switch failed unexpectedly and was rolled back completely. Nothing changed. Retry, or cancel.' : 'Resolve the listed blockers, then retry. Or cancel the transition, or switch now.')
+        $listed = implode(' ', array_map(fn (array $r) => '['.($r['code'] ?? '?').'] '.($r['next_action'] ?? self::nextAction((string) ($r['code'] ?? ''))), $reasons));
+        $notes = ($status === Transition::STATUS_FAILED ? 'The switch failed unexpectedly and was rolled back completely. Nothing changed. Retry, or cancel.' : 'Blocked by: '.$listed.' Then retry, or cancel the transition, or switch now.')
             .($lapsed ? ' The paid period has ended and a blocked transition no longer suppresses renewal invoicing, so a reactivation invoice can be issued for the lapsed period. The transition is re-checked automatically; when it runs, an unused unpaid reactivation invoice is closed. Cancel the transition if the restaurant should stay monthly.' : '');
         $updated = $this->mutate($row, [
             'status' => $status, 'blocked_reasons' => $reasons, 'blocked_at' => $now, 'block_attempts' => (int) $row->block_attempts + 1, 'recovery_notes' => $notes, 'readiness_snapshot' => $readiness,

@@ -371,7 +371,10 @@ class AuthService
         $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
 
         if (! $user) {
-            // Return neutral response to prevent user enumeration
+            // Return neutral response to prevent user enumeration. Pay for the same hash work a known account does, so the answer is
+            // not distinguishable by time either.
+            Hash::make(str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT));
+
             return [
                 'success' => true,
                 'message' => 'If your email is registered, you will receive password reset instructions.',
@@ -428,6 +431,7 @@ class AuthService
 
         $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
         if (! $user) {
+            Hash::check($token, self::dummyHash()); // same work as a real token check: unknown and known emails answer in the same time
             RateLimiter::hit($rateLimitKey, 900);
 
             return false;
@@ -436,6 +440,7 @@ class AuthService
         $record = DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
 
         if (! $record) {
+            Hash::check($token, self::dummyHash());
             RateLimiter::hit($rateLimitKey, 900); // 15 min lock
 
             return false;

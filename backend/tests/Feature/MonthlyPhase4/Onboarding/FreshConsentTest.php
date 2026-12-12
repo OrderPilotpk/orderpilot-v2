@@ -452,4 +452,165 @@ class FreshConsentTest extends TestCase
         }
         $this->assertSame('pending', $b->fresh()->approval_status);
     }
+
+    // ---- every approval entry point enforces fresh consent inside the service, under the business lock --------------------------------
+
+    private function paygService(): \App\Domain\Business\Services\BusinessApprovalService
+    {
+        return app(\App\Domain\Business\Services\BusinessApprovalService::class);
+    }
+
+    public function test_the_payg_approval_service_refuses_moved_terms_a_stored_proposal_and_a_different_accepted_model(): void
+    {
+        $admin = (string) $this->superAdmin->id;
+
+        // A different accepted model: the customer accepted monthly, so the PAYG service never approves them (this is also the auto-approve call shape).
+        $monthly = $this->pendingBusiness('Svc Monthly', $this->publicPlan(750000, 'public', 'Pro'));
+        try {
+            $this->paygService()->approve($monthly->id, [], $admin);
+            $this->fail('expected FRESH_CONSENT_REQUIRED');
+        } catch (\App\Domain\Business\Services\BusinessApprovalException $e) {
+            $this->assertSame('FRESH_CONSENT_REQUIRED', $e->errorCode);
+        }
+        $this->assertSame('pending', $monthly->fresh()->approval_status);
+
+        // Moved PAYG terms are refused until accepted; then the same call succeeds (positive path).
+        $b = $this->paygSignup('Svc Payg');
+        $this->movePaygTerms();
+        try {
+            $this->paygService()->approve($b->id, [], null);
+            $this->fail('expected FRESH_CONSENT_REQUIRED');
+        } catch (\App\Domain\Business\Services\BusinessApprovalException $e) {
+            $this->assertSame('FRESH_CONSENT_REQUIRED', $e->errorCode);
+        }
+        $this->assertSame('pending', $b->fresh()->approval_status);
+        $this->ownerAcceptsUpdatedTerms($b);
+        $this->assertSame('approved', $this->paygService()->approve($b->id, [], null)->business->approval_status);
+
+        // A stored proposal blocks even the accepted PAYG terms.
+        $c = $this->paygSignup('Svc Proposal');
+        $svc = app(\App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService::class);
+        $svc->propose($c->id, $svc->termsFor('monthly_subscription', $this->publicPlan()->id), 'Try monthly', true, $admin);
+        $this->expectException(\App\Domain\Business\Services\BusinessApprovalException::class);
+        $this->paygService()->approve($c->id, [], $admin);
+    }
+
+    public function test_auto_approve_after_email_verification_never_approves_unaccepted_terms_or_a_monthly_customer_onto_payg(): void
+    {
+        config(['registration.auto_approve' => true]);
+        $verify = function (string $email) {
+            $user = User::where('email', $email)->firstOrFail();
+            $url = \Illuminate\Support\Facades\URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), ['id' => $user->id, 'hash' => sha1($user->email)]);
+            parse_str(parse_url($url)['query'] ?? '', $q);
+
+            return $this->postJson("/api/v1/auth/email/verify/{$user->id}/".sha1($user->email)."?expires={$q['expires']}&signature={$q['signature']}");
+        };
+
+        $monthly = $this->pendingBusiness('Auto Monthly', $this->publicPlan(750000, 'public', 'Pro'));
+        $verify('automonthly@example.com')->assertOk()->assertJsonPath('data.auto_approved', false);
+        $this->assertSame('pending', $monthly->fresh()->approval_status, 'a monthly customer is not silently put on PAYG');
+
+        $payg = $this->paygSignup('Auto Moved');
+        $this->movePaygTerms();
+        $verify('automoved@example.com')->assertOk()->assertJsonPath('data.auto_approved', false);
+        $this->assertSame('pending', $payg->fresh()->approval_status);
+
+        // Positive: terms the customer accepted (after the move they accept the new ones) are approved.
+        $ok = $this->paygSignup('Auto Fine');
+        $this->ownerAcceptsUpdatedTerms($payg);
+        $verify('autofine@example.com')->assertOk()->assertJsonPath('data.auto_approved', true);
+        $this->assertSame('approved', $ok->fresh()->approval_status);
+    }
+
+    public function test_a_superadmin_created_business_without_a_recorded_selection_is_still_approved_by_the_service(): void
+    {
+        $b = Business::create(['name' => 'No Selection', 'slug' => 'no-selection', 'type' => 'restaurant', 'currency' => 'PKR', 'timezone' => 'Asia/Karachi', 'is_active' => false, 'approval_status' => 'pending']);
+
+        $this->assertSame('approved', $this->paygService()->approve($b->id, [], (string) $this->superAdmin->id)->business->approval_status);
+    }
+
+    // ---- atomicity: a refused approval rolls back the withdrawal made in the same request ----------------------------------------
+
+    public function test_a_failed_approval_rolls_back_the_proposal_withdrawal_made_in_the_same_request(): void
+    {
+        $version = $this->publicPlan(750000, 'public', 'Pro');
+        $b = $this->pendingBusiness('Rollback Grill', $version);
+        $this->approve($b, ['commercial_model' => 'payg', 'reason' => 'Try PAYG', 'reconsent_required' => true])->assertStatus(409);
+        $this->assertSame(['proposed'], array_column($b->fresh()->metadata['signup_selection']['history'], 'type'));
+
+        // The accepted plan is retired before approval: withdrawing succeeds, then the approval itself is refused.
+        \Illuminate\Support\Facades\DB::table('subscription_plan_versions')->where('id', $version->id)->update(['status' => 'superseded']);
+        $this->approve($b, ['withdraw_proposal' => true, 'reason' => 'Customer prefers monthly'])->assertStatus(409)->assertJsonPath('error.code', 'PLAN_NOT_AVAILABLE');
+
+        $fresh = $b->fresh();
+        $this->assertSame('pending', $fresh->approval_status);
+        $this->assertSame(['proposed'], array_column($fresh->metadata['signup_selection']['history'], 'type'), 'the withdrawal was rolled back with the failed approval');
+        $this->assertArrayHasKey('proposal', $fresh->metadata['signup_selection']);
+        $this->assertSame(0, CommercialAuditRecord::where('business_id', $b->id)->where('action', 'signup.terms_proposal_withdrawn')->count());
+    }
+
+    // ---- account enumeration: forgot / reset password ----------------------------------------------------------------------------
+
+    public function test_forgot_password_answers_alike_and_does_the_same_hash_work_for_unknown_and_known_emails(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        $this->paygSignup('Forgot Grill');
+        \Illuminate\Support\Facades\Hash::partialMock()->shouldReceive('make')->twice()->andReturn('hashed');
+
+        $known = $this->postJson('/api/v1/auth/forgot-password', ['email' => 'forgotgrill@example.com']);
+        $unknown = $this->postJson('/api/v1/auth/forgot-password', ['email' => 'nobody-forgot@example.com']);
+
+        $this->assertSame($known->getStatusCode(), $unknown->getStatusCode());
+        $this->assertSame($known->json('data'), $unknown->json('data'));
+    }
+
+    public function test_reset_password_answers_alike_and_does_the_same_hash_work_for_unknown_known_and_no_code_accounts(): void
+    {
+        $this->paygSignup('Reset Grill');
+        \Illuminate\Support\Facades\Hash::partialMock()->shouldReceive('check')->twice()->andReturn(false);
+        $strip = fn ($r): array => ['status' => $r->getStatusCode(), 'code' => $r->json('error.code'), 'message' => $r->json('error.message')];
+        $body = ['token' => '123456', 'password' => 'NewPassword123!'];
+
+        $knownNoCode = $strip($this->postJson('/api/v1/auth/reset-password', ['email' => 'resetgrill@example.com'] + $body));
+        $unknown = $strip($this->postJson('/api/v1/auth/reset-password', ['email' => 'nobody-reset@example.com'] + $body));
+
+        $this->assertSame(422, $unknown['status']);
+        $this->assertSame($knownNoCode, $unknown);
+    }
+
+    // ---- pricing-text change: classification, audit, communication ---------------------------------------------------------------
+
+    public function test_a_cosmetic_text_version_change_with_the_flag_off_neither_blocks_nor_audits_nor_shows_a_card(): void
+    {
+        $b = $this->pendingBusiness('Cosmetic Grill', $this->publicPlan());
+        config(['commercial_billing.monthly_pricing_terms_version' => 'v-cosmetic']);
+
+        $this->termsView('Cosmetic Grill')->assertOk()->assertJsonPath('data.required', false)->assertJsonPath('data.reason', null);
+        $this->assertSame(0, CommercialAuditRecord::where('business_id', $b->id)->where('action', 'signup.pricing_text_changed')->count());
+        $this->approve($b)->assertOk();
+    }
+
+    public function test_a_material_text_change_blocks_approval_shows_the_card_with_both_versions_audits_once_and_acceptance_clears_it(): void
+    {
+        $b = $this->pendingBusiness('Wording Grill', $this->publicPlan());
+        $accepted = $b->metadata['signup_selection']['pricing_terms_version'];
+        config(['commercial_billing.monthly_pricing_terms_version' => 'v-material', 'commercial_billing.pricing_text_change_is_material' => true]);
+
+        $this->approve($b)->assertStatus(409)->assertJsonPath('error.code', 'FRESH_CONSENT_REQUIRED')->assertJsonPath('error.details.reason', 'pricing_text_changed');
+        $this->assertSame('pending', $b->fresh()->approval_status);
+        $this->assertSame(1, CommercialAuditRecord::where('business_id', $b->id)->where('action', 'signup.pricing_text_changed')->count(), 'audited even though the refused approval rolled back');
+
+        $view = $this->termsView('Wording Grill')->assertOk()->assertJsonPath('data.required', true)->assertJsonPath('data.reason', 'pricing_text_changed')
+            ->assertJsonPath('data.previous.pricing_text_version', $accepted)->assertJsonPath('data.proposed.pricing_text_version', 'v-material')->json('data');
+        $this->termsView('Wording Grill');
+        $this->approve($b)->assertStatus(409);
+        $this->assertSame(1, CommercialAuditRecord::where('business_id', $b->id)->where('action', 'signup.pricing_text_changed')->count(), 'one entry per business and version');
+        $audit = CommercialAuditRecord::where('business_id', $b->id)->where('action', 'signup.pricing_text_changed')->firstOrFail();
+        $this->assertSame('v-material', $audit->new_values['pricing_terms_version']);
+        $this->assertSame($accepted, $audit->old_values['pricing_terms_version']);
+
+        $this->accept('Wording Grill', $view['fingerprint'])->assertOk();
+        $this->termsView('Wording Grill')->assertJsonPath('data.required', false);
+        $this->approve($b)->assertOk();
+    }
 }

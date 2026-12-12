@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { onboardingApi, type PendingTermsView, type TermsSummary } from '../../api/onboarding.api';
@@ -14,6 +14,7 @@ const REASON_TEXT: Record<NonNullable<PendingTermsView['reason']>, string> = {
   model_changed: 'The OrderPilot team proposed a different way of billing your restaurant.',
   package_changed: 'The OrderPilot team proposed a different package for your restaurant.',
   terms_updated: 'The terms you accepted at sign-up have been updated.',
+  pricing_text_changed: 'The pricing terms you agreed to at sign-up have been revised.',
 };
 
 /** The terms as plain facts. Every figure is the server's own; nothing is computed or hardcoded here. */
@@ -61,6 +62,15 @@ export function PendingTermsCard({ email, password }: Props) {
   // Several of the owner's restaurants are waiting: they choose which one (the server never picks for them).
   const [choices, setChoices] = useState<Array<{ id: string; name: string }> | null>(null);
   const [businessId, setBusinessId] = useState<string | undefined>(undefined);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const cardHeading = useRef<HTMLHeadingElement>(null);
+  const doneNote = useRef<HTMLDivElement>(null);
+
+  // Keyboard users: focus follows the screen that appears (the list, then the chosen restaurant's terms, then the list again on return).
+  useEffect(() => { if (choices && !view) listHeading.current?.focus(); }, [choices, view]);
+  useEffect(() => { if (view?.required && businessId) cardHeading.current?.focus(); }, [view, businessId]);
+  useEffect(() => { if (done) doneNote.current?.focus(); }, [done]);
+  const backToList = () => { setView(null); setAgree(false); setError(null); setBusinessId(undefined); };
 
   const load = useCallback(async () => {
     try {
@@ -76,7 +86,7 @@ export function PendingTermsCard({ email, password }: Props) {
 
   if (done) {
     return (
-      <div role="status" data-testid="pending-terms-done" className="mb-5 rounded-lg border border-success/30 bg-success-soft p-3.5 text-sm text-ink">
+      <div role="status" ref={doneNote} tabIndex={-1} data-testid="pending-terms-done" className="mb-5 rounded-lg border border-success/30 bg-success-soft p-3.5 text-sm text-ink outline-none">
         Thank you. Your acceptance is recorded. The OrderPilot team can now approve your restaurant, and your free trial starts then.
       </div>
     );
@@ -84,7 +94,7 @@ export function PendingTermsCard({ email, password }: Props) {
   if (choices && !view) {
     return (
       <section aria-labelledby="pending-choose-heading" data-testid="pending-terms-choose" className="mb-5 space-y-2 rounded-xl border border-line bg-paper p-4">
-        <h2 id="pending-choose-heading" className="text-base font-semibold text-ink">Choose a restaurant</h2>
+        <h2 id="pending-choose-heading" ref={listHeading} tabIndex={-1} className="text-base font-semibold text-ink outline-none">Choose a restaurant</h2>
         <p className="text-sm text-ink-muted">More than one of your restaurants is waiting for approval. Choose the one whose terms you want to review.</p>
         <ul className="space-y-2">
           {choices.map((c) => (
@@ -121,9 +131,9 @@ export function PendingTermsCard({ email, password }: Props) {
   const proposedName = view.proposed?.model === 'payg' ? 'pay-as-you-go' : view.proposed?.plan_name ?? 'the proposed plan';
 
   return (
-    <section aria-labelledby="pending-terms-heading" data-testid="pending-terms-card" className="mb-5 space-y-3 rounded-xl border border-warning/40 bg-warning-soft p-4">
+    <section aria-labelledby="pending-terms-heading" data-testid="pending-terms-card" onKeyDown={(e) => { if (e.key === 'Escape' && businessId && !busy) backToList(); }} className="mb-5 space-y-3 rounded-xl border border-warning/40 bg-warning-soft p-4">
       <div>
-        <h2 id="pending-terms-heading" className="text-base font-semibold text-ink">Please accept the updated terms</h2>
+        <h2 id="pending-terms-heading" ref={cardHeading} tabIndex={-1} className="text-base font-semibold text-ink outline-none">Please accept the updated terms</h2>
         <p className="mt-1 text-sm text-ink">
           {view.reason ? REASON_TEXT[view.reason] : 'Your terms changed.'} <strong className="font-semibold">{view.business.name}</strong> cannot be approved until you accept them.
         </p>
@@ -152,6 +162,9 @@ export function PendingTermsCard({ email, password }: Props) {
             {busy ? 'Saving…' : 'Accept updated terms'}
           </Button>
         </>
+      )}
+      {businessId && (
+        <Button type="button" variant="ghost" onClick={backToList} disabled={busy} className="h-11 w-full sm:w-auto" data-testid="pending-terms-back">Choose a different restaurant</Button>
       )}
     </section>
   );

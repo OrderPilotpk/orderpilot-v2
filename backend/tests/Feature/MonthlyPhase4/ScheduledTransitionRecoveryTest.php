@@ -284,6 +284,63 @@ class ScheduledTransitionRecoveryTest extends TestCase
         $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
     }
 
+    public function test_an_invoice_count_mismatch_while_closing_blocks_the_row_with_no_partial_void_and_recovers_on_the_next_check(): void
+    {
+        [$b, $sub, $row] = $this->scheduled();
+        $this->advanceTo(self::PAST_STALE);
+        $real = app(SubscriptionInvoiceService::class);
+        $invoice = $real->issueDue($sub->id, $this->t0);
+        $this->assertNotNull($invoice);
+        // The void runs (and is then rolled back with the savepoint) but reports fewer closed invoices than were to be released.
+        $this->mock(SubscriptionInvoiceService::class, fn ($m) => $m->shouldReceive('voidOpenInvoicesForCancellation')->andReturnUsing(function (...$args) use ($real) {
+            $real->voidOpenInvoicesForCancellation(...$args);
+
+            return [];
+        }));
+
+        $summary = $this->service->executeDue();
+
+        $this->assertSame(0, $summary['failed']);
+        $this->assertSame(Transition::STATUS_BLOCKED, $row->fresh()->status, 'recoverable: blocked (re-checked automatically), not failed for a SuperAdmin');
+        $this->assertSame('open', $invoice->fresh()->status, 'no partial void: the savepoint rolled it back');
+        $this->assertSame('monthly_subscription', $this->model($b->id));
+        $this->assertSame(1, $this->audits('billing_model.transition_blocked'));
+        $this->assertSame(0, $this->audits('billing_model.transition_failed'));
+        $this->assertSame(0, $this->audits('subscription_invoice.voided'));
+        $codes = array_column($row->fresh()->blocked_reasons, 'code');
+        $this->assertContains('RELEASABLE_INVOICE_MISMATCH', $codes);
+        $this->assertContains('OPEN_SUBSCRIPTION_INVOICE', $codes);
+
+        $this->app->instance(SubscriptionInvoiceService::class, $real);
+        $this->advanceTo('2027-02-14 10:20:00');
+        $this->assertSame(1, $this->service->executeDue()['executed'], 'the automatic re-check completes it');
+        $this->assertSame('void', $invoice->fresh()->status);
+        $this->assertSame('payg', $this->model($b->id));
+    }
+
+    public function test_a_structural_blocker_tells_the_superadmin_the_code_and_the_next_action_in_the_row_the_audit_and_the_api(): void
+    {
+        [$b, $sub, $row] = $this->scheduled();
+        $this->advanceTo(self::BOUNDARY_PLUS_30M);
+        \App\Models\SubscriptionPaymentException::query()->create(['business_id' => $b->id, 'kind' => 'unmatched_receipt', 'amount_minor' => 100, 'reference_key' => 'bank_transfer:EX8', 'status' => 'open', 'reason' => 'x', 'created_by_id' => $this->admin]);
+
+        $this->service->executeDue();
+
+        $row = $row->fresh();
+        $this->assertSame(Transition::STATUS_BLOCKED, $row->status);
+        $this->assertSame('OPEN_PAYMENT_EXCEPTION', $row->blocked_reasons[0]['code']);
+        $this->assertStringContainsString('Resolve the open subscription payment exception', $row->blocked_reasons[0]['next_action']);
+        $this->assertStringContainsString('[OPEN_PAYMENT_EXCEPTION] Resolve the open subscription payment exception', $row->recovery_notes);
+        $audit = CommercialAuditRecord::withoutGlobalScopes()->where('action', 'billing_model.transition_blocked')->firstOrFail();
+        $this->assertContains('OPEN_PAYMENT_EXCEPTION', $audit->new_values['blockers']);
+
+        $api = $this->actingAs(\App\Models\User::find($this->admin))->getJson("/api/v1/superadmin/billing-model/businesses/{$b->id}/history")->assertOk();
+        $api->assertJsonPath('data.pending.blocked_reasons.0.code', 'OPEN_PAYMENT_EXCEPTION')
+            ->assertJsonPath('data.pending.recovery.blockers.0.code', 'OPEN_PAYMENT_EXCEPTION');
+        $this->assertStringContainsString('payment exception', $api->json('data.pending.recovery.blockers.0.next_action'));
+        $this->assertStringContainsString('OPEN_PAYMENT_EXCEPTION', $api->json('data.pending.recovery_notes'));
+    }
+
     public function test_cancelling_a_deferred_request_restores_invoicing_exactly_once(): void
     {
         [$b, $sub, $row] = $this->scheduled();

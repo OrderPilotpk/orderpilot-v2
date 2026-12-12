@@ -91,7 +91,7 @@ export interface TermsSummary {
 export interface PendingTermsView {
   business: { id: string; name: string };
   required: boolean;
-  reason: 'model_changed' | 'package_changed' | 'terms_updated' | null;
+  reason: 'model_changed' | 'package_changed' | 'terms_updated' | 'pricing_text_changed' | null;
   previous: TermsSummary | null;
   proposed: TermsSummary | null;
   fingerprint: string | null;

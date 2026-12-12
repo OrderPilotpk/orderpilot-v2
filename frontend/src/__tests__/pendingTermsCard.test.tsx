@@ -88,4 +88,25 @@ describe('PendingTermsCard (fresh consent while waiting for approval)', () => {
     fireEvent.click(screen.getByTestId('pending-terms-accept'));
     await waitFor(() => expect(acceptPendingTerms).toHaveBeenCalledWith('o@x.pk', 'pw', 'fp-1', 'b2'));
   });
+  it('moves focus to the list, then to the chosen restaurant, and Escape or the back button returns to the list', async () => {
+    const choose = Object.assign(new Error('choose'), { code: 'BUSINESS_SELECTION_REQUIRED', details: { businesses: [{ id: 'b1', name: 'Burger House' }, { id: 'b2', name: 'Pizza Place' }] } });
+    getPendingTerms.mockReset().mockImplementation(async (_e: string, _p: string, id?: string) => { if (!id) throw choose; return { ...VIEW, business: { id, name: 'Pizza Place' } }; });
+    render(<PendingTermsCard email="o@x.pk" password="pw" />);
+    await screen.findByTestId('pending-terms-choose');
+    await waitFor(() => expect(document.activeElement?.id).toBe('pending-choose-heading'));
+    fireEvent.click(screen.getByTestId('pending-choose-b2'));
+    await screen.findByTestId('pending-terms-card');
+    await waitFor(() => expect(document.activeElement?.id).toBe('pending-terms-heading'));
+    fireEvent.keyDown(screen.getByTestId('pending-terms-card'), { key: 'Escape' });
+    await screen.findByTestId('pending-terms-choose');
+    await waitFor(() => expect(document.activeElement?.id).toBe('pending-choose-heading'));
+    fireEvent.click(screen.getByTestId('pending-choose-b1'));
+    fireEvent.click(await screen.findByTestId('pending-terms-back'));
+    await screen.findByTestId('pending-terms-choose');
+    expect(acceptPendingTerms).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('pending-choose-b2'));
+    fireEvent.click(await screen.findByTestId('pending-terms-accept-checkbox'));
+    fireEvent.click(screen.getByTestId('pending-terms-accept'));
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-testid')).toBe('pending-terms-done'));
+  });
 });

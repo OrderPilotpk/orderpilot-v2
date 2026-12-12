@@ -112,3 +112,29 @@ One **P1 found and fixed**: after the owner accepted PAYG, a SuperAdmin approvin
 9. Not tested: native print dialog; choose-restaurant list in a browser; full-suite PostgreSQL run.
 
 Frozen scope: no new features or models after this update.
+
+
+---
+## Final local closure (checkpoint)
+
+### Closed in this round
+| Item | Result | Evidence |
+|---|---|---|
+| PAYG approval entry points | **Real gap fixed**: `BusinessApprovalService::approve` (PAYG) had no consent check, so auto-approve after email verification could put a monthly-consenting customer on PAYG. Now enforced inside the business lock (409 `FRESH_CONSENT_REQUIRED`). Monthly service already enforced. `createBusiness`/legacy have no selection (unaffected); DevSeed commands insert approved rows (local-only, exempt) | FreshConsentTest (+9) |
+| Atomicity | **Real bug fixed**: a refused approval committed a same-request withdrawal. Now rolled back (a new proposal is the only retained write, by design) | test fails when rollback disabled |
+| Enumeration | forgot/reset-password did not do equal hash work for unknown email/no code: fixed (bodies already identical; Hash-mock tests). Login, pending-terms, resend/verify already uniform. **Signup duplicate email/phone 422 is the existing contract and a tested behaviour: ACCEPTED RISK** (10/min per-IP throttle), owner decision if it should change | AuthTest, FreshConsentTest |
+| Invoice-count mismatch | rolls back with no partial void, row `blocked` (auto re-check continues), audit `transition_blocked`, reason `RELEASABLE_INVOICE_MISMATCH` | ScheduledTransitionRecoveryTest (+2) |
+| Structural blockers | blocked rows carry `next_action` per code; `recovery_notes` "Blocked by: [CODE] action..."; SuperAdmin history API `pending.recovery.blockers` | ScheduledTransitionRecoveryTest |
+| Material pricing text | flag off: cosmetic changes never block, no audit; flag on: approval blocked, pending-terms reason `pricing_text_changed` with both versions, one idempotent `signup.pricing_text_changed` audit per business+version; communicated through the existing pending-terms card (email stays off); card reason text added | FreshConsentTest, pendingTermsCard.test |
+| Restaurant-selection consent flow (browser, desktop + 390px) | wrong password: no list; right password: only the owner's own pending restaurants; foreign id 404; manager-only 403; accept only the chosen restaurant (other stays blocked, history `[proposed]`); 0 horizontal overflow; contrast AA (text 7.0-16.6). Three keyboard-focus defects found and fixed in `PendingTermsCard` (focus on list/card headings, Escape/back to list, focus after accept) | `audit7.spec.ts`, `ui4-*.png` |
+| Native print dialog | **Manual UAT** (not executable here): `docs/billing/RELEASE_UAT_CHECKLIST.md` | |
+
+### Current unresolved (none blocks local acceptance)
+1. PostgreSQL race tests (transitions + consent) written, `php -l` only: **NOT RUN**. CI on the exact release-candidate commit: **BLOCKED** (GitHub Actions billing).
+2. P3: the notice above the consent card names the first pending restaurant while the card shows the chosen one (backend message).
+3. Not tested: screen readers, Safari/Firefox, native print dialog, focus-ring and disabled-button contrast, multi-tab stale fingerprint with two restaurants.
+4. Accepted risk pending owner decision: signup duplicate email/phone enumeration.
+5. Releasable-invoice and structural-blocker paths are covered by SQLite tests only.
+6. Framework/dependency security remediation stays separate (PR #250).
+
+Local billing development is closed; next step is release acceptance once CI is available.

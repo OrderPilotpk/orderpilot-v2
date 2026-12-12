@@ -846,6 +846,7 @@ class SuperAdminController extends Controller
             return ApiResponse::error('PAYG_NOT_AVAILABLE', 'Pay-as-you-go is not available right now.', 422);
         }
         $svc->propose((string) $pending->id, $target, $reason, $reconsent, $actor);
+        $this->consentProposalStored = true;
 
         return $this->freshConsentResponse($pending->fresh(), 'The customer must accept the new terms before this restaurant can be approved. They were asked to review them.');
     }
@@ -872,12 +873,37 @@ class SuperAdminController extends Controller
         // Fresh consent is validated under the same lock propose() and accept() take (the business row), inside the approval transaction:
         // a concurrent propose/accept waits for this transaction (or we wait for it), so approval never applies terms the customer has not
         // accepted. The gate and the approval read the locked row; nothing is read from before the lock.
-        return DB::transaction(function () use ($request, $id): JsonResponse {
-            Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+        $this->consentProposalStored = false;
+        $refused = null;
+        try {
+            return DB::transaction(function () use ($request, $id, &$refused): JsonResponse {
+                Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
 
-            return $this->approveBusinessUnderGate($request, $id);
-        });
+                $response = $this->approveBusinessUnderGate($request, $id);
+                // A refused approval rolls back everything done in this request, including a proposal withdrawal. The one thing that must
+                // persist with its 409 is a new proposal (that refusal exists precisely to record it).
+                if ($response->getStatusCode() >= 400 && ! $this->consentProposalStored) {
+                    $refused = $response;
+                    throw new \RuntimeException('approval refused: rolling back');
+                }
+
+                return $response;
+            });
+        } catch (\RuntimeException $e) {
+            if ($refused !== null) {
+                // Outside the rolled-back transaction: a pricing-text change that blocked this approval is audited once per business and version.
+                $business = Business::find($id);
+                if ($business !== null) {
+                    app(SignupTermsReconsentService::class)->auditTextChange($business);
+                }
+
+                return $refused;
+            }
+            throw $e;
+        }
     }
+
+    private bool $consentProposalStored = false;
 
     private function approveBusinessUnderGate(Request $request, string $id): JsonResponse
     {

@@ -86,7 +86,40 @@ final class SignupTermsReconsentService
             return null;
         }
 
+        // Same model and the same plan version / PAYG terms, so only the pricing-text version moved (and the flag says that is material).
+        if ($this->termsKey($selection) === $this->termsKey($target)) {
+            return 'pricing_text_changed';
+        }
+
         return $target['model'] === BusinessCommercialModel::MODEL_PAYG || (string) ($selection['plan_version_id'] ?? '') === (string) $target['plan_version_id'] ? 'terms_updated' : 'package_changed';
+    }
+
+    private function termsKey(array $terms): string
+    {
+        return (string) (($terms['model'] ?? null) === BusinessCommercialModel::MODEL_PAYG ? ($terms['payg_terms']['terms_version'] ?? '') : ($terms['plan_version_id'] ?? ''));
+    }
+
+    /**
+     * A pending customer whose accepted pricing text differs from the one in force, with the material flag on, is audited once per business and
+     * text version (idempotent key). Call outside a transaction (a refused approval rolls its own writes back). Never throws.
+     */
+    public function auditTextChange(Business $business): void
+    {
+        try {
+            $pending = $this->consents->enabled() && $business->approval_status === 'pending' ? $this->pending($business) : null;
+            if ($pending === null || $pending['reason'] !== 'pricing_text_changed') {
+                return;
+            }
+            $proposed = (string) ($pending['proposal']['pricing_terms_version'] ?? '');
+            $key = 'signup-text-changed:'.$business->id.':'.sha1($proposed);
+            if (\App\Models\CommercialAuditRecord::withoutGlobalScopes()->where('idempotency_key', $key)->exists()) {
+                return;
+            }
+            $this->audit->record((string) $business->id, 'signup.pricing_text_changed', $business, 'system', null, null, null,
+                ['pricing_terms_version' => (string) ($this->selection($business)['pricing_terms_version'] ?? '')], ['pricing_terms_version' => $proposed, 'material' => true], $key);
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**
@@ -141,7 +174,8 @@ final class SignupTermsReconsentService
 
             return ['model' => 'payg', 'commission_percent' => $p['commission_percent'] ?? null, 'commission_basis_points' => $p['commission_basis_points'] ?? null,
                 'max_fee_minor' => $p['max_fee_minor'] ?? null, 'minimum_topup_minor' => $p['minimum_topup_minor'] ?? null, 'currency' => $p['currency'] ?? 'PKR',
-                'trial_days' => $p['trial_days'] ?? MonthlyBusinessApprovalService::TRIAL_DAYS, 'terms_version' => $p['terms_version'] ?? null];
+                'trial_days' => $p['trial_days'] ?? MonthlyBusinessApprovalService::TRIAL_DAYS, 'terms_version' => $p['terms_version'] ?? null,
+                'pricing_text_version' => $terms['pricing_terms_version'] ?? null];
         }
         $name = $terms['plan_name'] ?? null;
         if ($name === null && isset($terms['plan_version_id'])) {
@@ -149,7 +183,8 @@ final class SignupTermsReconsentService
         }
 
         return ['model' => 'monthly_subscription', 'plan_name' => $name, 'plan_version' => $terms['plan_version'] ?? null,
-            'price_minor' => isset($terms['price_minor']) ? (int) $terms['price_minor'] : null, 'currency' => $terms['currency'] ?? 'PKR', 'trial_days' => MonthlyBusinessApprovalService::TRIAL_DAYS];
+            'price_minor' => isset($terms['price_minor']) ? (int) $terms['price_minor'] : null, 'currency' => $terms['currency'] ?? 'PKR', 'trial_days' => MonthlyBusinessApprovalService::TRIAL_DAYS,
+            'pricing_text_version' => $terms['pricing_terms_version'] ?? null];
     }
 
     /** @return array<string, mixed> */

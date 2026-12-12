@@ -341,6 +341,10 @@ class AuthController extends Controller
     {
         [$business, $error] = $this->pendingOwnerBusiness($request);
 
+        if ($error === null) {
+            app(SignupTermsReconsentService::class)->auditTextChange($business);
+        }
+
         return $error ?? ApiResponse::success(app(SignupTermsReconsentService::class)->view($business))->header('Cache-Control', 'no-store');
     }
 
