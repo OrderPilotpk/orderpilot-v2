@@ -101,6 +101,7 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
 
   return {
     pendingUpgradeRequestCount: query.data?.pending_upgrade_requests?.count ?? 0,
+    pendingUpgradeRequests: upgradeItems,
     pendingWalletTopUpCount: query.data?.pending_wallet_topups?.count ?? 0,
     pendingWalletTopUps: query.data?.pending_wallet_topups?.items ?? [],
     openIssueCount: openIssues,
