@@ -46,3 +46,35 @@ Security (two rounds) and code review: fixed private-plan bypass, version-id mat
 5. PAYG terms change between signup and approval: flag only, or block?
 6. Public PAYG shows global terms; per-restaurant negotiated PAYG pricing is not reflected.
 7. A change cannot start inside an issued invoice; the owner may choose only the next eligible renewal (communicated with the real date).
+
+
+---
+## Update: approved final decisions and acceptance evidence (HEAD after this commit)
+
+### Decisions implemented
+| Decision | Implementation |
+|---|---|
+| Monthly->PAYG uses current global PAYG terms, explicitly accepted | consent bound to `payg_terms_version` (409 `PAYG_TERMS_CHANGED`); negotiated/existing PAYG pricing untouched |
+| Both directions, one engine | owner door onto `ModelTransitionService` (`scheduleAsOwner`; PAYG->monthly via existing `switchNow` with accepted plan version + price + pricing-terms version, same offered-plan rule as plan changes); readiness blockers refuse (409 `COMMERCIAL_MODEL_NOT_READY`), no owner override |
+| Pending request must not suppress invoicing | only status `scheduled` (readiness+consent passed) suppresses; blocked/failed/cancelled/superseded do not; one reactivation invoice at a lapsed boundary, idempotent issue key, nothing voided |
+| Preserve wallet, order pins, commissions/holds, paid coverage, trial eligibility | tests: `OwnerBothWaysTransitionTest` (20) |
+| Fresh consent blocks approval | `FRESH_CONSENT_REQUIRED` 409; consent card on the existing pending-approval (login) notice; append-only `signup_selection.history`, audit records; SuperAdmin sees "waiting for customer" |
+| Owner withdrawal restricted | only owner-door transitions by a non-SuperAdmin owner (403 `COMMERCIAL_MODEL_TRANSITION_NOT_WITHDRAWABLE`) |
+| Idempotency replay after cancel | 409 `IDEMPOTENCY_KEY_CONSUMED`; header/body key mismatch 422 |
+| Consent IP not in owner payloads | asserted on signup/login/me/consent endpoints; server-side record kept |
+
+### Independent review of this delta (security + SQA)
+One **P1 found and fixed**: after the owner accepted PAYG, a SuperAdmin approving `monthly_subscription` with no plan could fall back to the stale earlier monthly consent row. Gate now requires a plan version when the accepted model is not monthly (regression test added). The inverted "no invoice while blocked" test was judged justified. Remaining P3: gate read is outside the propose/accept lock (re-check inside the approval transaction); unknown-email timing on pending-terms; pending-terms accept without `business_id` picks the first owned pending business; a `scheduled` transition that never executes keeps suppressing renewal invoicing (consider a stale-scheduled alarm).
+
+### Evidence
+- Backend full suite clean env: 3924 passed (before the P1 fix); frontend 208 files / 2067 tests; `tsc` clean.
+- Browser (desktop + 390px): both transition directions incl. blocked/withdraw/arranged-by-OrderPilot (`ui2-*`), fresh-consent card and blocked approval (`ui3-*`), marketing pricing -> signup preselect for plan and PAYG, authenticated pricing link -> Billing with identical business/subscription/user counts.
+- Print: invoice and receipt PDFs checked as real PDF output (`%PDF`, 1 page, expected text via pdftotext; blob SHA-256 equals the API PDF) and `printBlob` confirmed to call `print()` on a PDF iframe. **Native print dialog NOT tested.**
+- PostgreSQL race tests for transitions written, `php -l` only: **NOT RUN**. CI on the exact final commit: **BLOCKED** (GitHub Actions billing).
+
+### Open decisions
+1. A transient block at the boundary gives a lapsed customer one reactivation invoice, which then blocks their PAYG exit until paid/voided: accept, or hold an owner-confirmed request through transient blocks?
+2. No SuperAdmin override of readiness blockers (support fixes the blocker): add one?
+3. PAYG->monthly is immediate only (no scheduled variant).
+4. Unverified-email customers never see the consent card (login stops at verification).
+5. A pricing-text version bump blocks every pending approval until each customer re-accepts.

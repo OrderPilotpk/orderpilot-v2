@@ -116,6 +116,21 @@ class FreshConsentTest extends TestCase
         $this->assertSame(1, CommercialAuditRecord::where('business_id', $b->id)->where('action', 'signup.terms_accepted')->count());
     }
 
+    public function test_after_the_owner_accepts_payg_approval_cannot_fall_back_to_the_earlier_monthly_plan(): void
+    {
+        $version = $this->publicPlan(750000, 'public', 'Pro');
+        $b = $this->pendingBusiness('Fallback Cafe', $version);
+        $this->approve($b, ['commercial_model' => 'payg', 'reason' => 'Customer asked', 'reconsent_required' => true])->assertStatus(409);
+        $this->accept('Fallback Cafe', $this->termsView('Fallback Cafe')->json('data.fingerprint'))->assertOk();
+
+        // The owner's latest acceptance is PAYG: asking for monthly with no plan must not silently use the stale monthly consent row.
+        $this->approve($b, ['commercial_model' => 'monthly_subscription'])->assertStatus(422);
+        $this->assertSame('pending', $b->fresh()->approval_status);
+        // Proposing a specific monthly plan again is a new proposal and is blocked until the owner accepts it.
+        $this->approve($b, ['commercial_model' => 'monthly_subscription', 'plan_version_id' => $version->id, 'reason' => 'Back to monthly', 'reconsent_required' => true])->assertStatus(409)->assertJsonPath('error.code', 'FRESH_CONSENT_REQUIRED');
+        $this->assertSame('pending', $b->fresh()->approval_status);
+    }
+
     public function test_a_package_change_blocks_approval_and_acceptance_updates_the_consent_row(): void
     {
         $asked = $this->publicPlan(500000, 'public', 'Starter');

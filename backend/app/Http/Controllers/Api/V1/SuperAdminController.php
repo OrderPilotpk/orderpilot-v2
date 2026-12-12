@@ -808,7 +808,13 @@ class SuperAdminController extends Controller
         $reqVersion = $askedVersion ?? ($model === ($selection['model'] ?? null) ? ($selection['plan_version_id'] ?? null) : null);
         // Choosing monthly without a plan version: the monthly approval reports that itself (422).
         if ($model === BusinessCommercialModel::MODEL_MONTHLY && $reqVersion === null) {
-            return null;
+            // Only when the customer's own accepted model is already monthly. Otherwise the approval would fall back to a stale plan the
+            // customer accepted earlier (before they moved to PAYG), skipping their latest acceptance.
+            if (($selection['model'] ?? null) === BusinessCommercialModel::MODEL_MONTHLY) {
+                return null;
+            }
+
+            return ApiResponse::error('VALIDATION_ERROR', 'Choose the monthly plan to propose to the customer.', 422, ['plan_version_id' => ['Choose the monthly plan to propose to the customer.']]);
         }
         $same = fn (array $terms): bool => $model === ($terms['model'] ?? null) && ($model === BusinessCommercialModel::MODEL_PAYG || (string) $reqVersion === (string) ($terms['plan_version_id'] ?? ''));
         $stored = is_array($selection['proposal'] ?? null) ? $selection['proposal'] : null;
