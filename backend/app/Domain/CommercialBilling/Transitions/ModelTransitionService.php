@@ -108,10 +108,10 @@ class ModelTransitionService
      *
      * @throws TransitionException
      */
-    public function schedule(string $businessId, string $actorId, string $reason, string $idempotencyKey, ?string $pricingChoice, ?CarbonImmutable $now = null): array
+    public function schedule(string $businessId, string $actorId, string $reason, string $idempotencyKey, ?string $pricingChoice, ?CarbonImmutable $now = null, bool $actorIsOwner = false): array
     {
         $this->assertEnabled();
-        $this->assertSuperAdmin($actorId);
+        $actorIsOwner ? $this->assertOwnerOf($actorId, $businessId) : $this->assertSuperAdmin($actorId);
         $reason = $this->requireReason($reason);
         $key = $this->requireKey($idempotencyKey);
         $hash = $this->hash(['kind' => Transition::KIND_SCHEDULED, 'to' => Model::MODEL_PAYG, 'pricing' => $pricingChoice]);
@@ -139,12 +139,36 @@ class ModelTransitionService
         });
     }
 
+    /**
+     * The restaurant owner asks to leave the monthly subscription at the end of the period already paid: the same schedule() with the
+     * same readiness checks, rollout control, locks and audit, run for the owner of THAT restaurant. The owner chooses nothing financial:
+     * the pricing choice is the current PAYG terms (open financial question: keep-current-percentage is not offered). No money moves.
+     *
+     * @return array{transition: Transition, replayed: bool}
+     */
+    public function scheduleAsOwner(string $businessId, string $ownerId, string $idempotencyKey, ?CarbonImmutable $now = null): array
+    {
+        return $this->schedule($businessId, $ownerId, 'Requested by the restaurant owner', $idempotencyKey, BillingModeService::PRICING_PAYG_TERMS, $now, true);
+    }
+
+    /** The owner withdraws a pending transition of their own restaurant (never gated by the rollout control, like the SuperAdmin cancel). */
+    public function cancelAsOwner(string $transitionId, string $ownerId, ?CarbonImmutable $now = null): Transition
+    {
+        return $this->cancel($transitionId, $ownerId, 'Withdrawn by the restaurant owner', null, $now, true);
+    }
+
     // ---- recovery actions -----------------------------------------------------------------------------------------------------
 
     /** Cancels a pending transition (any pending status). Idempotent. Never gated by the rollout control: turning transitions off must still allow cancelling. */
-    public function cancel(string $transitionId, string $actorId, string $reason, ?int $expectedLockVersion = null, ?CarbonImmutable $now = null): Transition
+    public function cancel(string $transitionId, string $actorId, string $reason, ?int $expectedLockVersion = null, ?CarbonImmutable $now = null, bool $actorIsOwner = false): Transition
     {
-        $this->assertSuperAdmin($actorId);
+        if ($actorIsOwner) {
+            $probe = Transition::query()->find($transitionId);
+            // An id of another restaurant answers exactly like an id that does not exist.
+            $probe === null || ! $this->isOwnerOf($actorId, (string) $probe->business_id) ? throw new TransitionException('COMMERCIAL_MODEL_TRANSITION_NOT_FOUND', 'The transition does not exist.', 404) : null;
+        } else {
+            $this->assertSuperAdmin($actorId);
+        }
         $reason = $this->requireReason($reason);
         $now ??= CarbonImmutable::now();
 
@@ -562,6 +586,18 @@ class ModelTransitionService
     {
         if (! $this->enabled()) {
             throw new TransitionException('COMMERCIAL_MODEL_TRANSITIONS_DISABLED', 'Billing-model transitions are switched off.', 409);
+        }
+    }
+
+    private function isOwnerOf(string $userId, string $businessId): bool
+    {
+        return \App\Models\BusinessMember::query()->where('business_id', $businessId)->where('user_id', $userId)->where('is_active', true)->where('role', \App\Enums\BusinessMemberRole::OWNER->value)->exists();
+    }
+
+    private function assertOwnerOf(string $userId, string $businessId): void
+    {
+        if (! $this->isOwnerOf($userId, $businessId)) {
+            throw new TransitionException('COMMERCIAL_MODEL_FORBIDDEN', 'Only the restaurant owner can ask for this change.', 403);
         }
     }
 

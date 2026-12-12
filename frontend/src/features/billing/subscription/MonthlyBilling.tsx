@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Ban, CheckCircle2, Clock, CreditCard, Download, Lock, Wallet, Hourglass, Loader2, RotateCcw, ShieldAlert, Sparkles, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, CreditCard, Download, Lock, Loader2, Sparkles } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
 import { useFeatureAvailable } from '../../../hooks/useFeatureLock';
-import { Badge } from '../../../components/ui/badge';
 import { PREMIUM_FEATURE_LABELS, premiumLockFor, type PremiumFeature } from '../../../lib/premiumAccess';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
@@ -15,57 +14,13 @@ import { PayInvoiceDialog } from './PayInvoiceDialog';
 import { ManageSubscriptionCard } from './ManageSubscriptionCard';
 import { ChangePlanDialog } from '../../../components/shared/ChangePlanDialog';
 import { NoticeLanguageSetting } from './NoticeLanguageSetting';
+import { INVOICE_STATUS, KIND_LABELS, PAYMENT_VIEW, STATE_VIEW, StatusBadge, dayInZone } from './billingViews';
+import { InvoiceDetailDialog } from './InvoiceDetailDialog';
+import { ModelTransitionCard } from './ModelTransitionCard';
 import {
   saveBlob, subscriptionBillingApi,
-  type AiUsage, type OwnerSubscription, type PlanSnapshot, type SubscriptionInvoice, type SubscriptionPayment, type SubscriptionPaymentStatus, type SubscriptionState,
+  type AiUsage, type OwnerSubscription, type PlanSnapshot, type SubscriptionInvoice, type SubscriptionPayment,
 } from './subscriptionBillingApi';
-
-type Tone = 'success' | 'warning' | 'danger' | 'neutral';
-
-const STATE_VIEW: Record<SubscriptionState, { label: string; tone: Tone; Icon: typeof CheckCircle2 }> = {
-  trialing: { label: 'Free trial', tone: 'neutral', Icon: Hourglass },
-  active: { label: 'Active', tone: 'success', Icon: CheckCircle2 },
-  grace: { label: 'Payment overdue', tone: 'warning', Icon: AlertTriangle },
-  expired: { label: 'Expired', tone: 'danger', Icon: ShieldAlert },
-  cancelled: { label: 'Cancelled', tone: 'danger', Icon: Ban },
-};
-
-const PAYMENT_VIEW: Record<SubscriptionPaymentStatus, { label: string; tone: Tone; Icon: typeof CheckCircle2 }> = {
-  pending_verification: { label: 'Pending verification', tone: 'warning', Icon: Clock },
-  verified: { label: 'Verified', tone: 'success', Icon: CheckCircle2 },
-  rejected: { label: 'Rejected', tone: 'danger', Icon: XCircle },
-  reversed: { label: 'Reversed', tone: 'neutral', Icon: RotateCcw },
-};
-
-const INVOICE_STATUS: Record<SubscriptionInvoice['status'], { label: string; tone: Tone; Icon: typeof CheckCircle2 }> = {
-  open: { label: 'Open', tone: 'warning', Icon: Clock },
-  paid: { label: 'Paid', tone: 'success', Icon: CheckCircle2 },
-  void: { label: 'Void', tone: 'neutral', Icon: Ban },
-};
-
-const KIND_LABELS: Record<string, string> = { initial: 'First invoice', renewal: 'Renewal', reactivation: 'Reactivation' };
-
-function StatusBadge({ view, testId }: { view: { label: string; tone: Tone; Icon: typeof CheckCircle2 }; testId?: string }) {
-  // The icon and the words carry the meaning; colour only reinforces it.
-  return (
-    <Badge variant={view.tone} data-testid={testId}>
-      <view.Icon className="w-3.5 h-3.5" aria-hidden="true" />
-      {view.label}
-    </Badge>
-  );
-}
-
-/** A calendar date in the restaurant's time zone (no clock time). */
-function dayInZone(iso: string | null | undefined, timeZone: string): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  try {
-    return new Intl.DateTimeFormat('en-PK', { day: 'numeric', month: 'short', year: 'numeric', timeZone }).format(date);
-  } catch {
-    return new Intl.DateTimeFormat('en-PK', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
-  }
-}
 
 function priceText(plan: PlanSnapshot): string {
   return `${formatPkrMinor(plan.price_minor)}${plan.interval === 'month' ? ' per month' : ''}`;
@@ -124,7 +79,7 @@ function trialProgress(sub: OwnerSubscription): { left: number; day: number; tot
  * The subscription at a glance, in the same card language as the pay-as-you-go overview: the plan and its price up front, a trial
  * countdown while there is one, then the plain-words state, the key dates and the actions (Change plan, Pay invoice) the page passes in.
  */
-export function SubscriptionStatusCard({ sub, timezone, actions, payment }: { sub: OwnerSubscription; timezone: string; actions?: ReactNode; payment?: { label: string; tone: Tone } | null }) {
+export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerSubscription; timezone: string; actions?: ReactNode }) {
   const view = STATE_VIEW[sub.state] ?? STATE_VIEW.expired;
   const copy = stateCopy(sub, timezone);
   const trial = trialProgress(sub);
@@ -135,10 +90,7 @@ export function SubscriptionStatusCard({ sub, timezone, actions, payment }: { su
           <span className="rounded-xl border border-accent/30 bg-accent-soft p-2 text-accent" aria-hidden="true"><CreditCard className="w-4 h-4" /></span>
           Your subscription
         </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          {payment && <Badge variant={payment.tone} data-testid="payment-state"><Wallet className="w-3.5 h-3.5" aria-hidden="true" />{payment.label}</Badge>}
-          <StatusBadge view={view} testId="subscription-state" />
-        </div>
+        <StatusBadge view={view} testId="subscription-state" />
       </div>
 
       {sub.plan && (
@@ -219,7 +171,7 @@ export function AiUsageCard({ usage, timezone }: { usage: AiUsage | null; timezo
 const PLAN_MODULES: PremiumFeature[] = ['public_storefront', 'web_ordering', 'website_customization', 'table_ordering', 'meta_cloud_api', 'whatsapp_gateway', 'ai_bot', 'order_placement', 'analytics', 'knowledge_faqs', 'menu_flyer_processing'];
 
 /** What the plan includes, read from the same entitlements that lock and unlock every screen (so this list can never disagree with them). */
-export function PlanFeaturesCard({ onChangePlan, canChange }: { onChangePlan: () => void; canChange: boolean }) {
+export function PlanFeaturesCard() {
   const features = useWorkspaceStore((st) => st.currentWorkspace.features);
   const entitlements = useWorkspaceStore((st) => st.currentWorkspace.entitlements);
   const isSuperAdmin = useWorkspaceStore((st) => Boolean(st.currentUser?.is_superadmin));
@@ -228,10 +180,7 @@ export function PlanFeaturesCard({ onChangePlan, canChange }: { onChangePlan: ()
   if (rows.length === 0) return null;
   return (
     <Card className="p-4 sm:p-5 rounded-xl space-y-3" data-testid="plan-features-card" aria-labelledby="plan-features-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="plan-features-heading" className="text-base font-semibold text-ink sm:text-lg">What is in your plan</h2>
-        {canChange && <Button type="button" variant="outline" size="sm" onClick={onChangePlan} data-testid="compare-plans">Compare plans</Button>}
-      </div>
+      <h2 id="plan-features-heading" className="text-base font-semibold text-ink sm:text-lg">What is in your plan</h2>
       <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
         {rows.map(({ f, included }) => (
           <li key={f} className="flex items-center gap-2" data-testid={`plan-feature-${f}`} data-included={included}>
@@ -283,6 +232,8 @@ export function MonthlyBilling() {
 
   const [payOpen, setPayOpen] = useState(false);
   const [changeOpen, setChangeOpen] = useState(false);
+  const [detail, setDetail] = useState<{ id: string; view: 'invoice' | 'receipt' } | null>(null);
+  const restaurantName = useWorkspaceStore((s) => s.currentWorkspace.name) || 'Your restaurant';
   const aiInPlan = useFeatureAvailable('ai_bot');   // a plan without the AI assistant has no AI usage to show
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
@@ -313,12 +264,6 @@ export function MonthlyBilling() {
   const openInvoice = (invoices.data ?? []).find((i) => i.status === 'open') ?? null;
   const pendingPayment = openInvoice?.payment?.status === 'pending_verification' ? openInvoice.payment : null;
   const history = invoices.data ?? [];
-  // The payment is its own status, independent of the subscription: a submitted payment does not make the plan paid, and an unpaid
-  // renewal does not make an active plan inactive.
-  const paymentState: { label: string; tone: Tone } | null = !invoices.isSuccess ? null
-    : pendingPayment ? { label: 'Payment awaiting verification', tone: 'warning' }
-    : openInvoice ? { label: `Invoice due ${formatPkrMinor(openInvoice.amount_minor)}`, tone: 'warning' }
-    : { label: 'No payment due', tone: 'neutral' };
 
   return (
     <div className="space-y-4" data-testid="monthly-billing">
@@ -329,7 +274,7 @@ export function MonthlyBilling() {
         </Card>
       ) : (
         <SubscriptionStatusCard
-          sub={sub} timezone={timezone} payment={paymentState}
+          sub={sub} timezone={timezone}
           actions={isOwner ? (
             <>
               {openInvoice && !pendingPayment && (
@@ -342,7 +287,7 @@ export function MonthlyBilling() {
       )}
 
       {aiInPlan && <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />}
-      <PlanFeaturesCard onChangePlan={() => setChangeOpen(true)} canChange={isOwner} />
+      <PlanFeaturesCard />
 
       <Card className="p-4 sm:p-5 rounded-xl space-y-4" data-testid="open-invoice-card" aria-labelledby="open-invoice-heading">
         <h2 id="open-invoice-heading" className="text-base font-semibold text-ink sm:text-lg">Current invoice</h2>
@@ -421,9 +366,12 @@ export function MonthlyBilling() {
                   const paymentRow = inv.payment ? paymentsById.get(inv.payment.id) : undefined;
                   const period = paymentRow?.activated_period;
                   return (
-                    <tr key={inv.id} data-testid={`invoice-row-${inv.invoice_number}`}>
+                    <tr key={inv.id} data-testid={`invoice-row-${inv.invoice_number}`} className="cursor-pointer hover:bg-counter/60" onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setDetail({ id: inv.id, view: 'invoice' }); }}>
                       <th scope="row" className="px-4 sm:px-5 py-3 text-left font-medium text-ink">
-                        {inv.invoice_number}
+                        <button
+                          type="button" className="-mx-1 min-h-11 rounded px-1 text-left font-medium underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-0"
+                          aria-label={`View invoice ${inv.invoice_number}`} data-testid={`view-invoice-${inv.invoice_number}`} onClick={() => setDetail({ id: inv.id, view: 'invoice' })}
+                        >{inv.invoice_number}</button>
                         <span className="block text-xs font-normal text-ink-muted">{KIND_LABELS[inv.kind] ?? inv.kind}</span>
                       </th>
                       <td className="px-3 py-3 text-ink-muted">{dayInZone(inv.issued_at, timezone)}</td>
@@ -502,8 +450,15 @@ export function MonthlyBilling() {
       )}
 
       {isOwner && overview.data?.subscription && <ManageSubscriptionCard sub={overview.data.subscription} workspaceId={workspaceId} timezone={timezone} servicingOff={servicingOff} />}
+      {isOwner && sub && <ModelTransitionCard workspaceId={workspaceId} timezone={timezone} />}
       <NoticeLanguageSetting workspaceId={workspaceId} isOwner={isOwner} />
       <ChangePlanDialog open={changeOpen} onOpenChange={setChangeOpen} />
+      <InvoiceDetailDialog
+        invoice={detail ? history.find((i) => i.id === detail.id) ?? null : null}
+        payment={(() => { const inv = detail ? history.find((i) => i.id === detail.id) : undefined; return inv?.payment ? paymentsById.get(inv.payment.id) : undefined; })()}
+        restaurantName={restaurantName} timezone={timezone} view={detail?.view ?? 'invoice'}
+        onViewChange={(view) => setDetail((d) => (d ? { ...d, view } : d))} onClose={() => setDetail(null)}
+      />
 
       {isOwner && openInvoice && (
         <PayInvoiceDialog

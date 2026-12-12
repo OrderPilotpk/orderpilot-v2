@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\BusinessIncident;
+use App\Models\SubscriptionPayment;
 use App\Models\SubscriptionUpgradeRequest;
 use App\Models\CommercialPayment;
 use App\Models\WalletTopUp;
@@ -74,7 +75,20 @@ class SuperAdminNotificationController extends Controller
             'created_at' => $r->created_at?->toIso8601String(),
         ])->values();
 
+        // Monthly subscription payments waiting for a different SuperAdmin to verify. Metadata only: no proof, reference or submitter.
+        $pendingSubscription = SubscriptionPayment::withoutGlobalScopes()->where('status', SubscriptionPayment::PENDING);
+        $subscriptionPayments = (clone $pendingSubscription)->orderByDesc('submitted_at')->limit(self::LIST_LIMIT)->get();
+        $subscriptionNames = Business::withoutGlobalScopes()->whereIn('id', $subscriptionPayments->pluck('business_id'))->pluck('name', 'id');
+        $subscriptionItems = $subscriptionPayments->map(fn (SubscriptionPayment $p) => [
+            'id' => (string) $p->id,
+            'business_id' => (string) $p->business_id,
+            'business_name' => (string) ($subscriptionNames[$p->business_id] ?? 'Unknown restaurant'),
+            'amount_formatted' => $this->money((int) $p->amount_minor, (string) $p->currency),
+            'submitted_at' => $p->submitted_at?->toIso8601String(),
+        ])->values();
+
         return ApiResponse::success([
+            'pending_subscription_payments' => ['count' => (clone $pendingSubscription)->count(), 'items' => $subscriptionItems],
             'pending_upgrade_requests' => ['count' => (clone $pendingUpgrades)->count(), 'items' => $upgradeItems],
             'open_issues' => BusinessIncident::whereNull('resolved_at')->count(),
             'pending_payments' => [

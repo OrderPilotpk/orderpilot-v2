@@ -340,11 +340,33 @@ describe('notifications', () => {
     wrap(<DashboardPage />);
     const panel = await screen.findByTestId('admin-attention-upgrades');
     expect(screen.queryByTestId('admin-attention-empty')).toBeNull();
-    expect(panel.textContent).toContain('Plan change requests');
+    expect(panel.textContent).toContain('Upgrade requests');
+    expect(panel.textContent).toContain('Older plan change request');
+    expect(panel.textContent).not.toMatch(/Approving schedules/);
     expect(panel.textContent).toContain('2 waiting');
     expect(panel.textContent).toContain('Lock Kitchen');
     expect(panel.textContent).toContain('and 1 more waiting');
     fireEvent.click(screen.getByTestId('admin-attention-upgrades-review'));
+  });
+
+  it('the dashboard lists monthly subscription payments waiting for verification once, and links to them', async () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminOverview').mockReturnValue({
+      data: { kpis: {}, trial_alerts: [], businesses_by_type: {}, growth_trend: [], platform_activity: [], recent_businesses: [] }, isLoading: false,
+    } as any);
+    vi.spyOn(superadminHooks, 'useSuperAdminHealth').mockReturnValue({ data: null } as any);
+    vi.spyOn(superAdminApi, 'getNotifications').mockResolvedValue({
+      pending_wallet_topups: { count: 0, items: [] },
+      pending_subscription_payments: { count: 3, items: [{ id: 'sp1', business_id: 'b1', business_name: 'Karachi Kebab House', amount_formatted: 'Rs. 4,500', submitted_at: '2026-12-12T10:00:00Z' }] },
+      pending_upgrade_requests: { count: 0, items: [] },
+    } as any);
+    wrap(<DashboardPage />);
+    const panel = await screen.findByTestId('admin-attention-subscription-payments');
+    expect(screen.queryByTestId('admin-attention-empty')).toBeNull();
+    expect(screen.queryByTestId('admin-attention-upgrades')).toBeNull();
+    expect(panel.textContent).toContain('3 waiting');
+    expect(panel.textContent).toContain('Karachi Kebab House');
+    expect(panel.textContent).toContain('and 2 more waiting');
+    expect(screen.getAllByTestId('admin-attention-subscription-payments')).toHaveLength(1);
   });
 
   it('refetches Pending top-ups fresh on remount even when QueryClient has a 5-minute global staleTime', async () => {

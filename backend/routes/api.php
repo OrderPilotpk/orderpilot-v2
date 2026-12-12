@@ -358,6 +358,10 @@ Route::prefix('v1')->group(function () {
                 Route::get('subscription/invoices/{invoice}', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'show'])->whereUuid('invoice');
                 Route::get('subscription/invoices/{invoice}/pdf', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'pdf'])->whereUuid('invoice');
                 Route::get('subscription/payments/{payment}/receipt', [\App\Http\Controllers\Api\V1\SubscriptionInvoiceController::class, 'receipt'])->whereUuid('payment');
+                // Owner request to leave the monthly plan for pay-as-you-go at the end of the paid period (same service and checks as the SuperAdmin path).
+                Route::get('subscription/model-transition', [\App\Http\Controllers\Api\V1\OwnerBillingModelController::class, 'show']);
+                Route::post('subscription/model-transition', [\App\Http\Controllers\Api\V1\OwnerBillingModelController::class, 'schedule'])->middleware(['business.role:owner', 'throttle:10,1,owner-model-transition']);
+                Route::delete('subscription/model-transition/{transition}', [\App\Http\Controllers\Api\V1\OwnerBillingModelController::class, 'cancel'])->whereUuid('transition')->middleware(['business.role:owner', 'throttle:10,1,owner-model-transition-cancel']);
 
                 // Prepaid wallet: owners and managers can look; only the owner can submit a manual top-up claim.
                 // Wallet top-ups are a separate flow from the statement payments above.

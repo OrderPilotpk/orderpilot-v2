@@ -46,10 +46,10 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
   const navigate = useNavigate();
   const { currentUser, clearAuth } = useWorkspaceStore();
   const [profileOpen, setProfileOpen] = useState(false);
-  const { pendingWalletTopUpCount, pendingUpgradeRequestCount, openIssueCount } = useAdminNotifications();
-  const financeWaiting = pendingWalletTopUpCount + pendingUpgradeRequestCount;
+  const { pendingWalletTopUpCount, pendingSubscriptionPaymentCount, pendingUpgradeRequestCount, openIssueCount } = useAdminNotifications();
+  const financeWaiting = pendingWalletTopUpCount + pendingSubscriptionPaymentCount + pendingUpgradeRequestCount;
   // The link goes straight to whatever is waiting: top-ups first (as before), otherwise the plan upgrade requests.
-  const financeTo = pendingWalletTopUpCount > 0 ? '/admin/finance?section=wallets' : '/admin/finance?section=subscriptions&view=upgrades';
+  const financeTo = pendingWalletTopUpCount > 0 ? '/admin/finance?section=wallets' : pendingSubscriptionPaymentCount > 0 ? '/admin/finance?section=subscriptions' : '/admin/finance?section=subscriptions&view=upgrades';
 
   const navSections: NavSection[] = [
     {

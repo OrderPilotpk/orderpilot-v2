@@ -109,7 +109,23 @@ export interface UpgradeRequest {
 }
 export interface FeatureRecommendations { feature: string; label: string | null; description: string | null; plans: RecommendedPlan[]; pending_request: UpgradeRequest | null }
 
+/** The owner's request to leave the monthly plan for pay-as-you-go at the end of the paid period. Readiness is computed by Laravel. */
+export interface ModelTransitionNote { code: string; message: string }
+export interface OwnerModelTransition { id: string; status: 'scheduled' | 'blocked' | 'failed' | 'executed' | 'cancelled' | 'superseded'; to_model: string; effective_at: string | null; is_pending: boolean }
+export interface OwnerModelTransitionState {
+  current_model: string | null;
+  enabled: boolean;
+  effective_at: string | null;
+  readiness: { eligible: boolean; blockers: ModelTransitionNote[]; advisories: ModelTransitionNote[] } | null;
+  pending: OwnerModelTransition | null;
+}
+
 export const subscriptionBillingApi = {
+  getModelTransition: async (): Promise<OwnerModelTransitionState> => (await apiClient<Envelope<OwnerModelTransitionState>>('/billing/subscription/model-transition')).data,
+  requestModelTransition: async (idempotencyKey: string): Promise<OwnerModelTransition> =>
+    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', { method: 'POST', body: JSON.stringify({ consent: true, idempotency_key: idempotencyKey }) })).data,
+  withdrawModelTransition: async (id: string): Promise<OwnerModelTransition> =>
+    (await apiClient<Envelope<OwnerModelTransition>>(`/billing/subscription/model-transition/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
   getRecommendations: async (feature: string): Promise<FeatureRecommendations> =>
     (await apiClient<Envelope<FeatureRecommendations>>(`/billing/subscription/recommendations?feature=${encodeURIComponent(feature)}`)).data,
   requestUpgrade: async (feature: string, planVersionId: string, note?: string): Promise<UpgradeRequest> =>
