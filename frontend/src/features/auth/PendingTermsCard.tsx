@@ -8,6 +8,8 @@ interface Props {
   /** The sign-up credentials the person just typed on the sign-in page (kept in memory only). */
   email: string;
   password: string;
+  /** Called with the name of the restaurant whose terms are shown (null when none is). */
+  onSelected?: (name: string | null) => void;
 }
 
 const REASON_TEXT: Record<NonNullable<PendingTermsView['reason']>, string> = {
@@ -53,7 +55,7 @@ function TermsColumn({ heading, terms, testId }: { heading: string; terms: Terms
  * changed after the owner accepted them. The restaurant cannot be approved until the owner accepts the updated terms here. When nothing
  * changed this renders nothing.
  */
-export function PendingTermsCard({ email, password }: Props) {
+export function PendingTermsCard({ email, password, onSelected }: Props) {
   const [view, setView] = useState<PendingTermsView | null>(null);
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,6 +72,8 @@ export function PendingTermsCard({ email, password }: Props) {
   useEffect(() => { if (choices && !view) listHeading.current?.focus(); }, [choices, view]);
   useEffect(() => { if (view?.required && businessId) cardHeading.current?.focus(); }, [view, businessId]);
   useEffect(() => { if (done) doneNote.current?.focus(); }, [done]);
+  // Tell the page which restaurant's terms are on screen, so the notice above always names that one (or none while choosing).
+  useEffect(() => { onSelected?.(view?.required ? view.business.name : null); }, [view, onSelected]);
   const backToList = () => { setView(null); setAgree(false); setError(null); setBusinessId(undefined); };
 
   const load = useCallback(async () => {

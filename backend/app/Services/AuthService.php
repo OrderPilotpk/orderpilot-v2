@@ -316,10 +316,14 @@ class AuthService
         // 3. If no active business is available, inspect user's businesses to throw specific status exceptions
         $allBusinesses = $user->businesses()->get();
 
-        $pendingBiz = $allBusinesses->firstWhere('approval_status', 'pending');
+        $pendingBizs = $allBusinesses->where('approval_status', 'pending');
+        $pendingBiz = $pendingBizs->first();
         if ($pendingBiz) {
+            // With several restaurants waiting, naming one would be wrong for the others (the owner picks which one to review below).
             throw new RegistrationPendingException(
-                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your free trial will start once an administrator approves your account."
+                $pendingBizs->count() > 1
+                    ? 'Your restaurant registrations are pending SuperAdmin approval. Your free trial will start once an administrator approves each account.'
+                    : "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your free trial will start once an administrator approves your account."
             );
         }
 

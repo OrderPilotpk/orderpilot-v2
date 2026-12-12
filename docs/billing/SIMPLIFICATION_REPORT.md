@@ -138,3 +138,12 @@ Frozen scope: no new features or models after this update.
 6. Framework/dependency security remediation stays separate (PR #250).
 
 Local billing development is closed; next step is release acceptance once CI is available.
+
+
+---
+## Release-candidate freeze note
+
+- **Fixed:** the pending-approval notice now follows the restaurant under review. With several pending restaurants the login message names none; with one it names it (backend `AuthService`); the login page replaces the name with the restaurant whose terms are on screen and clears it on going back to the list (`PendingTermsCard` `onSelected`). Regression tests: `pendingNoticeSelectedRestaurant.test.tsx` (choose Alpha, back, choose Bravo) and `FreshConsentTest::test_the_login_notice_names_the_restaurant_only_when_one_is_waiting`.
+- **Account enumeration (signup duplicate email/phone) is a KNOWN, UNRESOLVED RISK.** The explicit duplicate-email and phone 422 is retained for now (existing contract and tests). The 10-per-minute per-IP throttle only slows enumeration; it is NOT complete protection (distributed IPs defeat it) and is not claimed as mitigation. To be handled in a separate authentication-security remediation (generic signup response plus verification-email flow, CAPTCHA/cost controls). Login, pending-terms, forgot/reset-password, resend and verify are uniform.
+- **Remaining browser compatibility, accessibility and native-print checks** are recorded in `docs/billing/RELEASE_UAT_CHECKLIST.md` (not executed).
+- **Billing development is frozen.** Release acceptance remains: (1) GitHub Actions billing restored; (2) final CI + all PostgreSQL concurrency suites on the exact release candidate (transition and consent race tests written, NOT RUN); (3) integrated compatibility of PRs #249, #250 and #251 (see below); (4) manual UAT; (5) explicit owner approval for merge/staging.

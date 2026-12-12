@@ -331,6 +331,20 @@ class FreshConsentTest extends TestCase
         return $b;
     }
 
+    public function test_the_login_notice_names_the_restaurant_only_when_one_is_waiting(): void
+    {
+        $first = $this->paygSignup('Notice Grill');
+        $this->verified('Notice Grill');
+        $one = $this->postJson('/api/v1/auth/login', $this->creds('Notice Grill'));
+        $this->assertStringContainsString("'Notice Grill'", (string) $one->json('error.message'));
+
+        $this->secondPendingBusiness('Notice Grill', 'Notice Grill Two');
+        $two = $this->postJson('/api/v1/auth/login', $this->creds('Notice Grill'));
+        $this->assertSame('REGISTRATION_PENDING', $two->json('error.code'));
+        $this->assertStringContainsString('pending SuperAdmin approval', (string) $two->json('error.message'));
+        $this->assertStringNotContainsString('Notice Grill', (string) $two->json('error.message'), 'with several waiting no single restaurant is named');
+    }
+
     public function test_two_pending_businesses_need_an_explicit_choice_listed_only_after_the_credentials_check_out(): void
     {
         $first = $this->paygSignup('Chain Grill');
