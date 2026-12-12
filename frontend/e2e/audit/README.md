@@ -18,3 +18,4 @@ They drop and recreate the sqlite immutability triggers on `subscription_periods
 
 ## Specs (run from `frontend/`)
 `npx playwright test -c e2e/audit/playwright.audit.config.ts` (product-wide screenshots, change-plan and cancel flow, SuperAdmin), `playwright.audit2.config.ts` (Premium, grace, mobile modal, keyboard/focus, contrast, overflow, multi-tab), `playwright.audit3.config.ts` (signup `?plan=`, SuperAdmin toast and deep link). Output goes to `docs/billing/audit-screenshots/`.
+`playwright.audit4.config.ts`: the marketing site pricing page (run it with `ORDERPILOT_API_BASE=http://127.0.0.1:8000/api/v1 NEXT_PUBLIC_APP_URL=http://localhost:5173` on port 3100; run from `frontend/`) lists the published packages and each opens sign-up with that package selected.
