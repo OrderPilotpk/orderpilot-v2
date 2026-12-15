@@ -72,6 +72,42 @@ class GatewayEventIngestionTest extends TestCase
         ]);
     }
 
+    public function test_the_restart_right_after_a_qr_scan_and_a_qr_timeout_are_not_shown_as_errors(): void
+    {
+        foreach ([515, 408] as $i => $code) {
+            WhatsAppConnection::where('business_id', $this->business->id)->update(['last_error' => null]);
+            $this->withHeader('X-Gateway-Secret', $this->secret)->postJson('/api/internal/v1/whatsapp/events', [
+                'event_id' => 'evt_reconnecting_normal_'.$i,
+                'event_type' => 'connection.reconnecting',
+                'session_id' => $this->business->id,
+                'occurred_at' => now()->toISOString(),
+                'payload' => ['statusCode' => $code],
+            ])->assertStatus(200);
+
+            $this->assertDatabaseHas('whatsapp_connections', ['business_id' => $this->business->id, 'status' => 'reconnecting', 'last_error' => null]);
+        }
+    }
+
+    public function test_typing_and_a_read_receipt_are_requested_from_the_gateway_for_a_qr_linked_chat(): void
+    {
+        \Illuminate\Support\Facades\Http::fake(['*/internal/sessions/*/typing' => \Illuminate\Support\Facades\Http::response(['data' => ['shown' => true]], 200)]);
+        $connection = WhatsAppConnection::where('business_id', $this->business->id)->firstOrFail();
+
+        $shown = app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class)->showTyping($connection, 'wamid_abc');
+
+        $this->assertTrue($shown);
+        \Illuminate\Support\Facades\Http::assertSent(fn ($request) => str_ends_with($request->url(), '/typing')
+            && $request['messageId'] === 'wamid_abc' && $request->hasHeader('X-Gateway-Secret'));
+    }
+
+    public function test_a_gateway_that_cannot_show_typing_never_breaks_the_reply(): void
+    {
+        \Illuminate\Support\Facades\Http::fake(['*/typing' => \Illuminate\Support\Facades\Http::response(['error' => 'down'], 500)]);
+        $connection = WhatsAppConnection::where('business_id', $this->business->id)->firstOrFail();
+
+        $this->assertFalse(app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class)->showTyping($connection, 'wamid_abc'));
+    }
+
     public function test_inbound_message_creates_customer_conversation_and_message(): void
     {
         $payload = [
