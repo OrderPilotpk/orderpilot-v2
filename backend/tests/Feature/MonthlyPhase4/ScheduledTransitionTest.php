@@ -187,7 +187,7 @@ class ScheduledTransitionTest extends TestCase
         config(['commercial_billing.monthly.notices_mode' => 'observe']);
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->enable();
         Event::fake([SubscriptionLifecycleEvent::class]);
@@ -217,7 +217,7 @@ class ScheduledTransitionTest extends TestCase
         config(['commercial_billing.monthly.notices_mode' => 'observe']);
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
 
@@ -232,7 +232,7 @@ class ScheduledTransitionTest extends TestCase
     {
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $order = $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $blocked = $row->fresh();
@@ -255,17 +255,17 @@ class ScheduledTransitionTest extends TestCase
     {
         [$b] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $this->refused('COMMERCIAL_MODEL_TRANSITION_VERSION_CONFLICT', fn () => $this->service->retry($row->id, $this->admin, null, 0));
     }
 
-    public function test_blocked_with_a_lapsed_subscription_explains_the_recovery_and_cancel_resumes_renewal_invoicing(): void
+    public function test_blocked_with_a_lapsed_subscription_explains_the_recovery_and_is_invoiced_once_not_suppressed(): void
     {
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
-        $this->advanceTo('2027-02-12 09:00:00');                                          // the paid period ended yesterday; no renewal invoice was generated
+        $this->advanceTo('2027-02-14 10:00:00');                                          // the paid period ended yesterday; no renewal invoice was generated  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $blocked = $row->fresh();
@@ -280,12 +280,15 @@ class ScheduledTransitionTest extends TestCase
         $this->assertTrue($actions['switch_now']['available']);
         $this->refused('COMMERCIAL_MODEL_RESCHEDULE_NOT_APPLICABLE', fn () => $this->service->reschedule($row->id, $this->admin, 'Try a later date', 'rk'));
 
-        $this->assertNull(app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0), 'still no invoice while blocked');
+        // Founder decision: a BLOCKED transition is not confirmed, so it no longer suppresses invoicing: the lapsed period is billed once.
+        $invoice = app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0);
+        $this->assertNotNull($invoice, 'a blocked transition does not suppress invoicing: the lapsed subscription is invoiced');
+        $this->assertSame('reactivation', $invoice->kind);
+        $this->assertNull(app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0), 'one open invoice: never a duplicate');
         $cancelled = $this->service->cancel($row->id, $this->admin, 'Keep the restaurant monthly');
         $this->assertSame(Transition::STATUS_CANCELLED, $cancelled->status);
-        $invoice = app(SubscriptionInvoiceService::class)->issueDue($sub->id, $this->t0);
-        $this->assertNotNull($invoice, 'after the cancel the lapsed subscription is invoiced again');
-        $this->assertSame('reactivation', $invoice->kind);
+        $this->assertSame('open', $invoice->fresh()->status, 'cancelling never voids an invoice that was issued');
+        $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
         $this->assertSame($cancelled->id, $this->service->cancel($row->id, $this->admin, 'Keep the restaurant monthly')->id, 'cancel is idempotent');
     }
 
@@ -294,7 +297,7 @@ class ScheduledTransitionTest extends TestCase
         [$b, $sub] = $this->monthlyWithPeriod($this->t0->addDays(1));
         $row = $this->schedule($b->id);
         $this->refused('COMMERCIAL_MODEL_TRANSITION_NOT_BLOCKED', fn () => $this->service->switchNow($b->id, 'payg', $this->admin, 'Switch now please', 'k0', null, 'payg_terms', $row->id));
-        $this->advanceTo('2027-02-12 09:00:00');
+        $this->advanceTo('2027-02-14 10:00:00');  // past the stale deadline (effective + 72 h grace): see the deferral tests
         $order = $this->makeOrder($b, ['status' => 'preparing']);
         $this->service->executeDue();
         $this->assertSame(Transition::STATUS_BLOCKED, $row->fresh()->status);

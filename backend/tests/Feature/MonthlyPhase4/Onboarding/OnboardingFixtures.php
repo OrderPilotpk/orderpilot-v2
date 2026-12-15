@@ -61,4 +61,15 @@ trait OnboardingFixtures
 
         return Business::where('name', $name)->firstOrFail();
     }
+
+    /** The owner of a pending business reviews and accepts the terms shown to them (what the customer does on the sign-in page). */
+    protected function ownerAcceptsUpdatedTerms(Business $business): void
+    {
+        $email = \App\Models\User::whereIn('id', \App\Models\BusinessMember::where('business_id', $business->id)->where('role', 'owner')->select('user_id'))->value('email');
+        \App\Models\User::where('email', $email)->update(['email_verified_at' => now()]);   // consent is only offered to a verified email
+        $creds = ['email' => $email, 'password' => 'Password123!'];
+        $view = $this->postJson('/api/v1/auth/pending-terms', $creds)->assertOk()->json('data');
+        $this->assertTrue($view['required']);
+        $this->postJson('/api/v1/auth/pending-terms/accept', $creds + ['fingerprint' => $view['fingerprint'], 'accept' => true])->assertOk();
+    }
 }

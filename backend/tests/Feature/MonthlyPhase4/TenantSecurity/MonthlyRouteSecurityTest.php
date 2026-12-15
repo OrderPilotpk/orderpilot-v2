@@ -43,6 +43,7 @@ class MonthlyRouteSecurityTest extends TestCase
         ['public', '#^public/subscription-plans$#', '#^GET$#', []],
         ['tenant_read', '#^billing/subscription(/|$)#', '#^GET$#', []],
         ['tenant_owner_mutation', '#^billing/subscription/notice-language$#', '#^PUT$#', ['gate' => false]],   // stores a language preference only; moves no money, so it is not servicing-gated
+        ['tenant_owner_mutation', '#^billing/subscription/model-transition(/|$)#', '#^(POST|DELETE)$#', ['gate' => false]], // gated by its own control `transitions_enabled` in ModelTransitionService (withdrawing is never gated); proven in OwnerTransitionApiTest
         ['tenant_owner_mutation', '#^billing/subscription(/|$)#', '#^(POST|PUT|PATCH|DELETE)$#', []],
         ['tenant_read', '#^subscription(/|$)#', '#^GET$#', []],   // legacy owner reads: tenant context + role, no mutation
         ['admin_read', '#^superadmin/(subscription-billing|billing-model|commercial-billing/subscription-plans)(/|$)#', '#^GET$#', []],

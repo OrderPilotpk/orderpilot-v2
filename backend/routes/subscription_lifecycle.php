@@ -37,10 +37,14 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Restaurant owner and manager: the monthly subscription read (state, plan snapshot, flags, AI usage).
     Route::middleware(['tenant', 'business.member', 'business.role:owner,manager'])->get('billing/subscription', [OwnerSubscriptionController::class, 'show']);
+    Route::middleware(['tenant', 'business.member', 'business.role:owner,manager'])->get('billing/subscription/plan-change/preview', [OwnerSubscriptionController::class, 'planChangePreview'])->middleware('throttle:60,1,owner-plan-change-preview');
 
     // Restaurant owner: stop (or resume) renewal. Always at the end of the paid period, never immediate, never a refund; refused while servicing is off.
     Route::middleware(['tenant', 'business.member', 'business.role:owner', EnsureSubscriptionServicingEnabled::class])->prefix('billing/subscription')->group(function () {
         Route::post('cancel', [OwnerSubscriptionController::class, 'cancel'])->middleware('throttle:10,1,owner-subscription-cancel');
         Route::post('uncancel', [OwnerSubscriptionController::class, 'uncancel'])->middleware('throttle:10,1,owner-subscription-uncancel');
+        // Self-service plan change: scheduled at the next renewal with the owner's recorded acceptance of the shown price; no SuperAdmin approval.
+        Route::post('plan-change', [OwnerSubscriptionController::class, 'changePlan'])->middleware('throttle:10,1,owner-plan-change');
+        Route::delete('plan-change', [OwnerSubscriptionController::class, 'cancelPlanChange'])->middleware('throttle:10,1,owner-plan-change-withdraw');
     });
 });

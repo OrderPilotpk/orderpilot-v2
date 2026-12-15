@@ -73,6 +73,15 @@ final class MonthlyBusinessApprovalService
             if (! is_string($versionId) || $versionId === '') {
                 throw ValidationException::withMessages(['plan_version_id' => ['Choose the plan version for this restaurant.']]);
             }
+
+            // Authoritative fresh-consent check, on the row just locked (propose and accept take the same lock): what this approval applies
+            // must be exactly what the customer accepted. The controller gate normally answers first; this makes the rule hold for any caller.
+            $reconsent = app(SignupTermsReconsentService::class);
+            $accepted = $reconsent->selection($business);
+            if ($accepted !== null && app(SignupPlanConsentService::class)->enabled()
+                && ($reconsent->pending($business) !== null || ($accepted['model'] ?? null) !== BusinessCommercialModel::MODEL_MONTHLY || (string) ($accepted['plan_version_id'] ?? '') !== $versionId)) {
+                throw new OnboardingException(SignupTermsReconsentService::REQUIRED, 'The customer has not accepted these terms yet. This restaurant cannot be approved until they do.', 409);
+            }
             $planChanged = $consent === null || (string) $consent->plan_version_id !== $versionId;
             $reason = trim((string) ($input['reason'] ?? ''));
             if ($planChanged) {
@@ -87,7 +96,7 @@ final class MonthlyBusinessApprovalService
                     throw ValidationException::withMessages($errors);
                 }
             }
-            $reconsent = $planChanged && filter_var($input['reconsent_required'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $reconsentRequired = $planChanged && filter_var($input['reconsent_required'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
             // The plan row is locked after the business (archive takes the catalogue and plan locks, never a business), so a plan archived
             // before this point is seen as archived and one archived after waits for this transaction.
@@ -111,12 +120,12 @@ final class MonthlyBusinessApprovalService
             $subscription = $this->enrollment->enroll($business->fresh(), $version, $actorId, $reason !== '' ? $reason : 'Monthly onboarding approval', 'onboarding', CarbonImmutable::instance($approvedAt));
 
             if ($consent !== null) {
-                $consent->forceFill(['confirmed_plan_version_id' => $version->id, 'reconsent_required' => $reconsent, 'confirmed_at' => $approvedAt])->save();
+                $consent->forceFill(['confirmed_plan_version_id' => $version->id, 'reconsent_required' => $reconsentRequired, 'confirmed_at' => $approvedAt])->save();
             }
 
             $this->audit->record((string) $business->id, 'business.approved_monthly', $business, 'user', $actorId, $reason !== '' ? $reason : null, null, ['approval_status' => 'pending'], [
                 'approval_status' => 'approved', 'commercial_model' => BusinessCommercialModel::MODEL_MONTHLY, 'plan_version_id' => $version->id, 'subscription_id' => $subscription->id,
-                'requested_plan_version_id' => $consent?->plan_version_id, 'plan_changed' => $planChanged, 'reconsent_required' => $reconsent,
+                'requested_plan_version_id' => $consent?->plan_version_id, 'plan_changed' => $planChanged, 'reconsent_required' => $reconsentRequired,
                 'trial_started_at' => $business->trial_started_at?->toIso8601String(), 'trial_ends_at' => $business->trial_ends_at?->toIso8601String(), 'trial_kept' => $trialKept,
             ]);
 

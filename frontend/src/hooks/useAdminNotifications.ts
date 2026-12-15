@@ -100,6 +100,8 @@ export function useAdminNotifications({ announce = false }: { announce?: boolean
   }, [announce, query.data, upgradeItems, navigate, queryClient]);
 
   return {
+    pendingSubscriptionPaymentCount: query.data?.pending_subscription_payments?.count ?? 0,
+    pendingSubscriptionPayments: query.data?.pending_subscription_payments?.items ?? [],
     pendingUpgradeRequestCount: query.data?.pending_upgrade_requests?.count ?? 0,
     pendingUpgradeRequests: upgradeItems,
     pendingWalletTopUpCount: query.data?.pending_wallet_topups?.count ?? 0,

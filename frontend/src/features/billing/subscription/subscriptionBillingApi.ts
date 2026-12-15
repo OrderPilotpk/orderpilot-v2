@@ -109,13 +109,50 @@ export interface UpgradeRequest {
 }
 export interface FeatureRecommendations { feature: string; label: string | null; description: string | null; plans: RecommendedPlan[]; pending_request: UpgradeRequest | null }
 
+/** The owner's request to change billing model, in both directions. Readiness, the plans offered and the terms to accept all come from Laravel. */
+export interface ModelTransitionNote { code: string; message: string }
+export interface OwnerModelTransition { id: string; status: 'scheduled' | 'blocked' | 'failed' | 'executed' | 'cancelled' | 'superseded'; to_model: string; effective_at: string | null; is_pending: boolean; withdrawable?: boolean }
+/** The published PAYG terms in force (what the owner accepts on the way to pay-as-you-go). */
+export interface OwnerPaygTerms { commission_percent: string; max_fee_minor: number | null; minimum_topup_minor: number; currency: string; terms_version: string }
+export interface OwnerModelTransitionState {
+  current_model: string | null;
+  /** The direction offered: 'payg' while on a monthly plan, 'monthly_subscription' while on pay-as-you-go. */
+  to_model?: 'payg' | 'monthly_subscription';
+  payg_terms_version?: string;
+  payg_terms?: OwnerPaygTerms | null;
+  /** PAYG -> monthly: the published public plans the owner may choose, and the version of the monthly pricing terms the consent is bound to. */
+  plans?: RecommendedPlan[];
+  pricing_terms_version?: string;
+  enabled: boolean;
+  effective_at: string | null;
+  readiness: { eligible: boolean; blockers: ModelTransitionNote[]; advisories: ModelTransitionNote[] } | null;
+  pending: OwnerModelTransition | null;
+}
+
 export const subscriptionBillingApi = {
+  getModelTransition: async (): Promise<OwnerModelTransitionState> => (await apiClient<Envelope<OwnerModelTransitionState>>('/billing/subscription/model-transition')).data,
+  requestModelTransition: async (idempotencyKey: string, paygTermsVersion: string): Promise<OwnerModelTransition> =>
+    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', { method: 'POST', body: JSON.stringify({ to_model: 'payg', consent: true, payg_terms_version: paygTermsVersion, idempotency_key: idempotencyKey }) })).data,
+  requestMonthlyTransition: async (idempotencyKey: string, plan: RecommendedPlan, pricingTermsVersion: string): Promise<OwnerModelTransition> =>
+    (await apiClient<Envelope<OwnerModelTransition>>('/billing/subscription/model-transition', {
+      method: 'POST',
+      body: JSON.stringify({ to_model: 'monthly_subscription', consent: true, plan_version_id: plan.plan_version_id, accepted_price_minor: plan.price.amount_minor, pricing_terms_version: pricingTermsVersion, idempotency_key: idempotencyKey }),
+    })).data,
+  withdrawModelTransition: async (id: string): Promise<OwnerModelTransition> =>
+    (await apiClient<Envelope<OwnerModelTransition>>(`/billing/subscription/model-transition/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
   getRecommendations: async (feature: string): Promise<FeatureRecommendations> =>
     (await apiClient<Envelope<FeatureRecommendations>>(`/billing/subscription/recommendations?feature=${encodeURIComponent(feature)}`)).data,
   requestUpgrade: async (feature: string, planVersionId: string, note?: string): Promise<UpgradeRequest> =>
     (await apiClient<Envelope<UpgradeRequest>>('/billing/subscription/upgrade-requests', { method: 'POST', body: JSON.stringify({ feature, plan_version_id: planVersionId, ...(note ? { note } : {}) }) })).data,
   withdrawUpgrade: async (id: string): Promise<UpgradeRequest> =>
     (await apiClient<Envelope<UpgradeRequest>>(`/billing/subscription/upgrade-requests/${encodeURIComponent(id)}`, { method: 'DELETE' })).data,
+  /** Self-service plan change: scheduled at the next renewal with the owner's acceptance of the shown price. No approval step. */
+  changePlan: async (planVersionId: string, acceptedPriceMinor: number): Promise<OwnerSubscriptionOverview> =>
+    (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/plan-change', { method: 'POST', body: JSON.stringify({ plan_version_id: planVersionId, accepted_price_minor: acceptedPriceMinor, consent: true }) })).data,
+  previewPlanChange: async (planVersionId: string): Promise<{ effective_start: string | null; price_delta_minor: number; direction: 'upgrade' | 'downgrade' | 'same_price' }> =>
+    (await apiClient<Envelope<{ effective_start: string | null; price_delta_minor: number; direction: 'upgrade' | 'downgrade' | 'same_price' }>>(`/billing/subscription/plan-change/preview?plan_version_id=${encodeURIComponent(planVersionId)}`)).data,
+  withdrawPlanChange: async (): Promise<OwnerSubscriptionOverview> =>
+    (await apiClient<Envelope<OwnerSubscriptionOverview>>('/billing/subscription/plan-change', { method: 'DELETE' })).data,
   getNoticeLanguage: async (): Promise<NoticeLanguageSetting> => (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language')).data,
   setNoticeLanguage: async (language: NoticeLanguage): Promise<NoticeLanguageSetting> =>
     (await apiClient<Envelope<NoticeLanguageSetting>>('/billing/subscription/notice-language', { method: 'PUT', body: JSON.stringify({ language }) })).data,
@@ -155,6 +192,22 @@ export function saveBlob(blob: Blob, filename: string): void {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Opens the browser's print dialog for a downloaded PDF through a hidden frame (the same document as the download, so print and PDF never differ). */
+export function printBlob(blob: Blob): void {
+  if (blob.type !== 'application/pdf') return;   // only ever print a PDF, never an error body
+  const url = URL.createObjectURL(blob);
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  const cleanup = () => { frame.remove(); URL.revokeObjectURL(url); };
+  frame.onload = () => {
+    try { frame.contentWindow?.focus(); frame.contentWindow?.print(); } catch { window.open(url, '_blank', 'noopener'); return; }
+    window.setTimeout(cleanup, 60_000);
+  };
+  frame.src = url;
+  document.body.appendChild(frame);
 }
 
 const PAYMENT_ERRORS: Record<string, string> = {

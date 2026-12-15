@@ -22,7 +22,7 @@ if (config('database.default') !== 'pgsql' || config('database.connections.pgsql
 [$script, $encoded, $barrier, $expected] = array_pad($argv, 4, null);
 $payload = json_decode(base64_decode((string) $encoded), true, 512, JSON_THROW_ON_ERROR);
 config([
-    'commercial_billing.monthly.servicing_enabled' => true, 'commercial_billing.monthly.plan_publication_enabled' => true,
+    'commercial_billing.monthly.servicing_enabled' => true, 'commercial_billing.monthly.plan_publication_enabled' => true, 'commercial_billing.subscription.upgrade_requests_enabled' => true,
     'security.superadmin.two_factor_required' => false, 'cache.default' => 'array',
 ]);
 

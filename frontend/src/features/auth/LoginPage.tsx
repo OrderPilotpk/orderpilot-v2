@@ -9,6 +9,7 @@ import { Input } from '../../components/ui/input';
 import { PasswordInput } from '../../components/ui/password-input';
 import { AuthField, AuthNotice, AuthShell, authLinkClass } from './AuthShell';
 import { authApi } from '../../api/auth.api';
+import { PendingTermsCard } from './PendingTermsCard';
 import { useWorkspaceStore } from '../../store/workspace.store';
 
 export function LoginPage() {
@@ -22,6 +23,9 @@ export function LoginPage() {
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [verifying, setVerifying] = useState(false);
+  // A restaurant still waiting for approval: the typed credentials (memory only) let the owner review updated terms, if there are any.
+  const [selectedRestaurant, setSelectedRestaurant] = useState<string | null>(null);
+  const [pendingCreds, setPendingCreds] = useState<{ email: string; password: string } | null>(null);
 
   const {
     register,
@@ -40,6 +44,8 @@ export function LoginPage() {
   const onSubmit = async (data: LoginFormData) => {
 
     setApiError(null);
+    setPendingCreds(null);
+    setSelectedRestaurant(null);
     try {
       const first = await authApi.login(data.email.trim(), data.password, Boolean(data.rememberMe));
       if (first.twoFactorRequired) {
@@ -48,6 +54,7 @@ export function LoginPage() {
       }
       completeSignIn(first);
     } catch (err: any) {
+      if (err?.code === 'REGISTRATION_PENDING') setPendingCreds({ email: data.email.trim(), password: data.password });
       setApiError(err.message || 'Login failed. Please check your credentials.');
     }
   };
@@ -114,6 +121,10 @@ export function LoginPage() {
     }
   };
 
+  // While the owner reviews one restaurant's terms, the notice names that restaurant, never another.
+  const noticeText = apiError && selectedRestaurant && apiError.includes('pending SuperAdmin approval')
+    ? `Your account registration for '${selectedRestaurant}' is pending SuperAdmin approval. Your free trial will start once an administrator approves your account.`
+    : apiError;
   const noticeTone = !apiError
     ? null
     : isVerificationError
@@ -135,7 +146,7 @@ export function LoginPage() {
     >
       {apiError && noticeTone && (
         <AuthNotice tone={noticeTone} testId="login-notice">
-          <p>{apiError}</p>
+          <p data-testid="login-notice-text">{noticeText}</p>
           {isVerificationError && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
               <button
@@ -153,6 +164,8 @@ export function LoginPage() {
           )}
         </AuthNotice>
       )}
+
+      {pendingCreds && <PendingTermsCard email={pendingCreds.email} password={pendingCreds.password} onSelected={setSelectedRestaurant} />}
 
       {challenge && (
         <form onSubmit={onSubmitCode} className="space-y-4" aria-label="Two-factor sign-in">

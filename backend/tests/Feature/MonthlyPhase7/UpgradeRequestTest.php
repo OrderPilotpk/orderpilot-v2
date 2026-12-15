@@ -22,7 +22,7 @@ class UpgradeRequestTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.monthly.plan_publication_enabled' => true, 'commercial_billing.monthly.servicing_enabled' => true]);
+        config(['commercial_billing.monthly.plan_publication_enabled' => true, 'commercial_billing.monthly.servicing_enabled' => true, 'commercial_billing.subscription.upgrade_requests_enabled' => true]);
     }
 
     /** A published plan as the public API sees it: its current version is the published one. */

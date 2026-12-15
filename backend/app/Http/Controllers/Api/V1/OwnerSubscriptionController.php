@@ -43,6 +43,97 @@ class OwnerSubscriptionController extends Controller
         return $this->change($request, 'uncancel');
     }
 
+    /**
+     * The owner moves to another published plan. No SuperAdmin approval: the change is scheduled for the first renewal boundary (never
+     * immediate, no proration, no refund), the owner's acceptance of the exact price shown is the recorded consent, and the existing
+     * scheduling rules still refuse anything that would replace an issued invoice or a paid period.
+     */
+    public function changePlan(Request $request): JsonResponse
+    {
+        $data = $request->validate(['plan_version_id' => ['required', 'uuid'], 'accepted_price_minor' => ['required', 'integer', 'min:0'], 'consent' => ['required', 'accepted']]);
+        $business = CurrentBusinessResolver::get();
+        $subscription = $this->modes->isMonthly((string) $business->id) ? $this->reader->subscriptionFor($business) : null;
+        if ($subscription === null) {
+            return ApiResponse::error('NO_SUBSCRIPTION', 'This restaurant has no monthly subscription.', 404);
+        }
+        $offered = $this->offeredPlan($subscription, (string) $data['plan_version_id']);
+        if ($offered === null) {
+            return ApiResponse::error('PLAN_VERSION_NOT_AVAILABLE', 'That plan is no longer available. Review the plans and choose again.', 422);
+        }
+        if ((int) $offered['price']['amount_minor'] !== (int) $data['accepted_price_minor']) {
+            return ApiResponse::error('SUBSCRIPTION_TERMS_CHANGED', 'The price of this plan is not the one you accepted. Review the plans and choose again.', 409);
+        }
+        $target = SubscriptionPlanVersion::query()->findOrFail($data['plan_version_id']);
+        $actor = (string) $request->user()->id;
+        $key = trim((string) $request->header('Idempotency-Key', '')) ?: null;
+        try {
+            $preview = $this->control->planChangePreview($subscription, (string) $target->id, null, true);
+            if ($preview['suggested_effective_start'] === null) {
+                return ApiResponse::error('PLAN_CHANGE_NO_RENEWAL_BOUNDARY', 'There is no renewal to start the new plan at yet.', 409);
+            }
+            $this->control->schedulePlanChange(
+                (string) $business->id, (string) $target->id, \Carbon\CarbonImmutable::parse($preview['suggested_effective_start']), (int) $preview['price_delta_minor'],
+                'Plan change chosen by the restaurant owner', $actor, (int) $subscription->lock_version, 'owner-self-service:'.$actor.':'.$target->id.':'.(int) $data['accepted_price_minor'].(string) $target->currency, $key,
+            );
+        } catch (SubscriptionException $e) {
+            if ($e->errorCode === 'PLAN_CHANGE_TOO_EARLY') {
+                return ApiResponse::error($e->errorCode, 'Your next invoice has already been issued, so the plan cannot change from it. Pay it, then choose the new plan again; it will start at the following renewal.', 409, $e->details);
+            }
+
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+        // A request made under the old approval flow is superseded by the owner's own, confirmed choice (kept as history, never approved by it).
+        \App\Models\SubscriptionUpgradeRequest::query()->where('business_id', $business->id)->where('status', \App\Models\SubscriptionUpgradeRequest::PENDING)
+            ->update(['status' => \App\Models\SubscriptionUpgradeRequest::WITHDRAWN, 'resolved_at' => now(), 'resolution_note' => 'Superseded by a self-service plan change']);
+
+        return $this->show();
+    }
+
+    /** What choosing a plan would do, before the owner confirms: the actual date it starts and the price difference. Changes nothing. */
+    public function planChangePreview(Request $request): JsonResponse
+    {
+        $data = $request->validate(['plan_version_id' => ['required', 'uuid']]);
+        $business = CurrentBusinessResolver::get();
+        $subscription = $this->modes->isMonthly((string) $business->id) ? $this->reader->subscriptionFor($business) : null;
+        if ($subscription === null) {
+            return ApiResponse::error('NO_SUBSCRIPTION', 'This restaurant has no monthly subscription.', 404);
+        }
+        if ($this->offeredPlan($subscription, (string) $data['plan_version_id']) === null) {
+            return ApiResponse::error('PLAN_VERSION_NOT_AVAILABLE', 'That plan is no longer available. Review the plans and choose again.', 422);
+        }
+        try {
+            $preview = $this->control->planChangePreview($subscription, (string) $data['plan_version_id'], null, true);
+        } catch (SubscriptionException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+
+        return ApiResponse::success(['effective_start' => $preview['suggested_effective_start'], 'price_delta_minor' => $preview['price_delta_minor'], 'direction' => $preview['direction']]);
+    }
+
+    /** Only what the Change plan window offers: published, public, the plan's current version. A private or bespoke plan is never self-service. */
+    private function offeredPlan(\App\Models\BusinessSubscription $subscription, string $versionId): ?array
+    {
+        return collect(app(\App\Domain\CommercialBilling\Subscriptions\Upgrades\UpgradeRecommendations::class)->forFeature(\App\Domain\CommercialBilling\Subscriptions\Upgrades\UpgradeRecommendations::ANY, $this->reader->statusOf($subscription)->entitledVersionId))
+            ->firstWhere('plan_version_id', $versionId);
+    }
+
+    /** The owner withdraws a scheduled change while no invoice carries the new plan yet. */
+    public function cancelPlanChange(Request $request): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $subscription = $this->modes->isMonthly((string) $business->id) ? $this->reader->subscriptionFor($business) : null;
+        if ($subscription === null) {
+            return ApiResponse::error('NO_SUBSCRIPTION', 'This restaurant has no monthly subscription.', 404);
+        }
+        try {
+            $this->control->cancelPlanChange((string) $business->id, 'Plan change withdrawn by the restaurant owner', (string) $request->user()->id, (int) $subscription->lock_version, trim((string) $request->header('Idempotency-Key', '')) ?: null);
+        } catch (SubscriptionException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+
+        return $this->show();
+    }
+
     private function change(Request $request, string $what): JsonResponse
     {
         $business = CurrentBusinessResolver::get();

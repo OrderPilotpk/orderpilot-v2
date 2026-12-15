@@ -40,7 +40,7 @@ class PostgresMonthlyLifecycleRaceTest extends TestCase
     }
 
     /** @return list<array<string, mixed>> one decoded result per job, in order */
-    private function workers(array $jobs): array
+    private function workers(array $jobs, bool $tolerateDbDeadlock = false): array
     {
         $barrier = 'life-'.str_replace('-', '', (string) Str::uuid());
         $processes = [];
@@ -63,6 +63,11 @@ class PostgresMonthlyLifecycleRaceTest extends TestCase
         DB::table('plan_worker_barriers')->where('barrier', $barrier)->delete();
         foreach ($results as $r) {
             $this->assertTrue($r['ok'] ?? false, 'a worker failed: '.json_encode($r));
+            // Application-service races must never deadlock. Only the intentional raw-insert test may opt in, and only
+            // for a database-level 40P01 (PostgreSQL may pick a deadlock victim between two exclusion-constraint checks).
+            if ($tolerateDbDeadlock && ($r['db_refused'] ?? null) === '40P01') {
+                continue;
+            }
             $this->assertStringNotContainsString('deadlock', json_encode($r), 'a deadlock was detected: '.json_encode($r));
         }
 
@@ -171,10 +176,29 @@ class PostgresMonthlyLifecycleRaceTest extends TestCase
     {
         $sub = $this->fresh();
         $start = CarbonImmutable::now()->addDays(20);
-        $results = $this->workers([
+        $jobs = [
             ['action' => 'raw_period', 'business_id' => $sub->business_id, 'subscription_id' => $sub->id, 'version_id' => $sub->plan_version_id, 'starts_at' => $start->toDateTimeString(), 'ends_at' => $start->addDays(30)->toDateTimeString()],
             ['action' => 'raw_period', 'business_id' => $sub->business_id, 'subscription_id' => $sub->id, 'version_id' => $sub->plan_version_id, 'starts_at' => $start->addDays(5)->toDateTimeString(), 'ends_at' => $start->addDays(35)->toDateTimeString()],
-        ]);
+        ];
+        $results = $this->workers($jobs, tolerateDbDeadlock: true);
+
+        // Two overlapping inserts race on the exclusion constraint. PostgreSQL either refuses the loser with 23P01, or
+        // picks it as a deadlock victim (40P01). Nothing else is acceptable.
+        $rejected = [];
+        foreach ($results as $i => $r) {
+            if (isset($r['result']['inserted'])) {
+                continue;
+            }
+            $this->assertContains($r['db_refused'] ?? null, ['23P01', '40P01'], 'unexpected outcome for an overlapping insert: '.json_encode($r));
+            $rejected[] = $i;
+        }
+        $this->assertCount(1, $rejected, 'exactly one of two overlapping inserts was rejected');
+
+        // A deadlock victim was not refused by the constraint yet. Retried alone, in a clean transaction, it must be.
+        if (($results[$rejected[0]]['db_refused'] ?? null) === '40P01') {
+            $retry = $this->workers([$jobs[$rejected[0]]]);
+            $this->assertSame('23P01', $retry[0]['db_refused'] ?? null, 'the retried overlapping insert must hit the exclusion constraint: '.json_encode($retry[0]));
+        }
 
         $this->assertSame(1, count(array_filter($results, fn ($r) => isset($r['result']['inserted']))), 'exactly one of two overlapping inserts committed');
         $this->assertCount(1, $this->livePeriods($sub));

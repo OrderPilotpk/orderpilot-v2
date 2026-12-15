@@ -4,6 +4,8 @@ import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { WalletBillingSettings } from './WalletBillingSettings';
 import { MonthlyBilling } from '../../billing/subscription/MonthlyBilling';
+import { ModelTransitionCard } from '../../billing/subscription/ModelTransitionCard';
+import { useWorkspaceStore } from '../../../store/workspace.store';
 
 /**
  * Shows the wallet for a restaurant whose verified billing mode is prepaid (pay-as-you-go), which is every restaurant now: weekly
@@ -12,6 +14,9 @@ import { MonthlyBilling } from '../../billing/subscription/MonthlyBilling';
  */
 export function BillingModeSwitch() {
   const { access, refresh } = useAccessStatus();
+  const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
+  const timezone = useWorkspaceStore((s) => s.currentWorkspace.timezone) || 'Asia/Karachi';
+  const isOwner = String(useWorkspaceStore((s) => s.currentUser?.role) || '').toLowerCase() === 'owner';
   const [retrying, setRetrying] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -54,5 +59,11 @@ export function BillingModeSwitch() {
     );
   }
 
-  return <WalletBillingSettings />;
+  // A pay-as-you-go owner can also choose a monthly plan (the card shows itself only when the server offers it).
+  return (
+    <div className="space-y-4">
+      <WalletBillingSettings />
+      {isOwner && <ModelTransitionCard workspaceId={workspaceId} timezone={timezone} />}
+    </div>
+  );
 }

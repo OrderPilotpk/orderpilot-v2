@@ -381,6 +381,10 @@ export function PublicOnlyGuard({ children }: { children: React.ReactElement }) 
     if (currentUser?.is_superadmin && !isImpersonating) {
       return <Navigate to="/admin" replace />;
     }
+    // A pricing link (?plan= or ?model=) followed by someone who is already signed in goes to Billing (Change plan), never to a second sign-up.
+    if (typeof window !== 'undefined' && window.location.pathname === '/signup' && /[?&](plan|model)=/.test(window.location.search)) {
+      return <Navigate to="/billing" replace />;
+    }
     return <Navigate to="/dashboard" replace />;
   }
   return children;
