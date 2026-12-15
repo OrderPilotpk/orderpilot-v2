@@ -126,6 +126,21 @@ app.post('/internal/sessions/:sessionId/messages', async (req: Request, res: Res
   }
 });
 
+// Mark an inbound message as read and show "typing..." to that customer (best effort, never an error for the caller)
+app.post('/internal/sessions/:sessionId/typing', async (req: Request, res: Response) => {
+  const { sessionId } = req.params;
+  const { messageId } = req.body || {};
+  if (!messageId || typeof messageId !== 'string') {
+    return res.status(400).json({ error: 'messageId is required' });
+  }
+  try {
+    const shown = await sessionManager.showTyping(sessionId, messageId);
+    res.json({ data: { shown } });
+  } catch (err: any) {
+    res.json({ data: { shown: false } });
+  }
+});
+
 // Get Profile Picture
 app.get('/internal/sessions/:sessionId/profile-picture', async (req: Request, res: Response) => {
   const { sessionId } = req.params;
