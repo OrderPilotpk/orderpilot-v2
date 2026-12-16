@@ -15,6 +15,7 @@ import {
   Tag,
   ChefHat,
   QrCode,
+  Globe,
 } from 'lucide-react';
 import type { NavItemConfig, VerticalConfig } from '../../verticals/types';
 
@@ -35,13 +36,15 @@ export const navIconMap: Record<string, any> = {
   Package,
   Tag,
   QrCode,
+  Globe,
 };
 
 export const FALLBACK_PAGE_TITLES: Record<string, string> = {
   '/orders': 'Orders',
   '/kitchen': 'Kitchen',
   '/menu': 'Menu',
-  '/tables': 'Table Ordering',
+  '/tables': 'Table & QR',
+  '/website': 'Website',
   '/products': 'Products',
   '/bookings': 'Bookings',
   '/appointments': 'Appointments',

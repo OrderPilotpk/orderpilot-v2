@@ -28,6 +28,8 @@ import { useFocusReturn } from "@/lib/focus"
 import { onlineOrderingPausedMessage, type OnlineOrdering } from "@/lib/onlineOrdering"
 import type { StorefrontDeliveryZone } from "@/lib/api"
 import { suggestForCart } from "./mealSuggestions"
+import { AnnouncementBar } from "./announcement-bar"
+import defaultBanner from "@/assets/default-banner.svg"
 import { SCROLL_SPY_CLICK_LOCK_MS, SCROLL_SPY_TOLERANCE, barScrollLeftFor, pickActiveCategory } from "./categoryScrollSpy"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
@@ -109,6 +111,10 @@ type CustomerCartItem = {
 
 type CustomerMenuPageProps = {
   restaurant: RestaurantSummary
+  /** Slider banner addresses (the owner's choice); empty shows the default picture. */
+  banners?: string[]
+  /** The announcement bar; null or empty text shows none. */
+  announcement?: { text: string } | null
   categories: MenuCategory[]
   products: MenuProduct[]
   deals: MenuDeal[]
@@ -190,25 +196,25 @@ function ProductRow({
           type="button"
         >
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="text-base font-semibold leading-6 text-ink">{product.name}</h3>
+            <h3 className="text-base font-semibold leading-6 text-ink max-lg:text-lg max-lg:font-medium">{product.name}</h3>
             {product.badge ? <Badge tone="accent">{product.badge}</Badge> : null}
           </span>
           {product.description ? <span className="mt-0.5 line-clamp-2 block text-sm text-ink-muted">{product.description}</span> : null}
         </button>
         {product.variations?.length ? <p className="mt-1 text-sm text-ink-muted">{product.variations.join(" · ")}</p> : null}
-        <p className="mt-1.5 text-base font-bold tabular-nums text-ink">
+        <p className="mt-1.5 text-base font-bold tabular-nums text-ink max-lg:font-medium">
           {product.variations?.length ? <span className="font-normal text-ink-muted">from </span> : null}
           {formatMoney(product.price, currencyLabel)}
         </p>
       </div>
-      <div className={cn("relative shrink-0 lg:min-h-32 lg:w-40 lg:p-0", hasPhoto ? "pb-5 pr-2" : "lg:bg-counter")}>
-        {hasPhoto ? <DishImage alt={product.name} className="size-24 rounded-surface object-cover lg:absolute lg:inset-0 lg:size-full lg:rounded-none" src={product.imageUrl} /> : null}
+      <div className={cn("relative shrink-0 lg:min-h-32 lg:w-40 lg:p-0", hasPhoto ? "max-lg:w-36 lg:pb-5 lg:pr-2" : "lg:bg-counter")}>
+        {hasPhoto ? <DishImage alt={product.name} className="h-32 w-36 rounded-surface object-cover lg:absolute lg:inset-0 lg:h-full lg:w-full lg:rounded-none" src={product.imageUrl} /> : null}
         {/* The add button sits on the photo's corner (or alone when there is no photo). With dishes already in the cart it shows how many. */}
         {/* With the dish in the cart this is one pill: [trash or minus] [how many] [plus]. */}
         <div
           className={cn(
             "inline-flex h-11 items-center rounded-full border border-line-strong bg-paper text-ink shadow-raised",
-            hasPhoto && "absolute bottom-0 right-0",
+            hasPhoto && "absolute bottom-2 right-2 lg:bottom-0 lg:right-0",
             "lg:absolute lg:bottom-3 lg:right-3",
           )}
         >
@@ -430,16 +436,22 @@ function CartSummary({
   )
 }
 
+/** At most this many banners slide; each stays for this long. */
+const MAX_BANNERS = 5
+const BANNER_INTERVAL_MS = 5000
+
 /**
- * The wide banner at the top: the restaurant's cover and the photos of its dishes, sliding one after another. It stops
- * while a finger or the pointer is on it, and does not move at all for people who asked their device for less motion.
+ * The wide banner at the top: the restaurant's own banners, sliding one after another, or one default picture when it has
+ * none (or none of them loads). It stops while a finger or the pointer is on it, and does not move at all for people who
+ * asked their device for less motion.
  */
-function CoverCarousel({ slides: allSlides }: { slides: string[] }) {
+function CoverCarousel({ banners }: { banners: string[] }) {
   const [index, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   // A photo that fails to load is dropped, so the browser's broken-image icon never shows; with none left the tinted band stays.
   const [failed, setFailed] = useState<string[]>([])
-  const slides = allSlides.filter((url) => !failed.includes(url))
+  const own = banners.filter((url) => !failed.includes(url))
+  const slides = own.length ? own : [defaultBanner].filter((url) => !failed.includes(url))
   const count = slides.length
   const current = count ? index % count : 0
 
@@ -447,7 +459,7 @@ function CoverCarousel({ slides: allSlides }: { slides: string[] }) {
     if (count < 2 || paused) return
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
     if (reduced) return
-    const timer = window.setInterval(() => setIndex((value) => value + 1), 4500)
+    const timer = window.setInterval(() => setIndex((value) => value + 1), BANNER_INTERVAL_MS)
 
     return () => window.clearInterval(timer)
   }, [count, paused])
@@ -560,6 +572,8 @@ function OrderTypeSwitch({
 
 export function CustomerMenuPage({
   restaurant,
+  banners,
+  announcement,
   categories,
   products,
   deals,
@@ -872,12 +886,12 @@ export function CustomerMenuPage({
   }
 
   const coverUrl = restaurant.heroImageUrl && restaurant.heroImageUrl !== restaurant.imageUrl ? restaurant.heroImageUrl : null
-  // The banner slides: the restaurant's own cover first, then the photos of its dishes.
-  const coverSlides = useMemo(() => {
-    const photos = products.map((product) => product.imageUrl?.trim() ?? "").filter(Boolean)
-
-    return [...new Set([...(coverUrl ? [coverUrl] : []), ...photos])].slice(0, 6)
-  }, [coverUrl, products])
+  // The banners are what the owner chose in the dashboard (the server already puts the old cover in when there are none).
+  // A server that sends no list at all still shows the restaurant's cover; with neither, the carousel shows its default picture.
+  const coverSlides = useMemo(
+    () => [...new Set((banners ?? (coverUrl ? [coverUrl] : [])).map((url) => url.trim()).filter(Boolean))].slice(0, MAX_BANNERS),
+    [banners, coverUrl],
+  )
   const deliveryOn = restaurant.deliveryEnabled ?? true
   const pickupOn = restaurant.takeawayEnabled ?? true
   const dineInActive = Boolean(isDineIn) || fulfillmentMode === "dine_in"
@@ -907,6 +921,7 @@ export function CustomerMenuPage({
 
   return (
     <div className={cn("animate-page-in min-h-svh bg-counter pb-24 text-ink lg:pb-0", className)}>
+      {announcement?.text ? <AnnouncementBar text={announcement.text} /> : null}
       <main className="mx-auto w-full max-w-[1200px] px-4 pb-6 pt-4 lg:pt-6">
         {orderingClosed ? (
           <div className="mb-4" data-testid={pausedMessage ? "online-ordering-paused" : undefined}>
@@ -950,7 +965,7 @@ export function CustomerMenuPage({
 
         <header className="mb-6" data-testid="menu-header">
           {/* A wide rounded cover photo when the restaurant has one; otherwise a plain tinted band, so the page still has a top. */}
-          <CoverCarousel slides={coverSlides} />
+          <CoverCarousel banners={coverSlides} />
           <div className="mt-4">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="text-3xl font-bold tracking-tight text-ink lg:text-4xl">{restaurant.name}</h1>
@@ -1167,9 +1182,9 @@ export function CustomerMenuPage({
             ) : null}
 
             {visibleCategories.length ? (
-              <div className="space-y-8">
+              <div className="space-y-8 max-lg:space-y-0">
                 {visibleCategories.map(({ category, products: categoryProducts }) => (
-                  <section className="scroll-mt-40" id={`menu-category-${category.id}`} key={category.id}>
+                  <section className="scroll-mt-40 max-lg:-mx-4 max-lg:border-t-8 max-lg:border-line/40 max-lg:px-4 max-lg:pb-2 max-lg:pt-5 max-lg:first:border-t-0 max-lg:first:pt-1" id={`menu-category-${category.id}`} key={category.id}>
                     <h2 className="mb-1 text-2xl font-bold tracking-tight text-ink">{category.name}</h2>
                     <ul className="divide-y divide-line lg:grid lg:grid-cols-2 lg:gap-4 lg:divide-y-0">
                       {categoryProducts.map((product) => (

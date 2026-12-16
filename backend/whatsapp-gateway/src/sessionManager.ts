@@ -5,6 +5,8 @@ import makeWASocket, {
   Browsers,
   proto,
   downloadMediaMessage,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import fs from 'fs';
@@ -14,6 +16,35 @@ import { logger } from './logger';
 import { WebhookDispatcher } from './webhook';
 import { resolveIncomingJidInfo, normalizeOutboundTarget, isDirectPersonJid, validateSessionId } from './jidUtils';
 import { MessageStatusTracker } from './messageStatusTracker';
+
+const WA_WEB_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+async function resolveWaVersion(sessionId: string): Promise<[number, number, number] | undefined> {
+  try {
+    const live = await fetchLatestWaWebVersion({ headers: WA_WEB_HEADERS, timeout: 8000 });
+    if (live.isLatest) {
+      logger.info({ sessionId, version: live.version.join('.'), source: 'web.whatsapp.com' }, 'Using the live WhatsApp Web version');
+      return live.version as [number, number, number];
+    }
+  } catch (e: any) {
+    logger.warn({ sessionId, err: e?.message }, 'Could not read the live WhatsApp Web version');
+  }
+  try {
+    const repo = await fetchLatestBaileysVersion({ timeout: 8000 });
+    if (repo.isLatest) {
+      logger.info({ sessionId, version: repo.version.join('.'), source: 'baileys-repository' }, 'Using the version from the Baileys repository');
+      return repo.version as [number, number, number];
+    }
+  } catch (e: any) {
+    logger.warn({ sessionId, err: e?.message }, 'Could not read the Baileys repository version');
+  }
+  logger.warn({ sessionId }, 'Using the built-in WhatsApp Web version (it may be out of date)');
+  return undefined;
+}
 
 export type SessionStatus =
   | 'disconnected'
@@ -48,6 +79,9 @@ export class SessionManager {
   private statusTracker = new MessageStatusTracker();
   private sessionQueues = new Map<string, Promise<void>>();
   private presences = new Map<string, { presence: string; lastSeen?: number | null; updatedAt?: number }>();
+  /** The keys of recent inbound messages (sessionId:messageId), so a read receipt and "typing..." can be sent for them. Bounded. */
+  private inboundKeys = new Map<string, proto.IMessageKey>();
+  private static readonly INBOUND_KEYS_MAX = 500;
 
   constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
     this.sessionsDir = path.resolve(sessionsDir);
@@ -107,7 +141,15 @@ export class SessionManager {
 
     logger.info({ sessionId }, 'Starting Baileys socket');
 
+    // WhatsApp refuses connections from an out-of-date client version (it closes with 405 and the QR never appears). Order of trust:
+    // 1. the live WhatsApp Web version (fetchLatestWaWebVersion reads it from web.whatsapp.com);
+    // 2. the version in Baileys' own repository (fetchLatestBaileysVersion: it only reads a constant that is bumped weekly, so it
+    //    can lag behind WhatsApp; see Baileys issue #2943);
+    // 3. the library's built-in version, exactly as before.
+    const waVersion = await resolveWaVersion(sessionId);
+
     const socket = makeWASocket({
+      ...(waVersion ? { version: waVersion } : {}),
       auth: state,
       printQRInTerminal: false,
       logger: pinoLoggerShim,
@@ -166,6 +208,7 @@ export class SessionManager {
           sessionRecord.status = 'reconnecting';
           await this.safeDispatch('connection.reconnecting', sessionId, {
             statusCode,
+            reason: (lastDisconnect?.error as Error | undefined)?.message?.slice(0, 160) ?? null,
           });
           // Auto reconnect after short delay
           setTimeout(() => {
@@ -229,6 +272,13 @@ export class SessionManager {
         }
 
         const messageId = msg.key.id;
+        if (messageId) {
+          this.inboundKeys.set(`${sessionId}:${messageId}`, msg.key);
+          if (this.inboundKeys.size > SessionManager.INBOUND_KEYS_MAX) {
+            const oldest = this.inboundKeys.keys().next().value;
+            if (oldest !== undefined) this.inboundKeys.delete(oldest);
+          }
+        }
         const realMessage =
           msg.message?.ephemeralMessage?.message ||
           msg.message?.viewOnceMessage?.message ||
@@ -582,6 +632,28 @@ export class SessionManager {
       } catch (err: any) {
         logger.warn({ sessionId, err: err?.message }, 'Failed to delete session directory');
       }
+    }
+  }
+
+  /**
+   * Marks an inbound message as read (the customer sees the blue ticks) and shows "typing..." to them while the bot works.
+   * Best effort: returns false (never throws) when the session is not connected or the message is not known any more. Sending the
+   * reply clears "typing..." on the customer's phone by itself.
+   */
+  async showTyping(sessionId: string, messageId: string): Promise<boolean> {
+    validateSessionId(sessionId, this.sessionsDir);
+    const s = this.sessions.get(sessionId);
+    const key = this.inboundKeys.get(`${sessionId}:${messageId}`);
+    if (!s || s.status !== 'connected' || !key?.remoteJid) {
+      return false;
+    }
+    try {
+      await s.socket.readMessages([key]);
+      await s.socket.sendPresenceUpdate('composing', key.remoteJid);
+      return true;
+    } catch (err: any) {
+      logger.warn({ sessionId, messageId, err: err?.message }, 'Could not mark as read / show typing');
+      return false;
     }
   }
 

@@ -73,3 +73,10 @@ export default defineConfig([
 ])
 
 ```
+
+## Website-tab preview
+
+The dashboard's Website tab shows this storefront in a frame (`?preview=1`) and sends it unsaved edits with `postMessage`.
+Set `VITE_PREVIEW_ALLOWED_ORIGINS` to the dashboard's exact origin(s), comma-separated (for example `https://app.orderpilot.pk`).
+Outside dev, preview mode accepts nothing until it is set. In preview mode orders, WhatsApp and phone links are switched off.
+No `X-Frame-Options` or `frame-ancestors` header is set anywhere in this repo, so the storefront can already be framed.

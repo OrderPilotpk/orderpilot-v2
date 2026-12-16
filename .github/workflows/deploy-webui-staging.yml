@@ -78,6 +78,8 @@ jobs:
         working-directory: webui
         env:
           VITE_API_URL: ${{ vars.STAGING_WEBUI_API_URL }}
+          # The dashboard origin(s) allowed to drive the Website-tab live preview, comma-separated (e.g. https://app.example.com).
+          VITE_PREVIEW_ALLOWED_ORIGINS: ${{ vars.STAGING_PREVIEW_ALLOWED_ORIGINS }}
         run: npm run build
 
       - name: Validate Built WebUI Output

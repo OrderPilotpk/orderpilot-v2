@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 
 import { CustomerMenuPage, type CustomerCartItem } from "../features/storefront/customer-menu-page"
+import defaultBanner from "../assets/default-banner.svg"
 
 afterEach(cleanup)
 
@@ -38,30 +39,31 @@ describe("Menu header: how the customer wants the order, chosen once at the top"
     expect(screen.queryByRole("group", { name: "How you want your order" })).toBeNull()
   })
 
-  it("drops a cover photo that fails to load instead of showing the browser's broken-image icon, and keeps the tinted band when none loads", () => {
+  it("drops a cover photo that fails to load instead of showing the browser's broken-image icon, falling back to the default banner and then to the tinted band", () => {
     const { container } = render(
       <CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={products.map((p, i) => ({ ...p, imageUrl: `https://img.example/${i}.jpg` }))} restaurant={{ ...restaurant, heroImageUrl: "https://img.example/cover.jpg" }} />,
     )
     const imgs = () => [...container.querySelectorAll('[data-testid="menu-cover"] img')]
-    expect(imgs().map((img) => img.getAttribute("src"))).toEqual(["https://img.example/cover.jpg", "https://img.example/0.jpg", "https://img.example/1.jpg"])
+    // The restaurant's own cover only: the dishes' photos are never slides.
+    expect(imgs().map((img) => img.getAttribute("src"))).toEqual(["https://img.example/cover.jpg"])
 
     fireEvent.error(imgs()[0])
-    expect(imgs().map((img) => img.getAttribute("src"))).toEqual(["https://img.example/0.jpg", "https://img.example/1.jpg"])
+    expect(imgs().map((img) => img.getAttribute("src"))).toEqual([defaultBanner])
 
     imgs().forEach((img) => fireEvent.error(img))
     expect(imgs()).toHaveLength(0)
     expect(screen.getByTestId("menu-cover").className).toContain("bg-accent-soft")
   })
 
-  it("has a cover band at the top, with the restaurant's own photo when it has one", () => {
+  it("has a cover band at the top: the restaurant's own photo when it has one, else the default banner", () => {
     const { rerender, container } = render(<CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={products} restaurant={restaurant} />)
     expect(screen.getByTestId("menu-cover")).toBeTruthy()
-    expect(container.querySelector('[data-testid="menu-cover"] img')).toBeNull()
+    expect(container.querySelector('[data-testid="menu-cover"] img')?.getAttribute("src")).toBe(defaultBanner)
     rerender(<CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={products} restaurant={{ ...restaurant, heroImageUrl: "https://img.example/cover.jpg" }} />)
     expect(container.querySelector('[data-testid="menu-cover"] img')?.getAttribute("src")).toBe("https://img.example/cover.jpg")
     // The API sends the logo as the cover when there is no banner: that is not shown as a cover.
     rerender(<CustomerMenuPage cartItems={[]} categories={categories} deals={[]} products={products} restaurant={{ ...restaurant, imageUrl: "https://img.example/logo.png", heroImageUrl: "https://img.example/logo.png" }} />)
-    expect(container.querySelector('[data-testid="menu-cover"] img')).toBeNull()
+    expect(container.querySelector('[data-testid="menu-cover"] img')?.getAttribute("src")).toBe(defaultBanner)
   })
 })
 
