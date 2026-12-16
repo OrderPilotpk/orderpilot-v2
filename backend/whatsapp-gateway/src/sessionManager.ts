@@ -5,6 +5,8 @@ import makeWASocket, {
   Browsers,
   proto,
   downloadMediaMessage,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import fs from 'fs';
@@ -14,6 +16,35 @@ import { logger } from './logger';
 import { WebhookDispatcher } from './webhook';
 import { resolveIncomingJidInfo, normalizeOutboundTarget, isDirectPersonJid, validateSessionId } from './jidUtils';
 import { MessageStatusTracker } from './messageStatusTracker';
+
+const WA_WEB_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+async function resolveWaVersion(sessionId: string): Promise<[number, number, number] | undefined> {
+  try {
+    const live = await fetchLatestWaWebVersion({ headers: WA_WEB_HEADERS, timeout: 8000 });
+    if (live.isLatest) {
+      logger.info({ sessionId, version: live.version.join('.'), source: 'web.whatsapp.com' }, 'Using the live WhatsApp Web version');
+      return live.version as [number, number, number];
+    }
+  } catch (e: any) {
+    logger.warn({ sessionId, err: e?.message }, 'Could not read the live WhatsApp Web version');
+  }
+  try {
+    const repo = await fetchLatestBaileysVersion({ timeout: 8000 });
+    if (repo.isLatest) {
+      logger.info({ sessionId, version: repo.version.join('.'), source: 'baileys-repository' }, 'Using the version from the Baileys repository');
+      return repo.version as [number, number, number];
+    }
+  } catch (e: any) {
+    logger.warn({ sessionId, err: e?.message }, 'Could not read the Baileys repository version');
+  }
+  logger.warn({ sessionId }, 'Using the built-in WhatsApp Web version (it may be out of date)');
+  return undefined;
+}
 
 export type SessionStatus =
   | 'disconnected'
@@ -107,7 +138,15 @@ export class SessionManager {
 
     logger.info({ sessionId }, 'Starting Baileys socket');
 
+    // WhatsApp refuses connections from an out-of-date client version (it closes with 405 and the QR never appears). Order of trust:
+    // 1. the live WhatsApp Web version (fetchLatestWaWebVersion reads it from web.whatsapp.com);
+    // 2. the version in Baileys' own repository (fetchLatestBaileysVersion: it only reads a constant that is bumped weekly, so it
+    //    can lag behind WhatsApp; see Baileys issue #2943);
+    // 3. the library's built-in version, exactly as before.
+    const waVersion = await resolveWaVersion(sessionId);
+
     const socket = makeWASocket({
+      ...(waVersion ? { version: waVersion } : {}),
       auth: state,
       printQRInTerminal: false,
       logger: pinoLoggerShim,
@@ -166,6 +205,7 @@ export class SessionManager {
           sessionRecord.status = 'reconnecting';
           await this.safeDispatch('connection.reconnecting', sessionId, {
             statusCode,
+            reason: (lastDisconnect?.error as Error | undefined)?.message?.slice(0, 160) ?? null,
           });
           // Auto reconnect after short delay
           setTimeout(() => {
