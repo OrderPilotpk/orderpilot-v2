@@ -58,6 +58,27 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
         }
     }
 
+    /**
+     * Marks the customer's message as read and shows "typing..." to them while the bot works. Best effort: a short timeout, and any failure
+     * only returns false; it can never delay or break the reply.
+     */
+    public function showTyping(WhatsAppConnection $connection, string $inboundWhatsAppMessageId): bool
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(3)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->post("{$this->baseUrl}/internal/sessions/{$sessionId}/typing", ['messageId' => $inboundWhatsAppMessageId]);
+
+            return $response->successful() && (bool) $response->json('data.shown');
+        } catch (\Throwable $e) {
+            Log::info('Baileys typing indicator failed', ['connection_id' => $connection->id, 'error' => class_basename($e)]);
+
+            return false;
+        }
+    }
+
     public function disconnect(WhatsAppConnection $connection): bool
     {
         $sessionId = $connection->session_id ?? $connection->business_id;

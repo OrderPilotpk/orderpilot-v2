@@ -135,7 +135,7 @@ class ProcessConversationMessage implements ShouldQueue
         ]);
     }
 
-    /** "typing…" for a real Meta Cloud chat; never for test chats, other transports, or when switched off. */
+    /** "typing…" and a read receipt for a real Meta Cloud or QR-linked (Baileys) chat; never for test chats, or when switched off. */
     private function showTyping(Conversation $conversation, Message $message): void
     {
         if (! (bool) Config::get('services.meta.typing_indicator', true) || $conversation->isTest() || empty($message->whatsapp_message_id)) {
@@ -153,6 +153,9 @@ class ProcessConversationMessage implements ShouldQueue
             $connection = $connections->count() === 1 ? $connections->first() : null;
             if ($connection !== null && $connection->isMetaCloud()) {
                 app(MetaCloudGateway::class)->showTyping($connection, (string) $message->whatsapp_message_id);
+            } elseif ($connection !== null && $connection->transport === 'baileys') {
+                // The QR-linked number: read receipt (blue ticks) and "typing..." through the gateway.
+                app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class)->showTyping($connection, (string) $message->whatsapp_message_id);
             } else {
                 Log::info('Typing indicator not applicable', ['conversation_id' => (string) $conversation->id, 'connections' => $connections->count(), 'transport' => $connection?->transport]);
             }

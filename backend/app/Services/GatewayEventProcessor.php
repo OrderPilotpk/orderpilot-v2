@@ -187,10 +187,13 @@ class GatewayEventProcessor
                     case 'connection.reconnecting':
                         // Keep why WhatsApp closed the connection (its status code), so a connection that keeps restarting can be
                         // diagnosed from the dashboard without reading server logs.
+                        // 515 ("restart required") is a normal step right after a QR scan and 408 is a QR that timed out: neither is a problem
+                        // to show the owner, so they are not kept as an error.
                         $code = $payload['statusCode'] ?? null;
+                        $worthShowing = $code !== null && ! in_array((int) $code, [515, 408], true);
                         $connection->update([
                             'status' => 'reconnecting',
-                            'last_error' => $code !== null ? 'WhatsApp closed the connection (code '.(int) $code.').' : $connection->last_error,
+                            'last_error' => $worthShowing ? 'WhatsApp closed the connection (code '.(int) $code.').' : $connection->last_error,
                         ]);
                         event(new WhatsAppConnectionUpdated($connection));
                         break;
