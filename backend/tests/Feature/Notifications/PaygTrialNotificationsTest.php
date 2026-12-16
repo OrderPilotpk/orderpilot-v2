@@ -42,7 +42,9 @@ class PaygTrialNotificationsTest extends TestCase
     {
         parent::setUp();
         config(['commercial_billing.prepaid_enabled' => true]);
-        $this->ends = CarbonImmutable::parse('2026-12-15 09:00:00', 'UTC');
+        // Always in the future. Rows are stamped with the real clock while the tests move "now" back to a few days before this
+        // moment; a fixed date went stale (the real clock passed it) and every send/sweep test stopped finding anything due.
+        $this->ends = CarbonImmutable::now('UTC')->addDays(30)->setTime(9, 0);
     }
 
     // ---- defaults and modes ------------------------------------------------------------------------------------------------
