@@ -29,7 +29,7 @@ class SubscriptionController extends Controller
     {
         $business = CurrentBusinessResolver::get();
         $payg = $this->entitlements->isPaygCohort($business);
-        $entitlements = array_map(fn (Entitlement $e) => $e->toArray(), $this->entitlements->forBusiness($business));
+        $entitlements = array_map(fn (Entitlement $e) => $e->toArray(), $this->entitlements->visibleTo($business));
 
         if ($payg) {
             $trialActive = $business->isTrialActive();

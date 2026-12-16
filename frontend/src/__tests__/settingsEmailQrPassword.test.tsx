@@ -21,7 +21,7 @@ vi.mock('../api/workspace.api', () => ({
 
 // The WhatsApp connection the Settings page sees. Tests change it.
 const whatsapp = vi.hoisted(() => ({
-  connection: { status: 'disconnected', transport: 'meta_cloud', features: { baileys_gateway: true, meta_cloud_api: true } } as any,
+  connection: { status: 'disconnected', transport: 'meta_cloud', features: { baileys_gateway: false, meta_cloud_api: true } } as any,
 }));
 vi.mock('../hooks/useWhatsAppConnection', () => ({
   useWhatsAppConnection: () => ({
@@ -64,7 +64,7 @@ async function openTab(name: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  whatsapp.connection = { status: 'disconnected', transport: 'meta_cloud', features: { baileys_gateway: true, meta_cloud_api: true } };
+  whatsapp.connection = { status: 'disconnected', transport: 'meta_cloud', features: { baileys_gateway: false, meta_cloud_api: true } };
   useWorkspaceStore.setState({
     currentWorkspace: workspace as any,
     currentUser: { id: 'u1', name: 'Order Pilot', email: 'admin@orderpilot.pk', role: 'owner' } as any,
@@ -103,8 +103,8 @@ describe('Business Profile email', () => {
   });
 });
 
-describe('WhatsApp connection: official Meta only on staging and production', () => {
-  it('hides the QR option and the connection count outside local testing', async () => {
+describe('WhatsApp connection: official Meta by default, QR only where a SuperAdmin enabled it', () => {
+  it('hides the QR option and the connection count by default', async () => {
     vi.stubEnv('DEV', false);
     renderSettings();
     await openTab('WhatsApp');
@@ -117,8 +117,18 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     expect(screen.queryByText(/Instant QR Scan/i)).toBeNull();
   });
 
-  it('keeps the QR option for local testing, still without the count', async () => {
+  it('does not show the QR option even in a dev build when the SuperAdmin has not enabled it', async () => {
     vi.stubEnv('DEV', true);
+    renderSettings();
+    await openTab('WhatsApp');
+
+    expect(await screen.findByRole('heading', { name: 'Official Meta Business' })).toBeTruthy();
+    expect(screen.queryByText('Direct QR scan pairing')).toBeNull();
+  });
+
+  it('shows the QR option beside Meta when the SuperAdmin enabled it for this restaurant', async () => {
+    vi.stubEnv('DEV', false);
+    whatsapp.connection = { status: 'disconnected', transport: 'meta_cloud', features: { baileys_gateway: true, meta_cloud_api: true } };
     renderSettings();
     await openTab('WhatsApp');
 
@@ -127,16 +137,7 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     expect(screen.queryByText(/Connection Methods Available/i)).toBeNull();
   });
 
-  it('can be switched on for a test build with VITE_ENABLE_QR_PAIRING', async () => {
-    vi.stubEnv('DEV', false);
-    vi.stubEnv('VITE_ENABLE_QR_PAIRING', 'true');
-    renderSettings();
-    await openTab('WhatsApp');
-
-    expect(await screen.findByText('Direct QR scan pairing')).toBeTruthy();
-  });
-
-  it('a restaurant already connected through QR still sees it, so it can be managed or disconnected', async () => {
+  it('a restaurant connected through QR with the option enabled sees it, so it can be managed or disconnected', async () => {
     vi.stubEnv('DEV', false);
     whatsapp.connection = { status: 'connected', transport: 'baileys', phone: '+923001112233', features: { baileys_gateway: true, meta_cloud_api: true } };
     renderSettings();
@@ -145,19 +146,9 @@ describe('WhatsApp connection: official Meta only on staging and production', ()
     expect(await screen.findByText('Direct QR scan pairing')).toBeTruthy();
   });
 
-  it('a restaurant whose QR link is idle (disconnected) does not see it', async () => {
-    vi.stubEnv('DEV', false);
-    whatsapp.connection = { status: 'disconnected', transport: 'baileys', features: { baileys_gateway: true, meta_cloud_api: true } };
-    renderSettings();
-    await openTab('WhatsApp');
-
-    expect(await screen.findByRole('heading', { name: 'Official Meta Business' })).toBeTruthy();
-    expect(screen.queryByText('Direct QR scan pairing')).toBeNull();
-  });
-
   it('the admin can still switch the gateway off, with a clear notice', async () => {
     vi.stubEnv('DEV', false);
-    whatsapp.connection = { status: 'disconnected', transport: 'meta_cloud', features: { baileys_gateway: true, meta_cloud_api: false } };
+    whatsapp.connection = { status: 'disconnected', transport: 'meta_cloud', features: { baileys_gateway: false, meta_cloud_api: false } };
     renderSettings();
     await openTab('WhatsApp');
 

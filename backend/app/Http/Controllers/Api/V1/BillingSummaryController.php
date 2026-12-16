@@ -67,7 +67,7 @@ class BillingSummaryController extends Controller
             'commercial_access' => $this->commercialAccess($business),
             'entitlements' => array_values(array_map(
                 fn (Entitlement $e) => $e->toArray() + ['name' => FeatureCatalog::FEATURES[$e->feature]['name'] ?? $e->feature],
-                $this->entitlements->forBusiness($business),
+                $this->entitlements->visibleTo($business),
             )),
             'addon_purchases_enabled' => $this->catalog->purchasesEnabled(),
             'addon_periods' => BusinessAddonPurchase::query()->where('business_id', $business->id)->orderByDesc('period_starts_at')->limit(50)->get()
