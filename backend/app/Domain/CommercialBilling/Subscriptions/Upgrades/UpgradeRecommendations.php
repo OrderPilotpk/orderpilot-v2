@@ -13,10 +13,13 @@ use App\Models\SubscriptionPlanVersion;
  */
 final class UpgradeRecommendations
 {
+    /** "No particular feature": every published public plan (the Change plan window on the Billing page). */
+    public const ANY = 'plan_change';
+
     /** @return list<array<string, mixed>> the public shape of each plan that includes the feature and its dependencies, cheapest first */
     public function forFeature(string $feature, ?string $currentVersionId = null): array
     {
-        if (! FeatureCatalog::isPlanSelectable($feature) || ! (bool) config('commercial_billing.monthly.plan_publication_enabled')) {
+        if (($feature !== self::ANY && ! FeatureCatalog::isPlanSelectable($feature)) || ! (bool) config('commercial_billing.monthly.plan_publication_enabled')) {
             return [];
         }
         $plans = SubscriptionPlan::query()->where('status', SubscriptionPlan::STATUS_PUBLISHED)->where('visibility', SubscriptionPlan::VISIBILITY_PUBLIC)->get();
@@ -25,7 +28,7 @@ final class UpgradeRecommendations
         $out = [];
         foreach ($plans as $plan) {
             $v = $versions->get($plan->current_version_id);
-            if ($v === null || ! self::unlocks((array) $v->features, $feature)) {
+            if ($v === null || ($feature !== self::ANY && ! self::unlocks((array) $v->features, $feature))) {
                 continue;
             }
             $out[] = PlanPresenter::publicPlan($plan, $v) + ['plan_id' => $plan->id, 'plan_version_id' => $v->id, 'is_current' => $v->id === $currentVersionId];

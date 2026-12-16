@@ -200,7 +200,6 @@ export function AppShell() {
             )}
           </div>
         )}
-        {isMonthly && !isImpersonating && <MonthlySubscriptionBanner />}
         {subscription && !isPrepaid && !isMonthly && (subscription.status === 'grace_period' || subscription.status === 'expired') && !isImpersonating && (
           <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-sm text-ink ${
             subscription.status === 'expired' ? 'border-danger/30 bg-danger-soft' : 'border-warning/30 bg-warning-soft'
@@ -244,6 +243,8 @@ export function AppShell() {
           </div>
         )}
         <Topbar />
+        {/* The subscription banner sits under the page header (never above it), where the reference puts it. */}
+        {isMonthly && !isImpersonating && <MonthlySubscriptionBanner />}
         <WhatsAppReconnectBanner />
         <MetaPaymentBanner />
         <main

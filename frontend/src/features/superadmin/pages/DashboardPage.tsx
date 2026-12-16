@@ -37,7 +37,7 @@ function plural(n: number, one: string, many: string) {
  */
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { pendingWalletTopUpCount, pendingWalletTopUps, openIssueCount } = useAdminNotifications();
+  const { pendingWalletTopUpCount, pendingWalletTopUps, pendingSubscriptionPaymentCount, pendingSubscriptionPayments, pendingUpgradeRequestCount, pendingUpgradeRequests, openIssueCount } = useAdminNotifications();
   const [growthTimeframe, setGrowthTimeframe] = useState<'7d' | '14d' | '30d'>('30d');
 
   const { data: overviewData } = useSuperAdminOverview();
@@ -88,7 +88,7 @@ export function DashboardPage() {
     [typeCounts],
   );
 
-  const attentionCount = (pendingWalletTopUpCount > 0 ? 1 : 0) + trialAlerts.length + (openIssueCount > 0 ? 1 : 0) + (pendingApproval > 0 ? 1 : 0);
+  const attentionCount = (pendingWalletTopUpCount > 0 ? 1 : 0) + (pendingSubscriptionPaymentCount > 0 ? 1 : 0) + (pendingUpgradeRequestCount > 0 ? 1 : 0) + (trialAlerts.length > 0 ? 1 : 0) + (openIssueCount > 0 ? 1 : 0) + (pendingApproval > 0 ? 1 : 0);
 
   return (
     <div className="space-y-8">
@@ -132,6 +132,63 @@ export function DashboardPage() {
                 </ul>
                 {pendingWalletTopUpCount > pendingWalletTopUps.length && (
                   <p className="text-xs text-ink-muted">and {pendingWalletTopUpCount - pendingWalletTopUps.length} more waiting</p>
+                )}
+              </li>
+            )}
+
+            {pendingSubscriptionPaymentCount > 0 && (
+              <li className="space-y-3 px-4 py-4" data-testid="admin-attention-subscription-payments">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <p className="font-semibold text-ink">
+                      Subscription payments to verify <span className="ml-1 font-normal text-warning">{pendingSubscriptionPaymentCount} waiting</span>
+                    </p>
+                    <p className="text-sm text-ink-muted">Monthly plan payments submitted by restaurants. A different SuperAdmin than the one who submitted must verify each.</p>
+                  </div>
+                  <button type="button" onClick={() => navigate('/admin/finance?section=subscriptions')} className={primaryButton} data-testid="admin-attention-subscription-payments-review">
+                    Review payments
+                  </button>
+                </div>
+                <ul className="space-y-1.5 text-sm">
+                  {pendingSubscriptionPayments.map((p) => (
+                    <li key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                      <span className="font-medium text-ink">{p.business_name}</span>
+                      <span className="text-xs text-ink-muted">{p.amount_formatted}{p.submitted_at ? ` · ${new Date(p.submitted_at).toLocaleString()}` : ''}</span>
+                    </li>
+                  ))}
+                </ul>
+                {pendingSubscriptionPaymentCount > pendingSubscriptionPayments.length && (
+                  <p className="text-xs text-ink-muted">and {pendingSubscriptionPaymentCount - pendingSubscriptionPayments.length} more waiting</p>
+                )}
+              </li>
+            )}
+
+            {pendingUpgradeRequestCount > 0 && (
+              <li className="space-y-3 px-4 py-4" data-testid="admin-attention-upgrades">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <p className="font-semibold text-ink">
+                      Upgrade requests <span className="ml-1 font-normal text-warning">{pendingUpgradeRequestCount} waiting</span>
+                    </p>
+                    <p className="text-sm text-ink-muted">Restaurants asked for a plan that unlocks a feature, or sent an older plan change request. Plan changes are now self-service, so this list only shows requests still waiting.</p>
+                  </div>
+                  <button type="button" onClick={() => navigate('/admin/finance?section=subscriptions&view=upgrades')} className={primaryButton} data-testid="admin-attention-upgrades-review">
+                    Review requests
+                  </button>
+                </div>
+                <ul className="space-y-1.5 text-sm">
+                  {pendingUpgradeRequests.map((req) => (
+                    <li key={req.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                      <span className="font-medium text-ink">{req.business_name}</span>
+                      <span className="text-xs text-ink-muted">
+                        {req.feature === 'plan_change' ? 'Older plan change request' : `Needs ${req.feature.replace(/_/g, ' ')}`}
+                        {req.created_at ? ` · ${new Date(req.created_at).toLocaleString()}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {pendingUpgradeRequestCount > pendingUpgradeRequests.length && (
+                  <p className="text-xs text-ink-muted">and {pendingUpgradeRequestCount - pendingUpgradeRequests.length} more waiting</p>
                 )}
               </li>
             )}

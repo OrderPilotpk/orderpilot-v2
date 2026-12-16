@@ -38,7 +38,9 @@ class AuthService
             $planChoice = null;
             if (! empty($data['plan_choice'])) {
                 $consents = app(SignupPlanConsentService::class);
-                $planChoice = $consents->validate($data['plan_choice']);
+                $planChoice = $consents->wantsPayg($data['plan_choice'])
+                    ? $consents->validatePayg($data['plan_choice'])
+                    : $consents->validate($data['plan_choice']);
             }
 
             $user = User::create([
@@ -88,7 +90,12 @@ class AuthService
             ]);
 
             if ($planChoice !== null) {
-                app(SignupPlanConsentService::class)->record((string) $business->id, $planChoice, $data['plan_choice_ip'] ?? null);
+                $consents = app(SignupPlanConsentService::class);
+                if (($planChoice['model'] ?? null) !== 'payg') {
+                    $consents->record((string) $business->id, $planChoice, $data['plan_choice_ip'] ?? null);
+                }
+                // The customer's selected model and package, kept for approval to honour (never silently replaced).
+                $business->update(['metadata' => array_merge($business->metadata ?? [], ['signup_selection' => $consents->selectionSnapshot($planChoice, $data['plan_choice_ip'] ?? null)])]);
             }
 
             // Sign-up does not ask for opening hours. Without any schedule a restaurant counts as closed and cannot take
@@ -220,11 +227,46 @@ class AuthService
         ];
     }
 
-    public function login(string $email, string $password, bool $rememberMe = true): ?array
+    /**
+     * The one place an email + password is checked (login and the pending-terms endpoints). An unknown email still pays for a password
+     * hash check against a throwaway hash of the same cost, so an unknown email and a wrong password take the same time and give the same
+     * answer (null).
+     */
+    public function verifyCredentials(string $email, string $password): ?User
     {
         $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
+        if (! $user) {
+            Hash::check($password, self::dummyHash());
 
-        if (! $user || ! Hash::check($password, $user->password)) {
+            return null;
+        }
+
+        return Hash::check($password, $user->password) ? $user : null;
+    }
+
+    /** A hash made once per process with the configured hasher, so checking it costs the same as checking a real password. */
+    private static function dummyHash(): string
+    {
+        return self::$dummyHash ??= Hash::make('orderpilot-not-a-password');
+    }
+
+    private static ?string $dummyHash = null;
+
+    /** @throws EmailVerificationRequiredException */
+    public function assertEmailVerified(User $user): void
+    {
+        if ((bool) $user->email_verification_required && $user->email_verified_at === null) {
+            throw new EmailVerificationRequiredException(
+                'Your email address must be verified before accessing your account. Please check your inbox for the verification link.'
+            );
+        }
+    }
+
+    public function login(string $email, string $password, bool $rememberMe = true): ?array
+    {
+        $user = $this->verifyCredentials($email, $password);
+
+        if (! $user) {
             return null;
         }
 
@@ -249,11 +291,7 @@ class AuthService
         }
 
         // Email verification required for new public signups before any token or workspace access
-        if ((bool) $user->email_verification_required && $user->email_verified_at === null) {
-            throw new EmailVerificationRequiredException(
-                'Your email address must be verified before accessing your account. Please check your inbox for the verification link.'
-            );
-        }
+        $this->assertEmailVerified($user);
 
         // 1. First search for a fully active, approved, non-trial-expired business the user belongs to
         $activeBusiness = $user->businesses()
@@ -278,10 +316,14 @@ class AuthService
         // 3. If no active business is available, inspect user's businesses to throw specific status exceptions
         $allBusinesses = $user->businesses()->get();
 
-        $pendingBiz = $allBusinesses->firstWhere('approval_status', 'pending');
+        $pendingBizs = $allBusinesses->where('approval_status', 'pending');
+        $pendingBiz = $pendingBizs->first();
         if ($pendingBiz) {
+            // With several restaurants waiting, naming one would be wrong for the others (the owner picks which one to review below).
             throw new RegistrationPendingException(
-                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your free trial will start once an administrator approves your account."
+                $pendingBizs->count() > 1
+                    ? 'Your restaurant registrations are pending SuperAdmin approval. Your free trial will start once an administrator approves each account.'
+                    : "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your free trial will start once an administrator approves your account."
             );
         }
 
@@ -333,7 +375,10 @@ class AuthService
         $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
 
         if (! $user) {
-            // Return neutral response to prevent user enumeration
+            // Return neutral response to prevent user enumeration. Pay for the same hash work a known account does, so the answer is
+            // not distinguishable by time either.
+            Hash::make(str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT));
+
             return [
                 'success' => true,
                 'message' => 'If your email is registered, you will receive password reset instructions.',
@@ -390,6 +435,7 @@ class AuthService
 
         $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
         if (! $user) {
+            Hash::check($token, self::dummyHash()); // same work as a real token check: unknown and known emails answer in the same time
             RateLimiter::hit($rateLimitKey, 900);
 
             return false;
@@ -398,6 +444,7 @@ class AuthService
         $record = DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
 
         if (! $record) {
+            Hash::check($token, self::dummyHash());
             RateLimiter::hit($rateLimitKey, 900); // 15 min lock
 
             return false;

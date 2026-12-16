@@ -62,8 +62,8 @@ describe('every commercial module locks the same way in all four packages', () =
         if (shown) expect(screen.getByTestId(`module-lock-${m}`).getAttribute('data-monthly-reason')).toBe('not_in_plan');
       }
       const lockedCount = MODULES.filter((m) => !PACKAGES[pkg].includes(m)).length;
-      if (lockedCount > 0) await waitFor(() => expect(getRecommendations).toHaveBeenCalledTimes(lockedCount));
-      else expect(getRecommendations).not.toHaveBeenCalled();
+      expect(screen.queryAllByTestId('change-plan-open')).toHaveLength(lockedCount);   // each lock offers Change plan; plans load only when it opens
+      expect(getRecommendations).not.toHaveBeenCalled();
     });
   }
 

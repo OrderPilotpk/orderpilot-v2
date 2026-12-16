@@ -96,6 +96,13 @@ export function SignupPage() {
     const wanted = new URLSearchParams(window.location.search).get('plan');
     return wanted && /^[a-z0-9][a-z0-9-]{0,80}$/.test(wanted) ? wanted : null;
   });
+  // ?model=payg preselects pay-as-you-go (only when the backend lists it, and only when no plan was named).
+  const [paygWanted, setPaygWanted] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const q = new URLSearchParams(window.location.search);
+    return q.get('model') === 'payg' && !q.get('plan');
+  });
+  const paygSelected = paygWanted && onboarding.payg !== null;
   const [planConsent, setPlanConsent] = useState(false);
   const [planNotice, setPlanNotice] = useState<string | null>(null);
 
@@ -184,9 +191,10 @@ export function SignupPage() {
       return;
     }
 
-    const chosenPlan = onboarding.enabled ? onboarding.plans.find((p) => p.slug === planSlug) ?? null : null;
-    if (onboarding.enabled && (!chosenPlan || !planConsent)) {
-      setPlanNotice(!chosenPlan ? 'Choose a plan to continue.' : 'Accept the plan and its price to continue.');
+    const chosenPayg = onboarding.enabled && paygSelected ? onboarding.payg : null;
+    const chosenPlan = onboarding.enabled && !chosenPayg ? onboarding.plans.find((p) => p.slug === planSlug) ?? null : null;
+    if (onboarding.enabled && ((!chosenPlan && !chosenPayg) || !planConsent)) {
+      setPlanNotice(!chosenPlan && !chosenPayg ? 'Choose a plan to continue.' : chosenPayg ? 'Accept the pay-as-you-go terms to continue.' : 'Accept the plan and its price to continue.');
       return;
     }
     setPlanNotice(null);
@@ -216,6 +224,12 @@ export function SignupPage() {
           pricing_consent: true,
           pricing_terms_version: onboarding.termsVersion ?? undefined,
         } : {}),
+        ...(chosenPayg ? {
+          commercial_model: 'payg' as const,
+          payg_terms_version: chosenPayg.terms_version,
+          pricing_consent: true,
+          pricing_terms_version: onboarding.termsVersion ?? undefined,
+        } : {}),
       });
 
       if (result.approval_pending) {
@@ -237,13 +251,14 @@ export function SignupPage() {
 
       navigate('/onboarding');
     } catch (err: any) {
-      if (chosenPlan && (err?.code === 'PLAN_TERMS_CHANGED' || err?.code === 'PRICING_TERMS_CHANGED' || err?.code === 'PLAN_NOT_AVAILABLE')) {
+      if ((chosenPlan || chosenPayg) && (err?.code === 'PLAN_TERMS_CHANGED' || err?.code === 'PRICING_TERMS_CHANGED' || err?.code === 'PLAN_NOT_AVAILABLE' || err?.code === 'PAYG_TERMS_CHANGED' || err?.code === 'PAYG_NOT_AVAILABLE')) {
         // The price, version or wording changed (or the plan was withdrawn) since it was shown: show the current plans and ask again.
         setPlanConsent(false);
         if (err.code === 'PLAN_NOT_AVAILABLE') setPlanSlug(null);
+        if (err.code === 'PAYG_NOT_AVAILABLE') setPaygWanted(false);
         await onboarding.refresh();
-        setPlanNotice(err.code === 'PLAN_NOT_AVAILABLE'
-          ? 'That plan is no longer available. Choose one of the plans shown.'
+        setPlanNotice(err.code === 'PLAN_NOT_AVAILABLE' || err.code === 'PAYG_NOT_AVAILABLE'
+          ? 'That option is no longer available. Choose one of the options shown.'
           : 'The price or terms of this plan changed. Check the current price below and accept it again.');
         return;
       }
@@ -474,7 +489,10 @@ export function SignupPage() {
           <SignupPlanStep
             plans={onboarding.plans}
             selectedSlug={planSlug}
-            onSelect={(slug) => { setPlanSlug(slug); setPlanConsent(false); setPlanNotice(null); }}
+            onSelect={(slug) => { setPlanSlug(slug); setPaygWanted(false); setPlanConsent(false); setPlanNotice(null); }}
+            payg={onboarding.payg}
+            paygSelected={paygSelected}
+            onSelectPayg={() => { setPaygWanted(true); setPlanSlug(null); setPlanConsent(false); setPlanNotice(null); }}
             consent={planConsent}
             onConsent={(accepted) => { setPlanConsent(accepted); setPlanNotice(null); }}
             notice={planNotice}

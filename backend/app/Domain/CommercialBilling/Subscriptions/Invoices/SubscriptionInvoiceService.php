@@ -113,7 +113,7 @@ class SubscriptionInvoiceService
         if ($subscription->current_guard !== BusinessSubscription::GUARD_CURRENT || $subscription->cancel_at_period_end || $subscription->cancelled_at !== null) {
             return null;                                                       // closed, or cancelling: no further invoices (spec §8.4, A-3)
         }
-        if (PendingTransitionGuard::suppressesInvoicing((string) $subscription->business_id)) {
+        if (PendingTransitionGuard::suppressesInvoicing((string) $subscription->business_id, $now)) {
             return null;                                                       // a monthly -> PAYG transition is pending: no invoice for its boundary (MT-6)
         }
         if (SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('status', SubscriptionInvoice::STATUS_OPEN)->exists()) {

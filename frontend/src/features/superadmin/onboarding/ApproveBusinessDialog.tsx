@@ -44,25 +44,32 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
   const [versionId, setVersionId] = useState('');
   const [reason, setReason] = useState('');
   const [reconsent, setReconsent] = useState(true);
+  // The applicant picked their plan at sign-up: approval simply confirms it. The list only opens when SuperAdmin chooses to change it (or when
+  // there is nothing to confirm: no plan chosen, or the accepted version is gone).
+  const [changing, setChanging] = useState(false);
 
   useEffect(() => {
     if (!context) return;
-    setModel(context.models.includes('monthly_subscription') ? 'monthly_subscription' : 'payg');
+    setChanging(false);
+    // The customer's own choice is the default; monthly otherwise.
+    setModel(context.selected_model && context.models.includes(context.selected_model) ? context.selected_model : context.models.includes('monthly_subscription') ? 'monthly_subscription' : 'payg');
     setVersionId(context.requested?.still_available ? context.requested.plan_version_id : '');
     setReason('');
     setReconsent(true);
   }, [context]);
 
   const requested = context?.requested ?? null;
+  // Pay-as-you-go for a customer who accepted a monthly plan is a change of model: it needs a reason and the customer's acceptance.
+  const modelChanged = model === 'payg' && context?.selected_model === 'monthly_subscription';
   const planChanged = useMemo(() => model === 'monthly_subscription' && (!requested || versionId !== requested.plan_version_id), [model, requested, versionId]);
   const chosen = context?.plan_options.find((o) => o.plan_version_id === versionId) ?? null;
   const reasonOk = reason.trim().length >= 3;
-  const canConfirm = Boolean(context) && !pending && (model === 'payg' || (versionId !== '' && (!planChanged || reasonOk)));
+  const canConfirm = Boolean(context) && !pending && (model === 'payg' ? !modelChanged || reasonOk : versionId !== '' && (!planChanged || reasonOk));
 
   const submit = () => {
     if (!canConfirm) return;
     onConfirm(model === 'payg'
-      ? { commercial_model: 'payg' }
+      ? { commercial_model: 'payg', ...(modelChanged ? { reason: reason.trim(), reconsent_required: reconsent } : {}) }
       : { commercial_model: 'monthly_subscription', plan_version_id: versionId, ...(planChanged ? { reason: reason.trim(), reconsent_required: reconsent } : {}) });
   };
 
@@ -76,6 +83,12 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
 
         {isLoading && <p className="flex items-center gap-2 text-sm text-ink-muted" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Loading the sign-up details…</p>}
         {isError && <p role="alert" className="rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm text-danger">The sign-up details could not be loaded. Close this dialog and try again.</p>}
+
+        {context?.fresh_consent?.required && (
+          <p role="status" className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-ink" data-testid="awaiting-customer-consent">
+            Waiting for the customer to accept updated terms. This restaurant cannot be approved until they do. They see the terms when they sign in.
+          </p>
+        )}
 
         {context && (
           <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
@@ -102,6 +115,10 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
                 ) : (
                   <p className="rounded-lg border border-line bg-counter p-3 text-sm text-ink" data-testid="requested-plan">The applicant did not choose a plan. Choose one for them.</p>
                 )}
+                {requested?.still_available && !changing && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setChanging(true)} data-testid="change-plan">Change the plan (needs a reason)</Button>
+                )}
+                {(!requested?.still_available || changing) && (
                 <label className="block text-sm font-medium text-ink">
                   Plan and version
                   <select
@@ -118,10 +135,11 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
                     ))}
                   </select>
                 </label>
+                )}
                 {planChanged && versionId !== '' && (
                   <div className="space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-3" data-testid="plan-changed-box">
                     <p className="text-sm text-ink">
-                      {chosen ? `You are approving ${chosen.name} v${chosen.version} at ${formatPrice(chosen.price_minor)} per month` : 'You are approving a different plan'}, not the one the applicant accepted.
+                      {chosen ? `You are approving ${chosen.name} v${chosen.version} at ${formatPrice(chosen.price_minor)} per month` : 'You are approving a different plan'}, not the one the applicant accepted. Approval stays blocked until the customer accepts the new terms.
                     </p>
                     <label className="block text-sm font-medium text-ink">
                       Reason (required, recorded in the audit trail)
@@ -134,6 +152,17 @@ export function ApproveBusinessDialog({ business, pending, error, onCancel, onCo
                     </label>
                   </div>
                 )}
+              </div>
+            )}
+
+            {modelChanged && (
+              <div className="space-y-2 rounded-lg border border-warning/30 bg-warning-soft p-3" data-testid="model-changed-box">
+                <p className="text-sm text-ink">The applicant accepted a monthly plan, not pay-as-you-go. Approval stays blocked until the customer accepts pay-as-you-go.</p>
+                <label className="block text-sm font-medium text-ink">
+                  Reason (required, recorded in the audit trail)
+                  <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} data-testid="approve-reason" aria-required="true"
+                    className="mt-1 w-full rounded-lg border border-line-strong bg-paper px-3 py-2 text-base text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 sm:text-sm" />
+                </label>
               </div>
             )}
 

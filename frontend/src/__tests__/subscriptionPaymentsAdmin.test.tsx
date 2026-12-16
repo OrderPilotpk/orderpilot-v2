@@ -499,7 +499,7 @@ describe('activated coverage and system exceptions', () => {
     const section = await screen.findByTestId('activated-period');
     expect(section.textContent).toContain('2027');
     expect(section.textContent).toMatch(/actually created/);
-    expect(screen.getByTestId('invoice-snapshot').textContent).toContain('Invoiced start');
+    await waitFor(() => expect(screen.getByTestId('invoice-snapshot').textContent).toContain('Invoiced start'));   // the invoice loads after the sheet opens
   });
 
   it('a payment that is not verified shows no coverage', async () => {

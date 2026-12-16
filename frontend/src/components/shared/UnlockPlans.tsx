@@ -1,72 +1,56 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { CheckCircle2, Sparkles } from 'lucide-react';
+import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { useWorkspaceStore } from '../../store/workspace.store';
-import { subscriptionBillingApi, type RecommendedPlan } from '../../features/billing/subscription/subscriptionBillingApi';
-import { formatPrice } from '../../features/superadmin/finance/plans/planLogic';
 import { PREMIUM_FEATURE_BENEFITS, type PremiumFeature } from '../../lib/premiumAccess';
+import { subscriptionBillingApi } from '../../features/billing/subscription/subscriptionBillingApi';
+import { formatPrice } from '../../features/superadmin/finance/plans/planLogic';
+import { ChangePlanDialog } from './ChangePlanDialog';
 
 /**
- * Shown under a locked feature of a monthly restaurant whose plan simply does not include it: what the feature gives, and the published
- * plans that unlock it (read from the live published plans, so a new package appears here by itself). The owner may ask for one; the
- * request changes nothing by itself: OrderPilot decides and the move happens at the next renewal.
+ * The body of a locked feature of a monthly restaurant whose plan simply does not include it: what the feature gives, the published plans
+ * that include it (read live, cheapest first, so a new package appears by itself) and a Change plan button for the full comparison.
+ * Choosing a plan is a request OrderPilot decides; the move happens at the next renewal and nothing is charged now.
  */
-export function UnlockPlans({ feature }: { feature: PremiumFeature }) {
+export function UnlockPlans({ feature, showPlans = false }: { feature: PremiumFeature; showPlans?: boolean }) {
+  const [open, setOpen] = useState(false);
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
-  const role = String(useWorkspaceStore((s) => s.currentUser?.role) || '').toLowerCase();
-  const isOwner = role === 'owner';
-  const queryClient = useQueryClient();
-  const key = ['feature-recommendations', workspaceId, feature];
-  const recs = useQuery({ queryKey: key, queryFn: () => subscriptionBillingApi.getRecommendations(feature), enabled: Boolean(workspaceId), staleTime: 60_000, retry: false });
-  const ask = useMutation({
-    mutationFn: (planVersionId: string) => subscriptionBillingApi.requestUpgrade(feature, planVersionId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
-  });
-  const withdraw = useMutation({
-    mutationFn: (id: string) => subscriptionBillingApi.withdrawUpgrade(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
-  });
-
   const benefits = PREMIUM_FEATURE_BENEFITS[feature] ?? [];
-  const plans: RecommendedPlan[] = recs.data?.plans ?? [];
-  const pending = recs.data?.pending_request ?? null;
+  const recs = useQuery({ queryKey: ['feature-recommendations', workspaceId, feature], queryFn: () => subscriptionBillingApi.getRecommendations(feature), enabled: showPlans && Boolean(workspaceId), staleTime: 30_000, retry: false });
+  const eligible = (recs.data?.plans ?? []).filter((p) => !p.is_current).slice(0, 3);
 
   return (
-    <div className="space-y-3" data-testid="unlock-plans">
+    <div className="space-y-5" data-testid="unlock-plans">
       {benefits.length > 0 && (
-        <ul className="list-disc space-y-1 pl-5 text-sm text-ink" data-testid="feature-benefits">
-          {benefits.map((b) => <li key={b}>{b}</li>)}
+        <ul className="space-y-2 text-sm text-ink" data-testid="feature-benefits">
+          {benefits.map((b) => (
+            <li key={b} className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" /><span>{b}</span></li>
+          ))}
         </ul>
       )}
-      {plans.length > 0 && (
-        <div className="space-y-2" data-testid="recommended-plans">
-          <h3 className="text-sm font-semibold text-ink">Plans that include this</h3>
-          <ul className="space-y-2">
-            {plans.map((p) => (
-              <li key={p.plan_version_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3" data-testid={`recommended-${p.slug}`}>
-                <span>
-                  <span className="block text-sm font-semibold text-ink">{p.name}</span>
-                  <span className="block text-sm text-ink-muted">{formatPrice(p.price.amount_minor)} per month</span>
-                </span>
-                {p.is_current ? (
-                  <span className="text-sm text-ink-muted">Your current plan</span>
-                ) : pending?.plan_version_id === p.plan_version_id ? (
-                  <span className="text-sm text-ink-muted" role="status">Request sent</span>
-                ) : isOwner ? (
-                  <Button variant="outline" className="h-11" disabled={ask.isPending || pending !== null} onClick={() => ask.mutate(p.plan_version_id)}>Ask for this plan</Button>
-                ) : null}
+      {eligible.length > 0 && (
+        <div className="space-y-2" data-testid="eligible-plans">
+          <p className="text-sm font-semibold text-ink">Plans that include this</p>
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {eligible.map((p, i) => (
+              <li key={p.plan_version_id} className="flex flex-col gap-1 rounded-xl border border-line bg-counter/50 p-3" data-testid={`eligible-plan-${p.slug}`}>
+                <span className="flex items-center justify-between gap-2 text-sm font-semibold text-ink">{p.name}{i === 0 && <Badge variant="success">Best value</Badge>}</span>
+                <span className="text-ink"><span className="text-xl font-bold tabular-nums">{formatPrice(p.price.amount_minor)}</span> <span className="text-xs text-ink-muted">per month</span></span>
               </li>
             ))}
           </ul>
-          {pending && (
-            <p className="text-sm text-ink-muted" role="status" data-testid="upgrade-pending">
-              Your request is with OrderPilot. A plan change starts at your next renewal; nothing is charged until you pay the new invoice.
-              {isOwner && <> <button type="button" className="underline" onClick={() => withdraw.mutate(pending.id)}>Withdraw the request</button></>}
-            </p>
-          )}
-          {!isOwner && <p className="text-sm text-ink-muted">Only the restaurant owner can ask for a plan change.</p>}
-          {ask.isError && <p className="text-sm text-danger" role="alert">We could not send the request. Please try again.</p>}
         </div>
       )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button className="min-h-11" onClick={() => setOpen(true)} data-testid="change-plan-open">
+          <Sparkles className="h-4 w-4" aria-hidden="true" />
+          Change plan
+        </Button>
+        <span className="text-xs text-ink-muted">Starts at your next renewal. No immediate charge.</span>
+      </div>
+      <ChangePlanDialog open={open} onOpenChange={setOpen} feature={feature} />
     </div>
   );
 }

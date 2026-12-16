@@ -1,0 +1,10 @@
+{
+ "checked": [
+  ""
+ ],
+ "ticked": [
+  false,
+  false
+ ],
+ "mentionsPremium": true
+}

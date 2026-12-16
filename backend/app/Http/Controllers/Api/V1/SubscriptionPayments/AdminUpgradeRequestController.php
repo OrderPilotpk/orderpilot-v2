@@ -14,6 +14,7 @@ use App\Support\ApiResponse;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * SuperAdmin side of upgrade requests. Approving one schedules the EXISTING plan change (first renewal boundary after the notice period,
@@ -56,56 +57,64 @@ class AdminUpgradeRequestController extends Controller
     public function approve(Request $request, string $id): JsonResponse
     {
         $data = $request->validate(['note' => 'required|string|min:3|max:500', 'effective_start' => 'nullable|date']);
-        $row = SubscriptionUpgradeRequest::query()->whereKey($id)->first();
-        if ($row === null) {
-            return ApiResponse::error('NOT_FOUND', 'Request not found.', 404);
-        }
-        if ($row->status !== SubscriptionUpgradeRequest::PENDING) {
-            return ApiResponse::error('UPGRADE_REQUEST_CLOSED', 'This request is already closed.', 409);
-        }
-        $subscription = $this->reader->subscriptionFor($row->business_id);
-        if ($subscription === null) {
-            return ApiResponse::error('UPGRADE_NOT_APPLICABLE', 'This restaurant has no monthly subscription to change.', 409);
-        }
 
-        try {
-            // Policy (SUBSCRIPTION_ADMIN_API plan-change): a price change needs 30 days' notice unless the customer's consent is recorded. The
-            // owner asked for this exact plan at the price shown, which is that consent; it is recorded as the consent reference. If the price
-            // is no longer the one the owner accepted, the consent does not cover it and the owner must ask again.
-            $target = SubscriptionPlanVersion::query()->find($row->requested_plan_version_id);
-            if ($target === null || (int) $target->price_minor !== (int) $row->accepted_price_minor) {
-                return ApiResponse::error('UPGRADE_PRICE_CHANGED', 'The plan price is no longer the one the restaurant accepted. Reject this request; the owner can ask again at the new price.', 409);
+        // One transaction on the locked request row: a second approval, a rejection or the owner's withdrawal waits for this one and then sees
+        // it closed, so a request can never be 'declined' while its plan change is scheduled (or scheduled twice).
+        return DB::transaction(function () use ($request, $id, $data): JsonResponse {
+            $row = SubscriptionUpgradeRequest::query()->whereKey($id)->lockForUpdate()->first();
+            if ($row === null) {
+                return ApiResponse::error('NOT_FOUND', 'Request not found.', 404);
             }
-            $consent = 'upgrade-request:'.$row->id;
-            $preview = $this->admin->planChangePreview($subscription, $row->requested_plan_version_id, null, true);
-            $start = isset($data['effective_start']) ? CarbonImmutable::parse($data['effective_start'])->utc() : ($preview['suggested_effective_start'] ? CarbonImmutable::parse($preview['suggested_effective_start']) : null);
-            if ($start === null) {
-                return ApiResponse::error('UPGRADE_NO_RENEWAL_BOUNDARY', 'There is no renewal boundary to start the new plan at yet. Try again once the subscription has a paid period.', 409);
+            if ($row->status !== SubscriptionUpgradeRequest::PENDING) {
+                return ApiResponse::error('UPGRADE_REQUEST_CLOSED', 'This request is already closed.', 409);
             }
-            $this->admin->schedulePlanChange(
-                (string) $row->business_id, $row->requested_plan_version_id, $start, (int) $preview['price_delta_minor'],
-                'Upgrade request: '.$data['note'], (string) $request->user()->id, (int) $subscription->lock_version, $consent, 'upgrade-request-'.$row->id,
-            );
-        } catch (SubscriptionException $e) {
-            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
-        }
-        $row->update(['status' => SubscriptionUpgradeRequest::APPROVED, 'resolution_note' => $data['note'], 'resolved_by' => $request->user()?->id, 'resolved_at' => now(), 'scheduled_effective_start' => $start]);
+            $subscription = $this->reader->subscriptionFor($row->business_id);
+            if ($subscription === null) {
+                return ApiResponse::error('UPGRADE_NOT_APPLICABLE', 'This restaurant has no monthly subscription to change.', 409);
+            }
 
-        return ApiResponse::success(['id' => $row->id, 'status' => $row->status, 'scheduled_effective_start' => $start->toIso8601String()]);
+            try {
+                // Policy (SUBSCRIPTION_ADMIN_API plan-change): a price change needs 30 days' notice unless the customer's consent is recorded. The
+                // owner asked for this exact plan at the price shown, which is that consent; it is recorded as the consent reference. If the price
+                // is no longer the one the owner accepted, the consent does not cover it and the owner must ask again.
+                $target = SubscriptionPlanVersion::query()->find($row->requested_plan_version_id);
+                if ($target === null || (int) $target->price_minor !== (int) $row->accepted_price_minor) {
+                    return ApiResponse::error('UPGRADE_PRICE_CHANGED', 'The plan price is no longer the one the restaurant accepted. Reject this request; the owner can ask again at the new price.', 409);
+                }
+                $consent = 'upgrade-request:'.$row->id;
+                $preview = $this->admin->planChangePreview($subscription, $row->requested_plan_version_id, null, true);
+                $start = isset($data['effective_start']) ? CarbonImmutable::parse($data['effective_start'])->utc() : ($preview['suggested_effective_start'] ? CarbonImmutable::parse($preview['suggested_effective_start']) : null);
+                if ($start === null) {
+                    return ApiResponse::error('UPGRADE_NO_RENEWAL_BOUNDARY', 'There is no renewal boundary to start the new plan at yet. Try again once the subscription has a paid period.', 409);
+                }
+                $this->admin->schedulePlanChange(
+                    (string) $row->business_id, $row->requested_plan_version_id, $start, (int) $preview['price_delta_minor'],
+                    'Upgrade request: '.$data['note'], (string) $request->user()->id, (int) $subscription->lock_version, $consent, 'upgrade-request-'.$row->id,
+                );
+            } catch (SubscriptionException $e) {
+                return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+            }
+            $row->update(['status' => SubscriptionUpgradeRequest::APPROVED, 'resolution_note' => $data['note'], 'resolved_by' => $request->user()?->id, 'resolved_at' => now(), 'scheduled_effective_start' => $start]);
+
+            return ApiResponse::success(['id' => $row->id, 'status' => $row->status, 'scheduled_effective_start' => $start->toIso8601String()]);
+        });
     }
 
     public function reject(Request $request, string $id): JsonResponse
     {
         $data = $request->validate(['note' => 'required|string|min:3|max:500']);
-        $row = SubscriptionUpgradeRequest::query()->whereKey($id)->first();
-        if ($row === null) {
-            return ApiResponse::error('NOT_FOUND', 'Request not found.', 404);
-        }
-        if ($row->status !== SubscriptionUpgradeRequest::PENDING) {
-            return ApiResponse::error('UPGRADE_REQUEST_CLOSED', 'This request is already closed.', 409);
-        }
-        $row->update(['status' => SubscriptionUpgradeRequest::DECLINED, 'resolution_note' => $data['note'], 'resolved_by' => $request->user()?->id, 'resolved_at' => now()]);
 
-        return ApiResponse::success(['id' => $row->id, 'status' => $row->status]);
+        return DB::transaction(function () use ($request, $id, $data): JsonResponse {
+            $row = SubscriptionUpgradeRequest::query()->whereKey($id)->lockForUpdate()->first();
+            if ($row === null) {
+                return ApiResponse::error('NOT_FOUND', 'Request not found.', 404);
+            }
+            if ($row->status !== SubscriptionUpgradeRequest::PENDING) {
+                return ApiResponse::error('UPGRADE_REQUEST_CLOSED', 'This request is already closed.', 409);
+            }
+            $row->update(['status' => SubscriptionUpgradeRequest::DECLINED, 'resolution_note' => $data['note'], 'resolved_by' => $request->user()?->id, 'resolved_at' => now()]);
+
+            return ApiResponse::success(['id' => $row->id, 'status' => $row->status]);
+        });
     }
 }

@@ -80,6 +80,8 @@ export async function apiClient<T>(
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     'Accept': 'application/json',
+    // A header a plain HTML form cannot send: the API only honours the session cookie for state changes when it is present (CSRF defence).
+    'X-Requested-With': 'XMLHttpRequest',
     ...(options.headers as Record<string, string> || {}),
   };
 
@@ -183,6 +185,7 @@ export async function apiBlob(endpoint: string, options: RequestInit = {}): Prom
 
   const headers: Record<string, string> = {
     Accept: '*/*',
+    'X-Requested-With': 'XMLHttpRequest',
     ...(businessId ? { 'X-Business-Id': businessId } : {}),
     ...(token && !((options.headers as Record<string, string>)?.Authorization) ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers as Record<string, string> || {}),

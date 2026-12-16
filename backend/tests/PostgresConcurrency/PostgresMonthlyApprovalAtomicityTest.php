@@ -4,6 +4,9 @@ namespace Tests\PostgresConcurrency;
 
 use App\Domain\CommercialBilling\Onboarding\MonthlyBusinessApprovalService;
 use App\Domain\CommercialBilling\Onboarding\MonthlyEnrollment;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
+use App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService;
+use App\Models\CommercialAuditRecord;
 use App\Models\Business;
 use App\Models\BusinessBillingMode;
 use App\Models\BusinessBillingPricingVersion;
@@ -163,5 +166,157 @@ class PostgresMonthlyApprovalAtomicityTest extends TestCase
 
         $this->assertSame('pending', $business->fresh()->approval_status);
         $this->assertSame(['subscriptions' => 0, 'model_rows' => 0, 'legacy' => 0, 'pricing' => 0, 'modes' => 0], $this->counts($business));
+    }
+
+    /** A pending business whose owner accepted `$accepted` at sign-up (selection snapshot and consent row, as signup writes them). */
+    private function pendingWithSelection(SubscriptionPlanVersion $accepted): Business
+    {
+        $business = $this->pending();
+        $plan = SubscriptionPlan::findOrFail($accepted->plan_id);
+        $consents = app(SignupPlanConsentService::class);
+        $validated = ['plan' => $plan, 'version' => $accepted, 'terms_version' => $consents->termsVersion()];
+        $business->forceFill(['metadata' => ['signup_selection' => $consents->selectionSnapshot($validated, '203.0.113.9')]])->save();
+        $consents->record((string) $business->id, $validated, '203.0.113.9');
+
+        return $business->fresh();
+    }
+
+    private function fingerprintFor(SubscriptionPlanVersion $version): string
+    {
+        $svc = app(SignupTermsReconsentService::class);
+
+        return $svc->fingerprint($svc->termsFor('monthly_subscription', $version->id));
+    }
+
+    /** @return list<string> */
+    private function historyTypes(Business $business): array
+    {
+        return array_column($business->fresh()->metadata['signup_selection']['history'] ?? [], 'type');
+    }
+
+    private function approveBody(string $versionId): array
+    {
+        return ['plan_version_id' => $versionId, 'reason' => 'worker race', 'reconsent_required' => true];
+    }
+
+    public function test_an_approval_racing_a_propose_never_approves_terms_other_than_the_accepted_ones(): void
+    {
+        foreach (range(1, 4) as $round) {
+            $accepted = $this->version();
+            $other = $this->version();
+            $admin = User::factory()->create(['is_superadmin' => true]);
+            $business = $this->pendingWithSelection($accepted);
+
+            $results = $this->workers([
+                ['action' => 'approve_http', 'business_id' => $business->id, 'admin_id' => (string) $admin->id, 'body' => ['plan_version_id' => $accepted->id]],
+                ['action' => 'propose', 'business_id' => $business->id, 'version_id' => $other->id, 'admin_id' => (string) $admin->id],
+            ]);
+
+            $this->assertTrue(collect($results)->every(fn ($r) => $r['ok'] === true), "round {$round}: ".json_encode($results));
+            $fresh = $business->fresh();
+            $approve = collect($results)->firstWhere('result.status', '!=', null)['result'] ?? null;
+            if ($fresh->approval_status === 'approved') {
+                // Approval won the lock: it applied exactly the accepted plan, and the late propose found nothing pending.
+                $this->assertSame(200, $approve['status'], "round {$round}");
+                $this->assertSame($accepted->id, BusinessSubscription::where('business_id', $business->id)->value('plan_version_id'), "round {$round}");
+                $this->assertArrayNotHasKey('proposal', $fresh->metadata['signup_selection'], "round {$round}");
+                $this->assertSame([], $this->historyTypes($business), "round {$round}");
+            } else {
+                // Propose won: approval was refused with the consent code and wrote nothing.
+                $this->assertSame([409, 'FRESH_CONSENT_REQUIRED'], [$approve['status'], $approve['code']], "round {$round}");
+                $this->assertSame($other->id, $fresh->metadata['signup_selection']['proposal']['plan_version_id'], "round {$round}");
+                $this->assertSame(array_fill_keys(array_keys($this->counts($business)), 0), $this->counts($business), "round {$round}");
+            }
+        }
+    }
+
+    public function test_an_approval_racing_the_acceptance_of_the_proposed_terms_is_either_refused_or_applies_the_accepted_terms(): void
+    {
+        foreach (range(1, 4) as $round) {
+            $accepted = $this->version();
+            $proposed = $this->version();
+            $admin = User::factory()->create(['is_superadmin' => true]);
+            $owner = User::factory()->create();
+            $business = $this->pendingWithSelection($accepted);
+            $terms = app(SignupTermsReconsentService::class);
+            $terms->propose((string) $business->id, $terms->termsFor('monthly_subscription', $proposed->id), 'pre-race proposal', true, (string) $admin->id);
+
+            $results = $this->workers([
+                ['action' => 'approve_http', 'business_id' => $business->id, 'admin_id' => (string) $admin->id, 'body' => $this->approveBody($proposed->id) + ['commercial_model' => 'monthly_subscription']],
+                ['action' => 'accept', 'business_id' => $business->id, 'fingerprint' => $this->fingerprintFor($proposed), 'user_id' => (string) $owner->id],
+            ]);
+
+            $this->assertTrue(collect($results)->every(fn ($r) => $r['ok'] === true), "round {$round}: ".json_encode($results));
+            $approve = collect($results)->firstWhere('result.status', '!=', null)['result'];
+            $fresh = $business->fresh();
+            $this->assertSame($proposed->id, $fresh->metadata['signup_selection']['plan_version_id'], "round {$round}: the accept always lands");
+            $this->assertSame(1, CommercialAuditRecord::where('business_id', $business->id)->where('action', 'signup.terms_accepted')->count(), "round {$round}");
+            if ($fresh->approval_status === 'approved') {
+                // Accept won the lock: approval applied exactly what was accepted.
+                $this->assertSame(200, $approve['status'], "round {$round}");
+                $this->assertSame($proposed->id, BusinessSubscription::where('business_id', $business->id)->value('plan_version_id'), "round {$round}");
+            } else {
+                $this->assertSame([409, 'FRESH_CONSENT_REQUIRED'], [$approve['status'], $approve['code']], "round {$round}");
+                $this->assertSame(array_fill_keys(array_keys($this->counts($business)), 0), $this->counts($business), "round {$round}");
+            }
+        }
+    }
+
+    public function test_simultaneous_accepts_are_idempotent_and_leave_one_history_entry(): void
+    {
+        $accepted = $this->version();
+        $proposed = $this->version();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $owner = User::factory()->create();
+        $business = $this->pendingWithSelection($accepted);
+        $terms = app(SignupTermsReconsentService::class);
+        $terms->propose((string) $business->id, $terms->termsFor('monthly_subscription', $proposed->id), 'pre-race proposal', true, (string) $admin->id);
+        $fingerprint = $this->fingerprintFor($proposed);
+
+        $results = $this->workers(array_fill(0, 6, ['action' => 'accept', 'business_id' => $business->id, 'fingerprint' => $fingerprint, 'user_id' => (string) $owner->id]));
+
+        $this->assertTrue(collect($results)->every(fn ($r) => $r['ok'] === true && isset($r['result'])), json_encode($results));
+        $this->assertCount(1, collect($results)->filter(fn ($r) => $r['result']['already_accepted'] === false), json_encode($results));
+        $this->assertSame(['proposed', 'accepted'], $this->historyTypes($business));
+        $this->assertSame(1, CommercialAuditRecord::where('business_id', $business->id)->where('action', 'signup.terms_accepted')->count());
+        $this->assertSame($proposed->id, $business->fresh()->metadata['signup_selection']['plan_version_id']);
+        $this->assertSame($proposed->id, \App\Models\BusinessSignupPricingConsent::where('business_id', $business->id)->value('plan_version_id'));
+    }
+
+    public function test_a_propose_racing_an_accept_either_replaces_the_terms_before_the_accept_or_follows_it(): void
+    {
+        foreach (range(1, 4) as $round) {
+            $accepted = $this->version();
+            $first = $this->version();
+            $second = $this->version();
+            $admin = User::factory()->create(['is_superadmin' => true]);
+            $owner = User::factory()->create();
+            $business = $this->pendingWithSelection($accepted);
+            $terms = app(SignupTermsReconsentService::class);
+            $terms->propose((string) $business->id, $terms->termsFor('monthly_subscription', $first->id), 'first', true, (string) $admin->id);
+
+            $results = $this->workers([
+                ['action' => 'accept', 'business_id' => $business->id, 'fingerprint' => $this->fingerprintFor($first), 'user_id' => (string) $owner->id],
+                ['action' => 'propose', 'business_id' => $business->id, 'version_id' => $second->id, 'admin_id' => (string) $admin->id],
+            ]);
+
+            $this->assertTrue(collect($results)->every(fn ($r) => $r['ok'] === true), "round {$round}: ".json_encode($results));
+            $fresh = $business->fresh();
+            $selection = $fresh->metadata['signup_selection'];
+            $acceptRefused = collect($results)->pluck('refused')->filter()->first();
+            if ($acceptRefused === null) {
+                // Accept ran first: the owner accepted `first`, then `second` was proposed on top of it (never accepted).
+                $this->assertSame(['proposed', 'accepted', 'proposed'], $this->historyTypes($business), "round {$round}");
+                $this->assertSame($first->id, $selection['plan_version_id'], "round {$round}");
+                $this->assertSame($second->id, $selection['proposal']['plan_version_id'], "round {$round}");
+            } else {
+                // Propose ran first: the owner's fingerprint no longer matches, so nothing was accepted.
+                $this->assertSame('FRESH_CONSENT_STALE', $acceptRefused, "round {$round}");
+                $this->assertSame(['proposed', 'proposed'], $this->historyTypes($business), "round {$round}");
+                $this->assertSame($accepted->id, $selection['plan_version_id'], "round {$round}");
+                $this->assertSame($second->id, $selection['proposal']['plan_version_id'], "round {$round}");
+            }
+            $this->assertNotSame($second->id, $selection['plan_version_id'], "round {$round}: the second proposal is never treated as accepted");
+        }
     }
 }

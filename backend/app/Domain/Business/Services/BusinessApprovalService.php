@@ -5,6 +5,8 @@ namespace App\Domain\Business\Services;
 use App\Domain\CommercialBilling\BillingModeService;
 use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
+use App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService;
 use App\Models\Business;
 use App\Models\Plan;
 use App\Models\Subscription;
@@ -52,6 +54,16 @@ final class BusinessApprovalService
                 throw $business->approval_status === 'approved'
                     ? new BusinessApprovalException('BUSINESS_ALREADY_APPROVED', 'This business is already approved. Its free trial and pricing were not changed.')
                     : new BusinessApprovalException('BUSINESS_NOT_PENDING', 'Only a business waiting for approval can be approved.');
+            }
+
+            // Authoritative fresh-consent check on the row just locked (propose and accept take the same lock): this approval applies PAYG, so the
+            // customer must have accepted PAYG, with no proposal or moved terms waiting. Holds for every caller (SuperAdmin, auto-approve, jobs),
+            // not only the controller gate. A business with no recorded selection (legacy / SuperAdmin-created) is unaffected.
+            $reconsent = app(SignupTermsReconsentService::class);
+            $accepted = $reconsent->selection($business);
+            if ($accepted !== null && app(SignupPlanConsentService::class)->enabled()
+                && (($accepted['model'] ?? null) !== BusinessCommercialModel::MODEL_PAYG || $reconsent->pending($business) !== null)) {
+                throw new BusinessApprovalException(SignupTermsReconsentService::REQUIRED, 'The customer has not accepted these terms yet. This restaurant cannot be approved until they do.');
             }
 
             $payg = $this->modes->isEligibleAsNewBusiness($business);

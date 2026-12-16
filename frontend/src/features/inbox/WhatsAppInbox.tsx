@@ -1380,6 +1380,9 @@ export function WhatsAppInbox() {
   const menuItemClass = 'flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-ink hover:bg-counter sm:min-h-9';
 
   return (
+    <div className="space-y-3">
+    {/* The plan lock sits above the inbox at full width (not squeezed into the chat list); it renders nothing while the inbox is open. */}
+    <ModuleLockNotice feature="whatsapp_gateway" />
     <div className="relative flex h-[calc(100dvh-88px)] min-h-[400px] overflow-hidden rounded-xl border border-line bg-paper sm:h-[calc(100dvh-116px)] sm:min-h-[500px]" data-testid="inbox">
       {/* Chat list */}
       <section
@@ -1390,7 +1393,6 @@ export function WhatsAppInbox() {
         )}
         data-testid="inbox-list"
       >
-        <div className="max-h-72 overflow-y-auto empty:hidden"><ModuleLockNotice feature="whatsapp_gateway" /></div>
         <div className="space-y-3 border-b border-line p-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-baseline gap-2 text-lg font-semibold text-ink">
@@ -2469,6 +2471,7 @@ export function WhatsAppInbox() {
         confirmText="Delete messages"
         variant="danger"
       />
+    </div>
     </div>
   );
 }

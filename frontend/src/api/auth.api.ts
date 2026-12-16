@@ -98,6 +98,9 @@ export const authApi = {
     price_minor?: number;
     pricing_consent?: boolean;
     pricing_terms_version?: string;
+    /** Pay-as-you-go choice: commercial_model 'payg' with the terms fingerprint the applicant was shown. */
+    commercial_model?: 'payg';
+    payg_terms_version?: string;
     city?: string;
     area?: string;
     cuisine?: string;

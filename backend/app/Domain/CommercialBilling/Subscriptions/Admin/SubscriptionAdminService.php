@@ -145,6 +145,13 @@ class SubscriptionAdminService
         $notice = (int) config('commercial_billing.subscription.plan_change_notice_days', 30);
         $earliest = $consented ? $now : $now->addDays($notice);
         $suggested = $this->firstRenewalBoundaryOnOrAfter($subscription, $earliest);
+        // The next renewal may already be invoiced or paid: a change never replaces that, so it starts at the first boundary AFTER everything issued.
+        $issued = \App\Models\SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('status', '<>', 'void')->max('expected_period_start');
+        $latestPeriod = \App\Models\SubscriptionPeriod::query()->where('subscription_id', $subscription->id)->whereNull('voided_at')->max('starts_at');
+        $floor = collect([$issued, $latestPeriod])->filter()->map(fn ($v) => CarbonImmutable::parse($v, 'UTC'))->max();
+        if ($suggested !== null && $floor !== null && $suggested->lessThanOrEqualTo($floor)) {
+            $suggested = $this->firstRenewalBoundaryOnOrAfter($subscription, $floor->addSecond());
+        }
 
         return [
             'from' => $this->versionFacts($current), 'to' => $this->versionFacts($target),

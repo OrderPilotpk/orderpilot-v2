@@ -11,4 +11,13 @@ return [
     | for the launch days, to be turned off again (set it to false and redeploy) when the manual approval is wanted back.
     */
     'auto_approve' => (bool) env('REGISTRATION_AUTO_APPROVE', false),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Offer pay-as-you-go (PAYG) to new sign-ups on the public plans API and the sign-up page
+    |--------------------------------------------------------------------------
+    | On by default: PAYG is what a newly approved restaurant gets today. Set REGISTRATION_PAYG_PUBLIC_ENABLED=false to stop listing it
+    | publicly and to refuse a PAYG choice at sign-up. Its terms always come from the PAYG pricing terms in force, never from here.
+    */
+    'payg_public_enabled' => (bool) env('REGISTRATION_PAYG_PUBLIC_ENABLED', true),
 ];

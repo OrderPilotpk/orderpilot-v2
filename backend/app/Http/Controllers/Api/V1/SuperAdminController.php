@@ -21,6 +21,7 @@ use App\Domain\CommercialBilling\CommercialPricingProvisioner;
 use App\Domain\CommercialBilling\Onboarding\MonthlyBusinessApprovalService;
 use App\Domain\CommercialBilling\Onboarding\OnboardingException;
 use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
+use App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService;
 use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Enums\BusinessMemberRole;
@@ -273,7 +274,18 @@ class SuperAdminController extends Controller
 
         $businesses = $query->latest()->paginate(20);
 
-        $items = collect($businesses->items())->map(function ($b) {
+        // Monthly restaurants: the list must show the monthly plan they are on (and its state), not the legacy plan field / "Business Plan".
+        $monthlySubs = \App\Models\BusinessSubscription::query()->whereIn('business_id', collect($businesses->items())->pluck('id'))->get()->keyBy('business_id');
+        $monthlyVersions = \App\Models\SubscriptionPlanVersion::query()->whereIn('id', $monthlySubs->pluck('plan_version_id'))->get()->keyBy('id');
+        $statusReader = app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader::class);
+
+        $items = collect($businesses->items())->map(function ($b) use ($monthlySubs, $monthlyVersions, $statusReader) {
+            $monthly = $monthlySubs[$b->id] ?? null;
+            $monthlyPlan = $monthly ? [
+                'name' => $monthlyVersions[$monthly->plan_version_id]->name ?? null,
+                'state' => $statusReader->statusOf($monthly)->state,
+                'scheduled_plan_pending' => $monthly->scheduled_plan_version_id !== null,
+            ] : null;
             $owner = $b->users->first();
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
@@ -294,7 +306,8 @@ class SuperAdminController extends Controller
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
                 'is_trial_expired' => $b->isTrialExpiredForDisplay(),
                 'is_trial_active' => $b->isTrialActive(),
-                'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
+                'plan' => $monthlyPlan['name'] ?? $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
+                'monthly_plan' => $monthlyPlan,
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
                     'id' => $owner->id,
@@ -490,6 +503,17 @@ class SuperAdminController extends Controller
         if ($monthlyStatus !== null) {
             $planAccess['monthly_subscription'] = $monthlyStatus->toArray() + ['subscription_id' => $monthlyStatus->subscriptionId, 'plan_version_id' => $monthlyStatus->entitledVersionId];
             $planAccess['trial_expired'] = false;
+            // The plan a monthly restaurant is really on (the entitled published version), not the legacy subscription row or "No active plan".
+            $entitledVersion = \App\Models\SubscriptionPlanVersion::query()->find($monthlyStatus->entitledVersionId);
+            if ($entitledVersion !== null) {
+                $planAccess['active_subscription'] = [
+                    'id' => (string) $monthlyStatus->subscriptionId, 'plan_id' => (string) $entitledVersion->plan_id,
+                    'plan_name' => $entitledVersion->name.' (version '.$entitledVersion->version.')', 'status' => $monthlyStatus->state,
+                    'billing_cycle' => 'monthly', 'amount' => $entitledVersion->price_minor / 100, 'currency' => $entitledVersion->currency ?? 'PKR',
+                    'starts_at' => $monthlyStatus->since?->toIso8601String(), 'trial_ends_at' => $monthlyStatus->state === 'trialing' ? $monthlyStatus->coveredUntil?->toIso8601String() : null,
+                    'current_period_ends_at' => $monthlyStatus->coveredUntil?->toIso8601String(),
+                ];
+            }
         }
 
         $computedStatus = match ($business->approval_status) {
@@ -756,6 +780,85 @@ class SuperAdminController extends Controller
     }
 
     /**
+     * Fresh consent: approval is refused (409 FRESH_CONSENT_REQUIRED) while the customer has not accepted the terms approval would apply.
+     * A model/package different from what the customer accepted is stored as a proposal (needs a reason, as before); terms that moved on
+     * their own (PAYG terms version, consent text) are derived. A proposal can be withdrawn explicitly (`withdraw_proposal` + reason).
+     *
+     * @param  array<string, mixed>  $selection
+     */
+    private function freshConsentGate(Request $request, Business $pending, array $selection, string $model): ?JsonResponse
+    {
+        $svc = app(SignupTermsReconsentService::class);
+        $actor = (string) $request->user()?->id;
+        $reason = trim((string) $request->input('reason', ''));
+
+        if (isset($selection['proposal']) && filter_var($request->input('withdraw_proposal'), FILTER_VALIDATE_BOOLEAN)) {
+            if (mb_strlen($reason) < 3) {
+                return ApiResponse::error('VALIDATION_ERROR', 'Give a reason for withdrawing the proposed terms.', 422, ['reason' => ['Give a reason for withdrawing the proposed terms.']]);
+            }
+            $svc->withdraw((string) $pending->id, $reason, $actor);
+            $pending = $pending->fresh();
+            $selection = $svc->selection($pending) ?? $selection;
+            $model = (string) ($selection['model'] ?? $model);
+        }
+
+        // What the request asks approval to apply (the customer's own accepted terms by default).
+        $askedVersion = $request->input('plan_version_id');
+        $askedVersion = is_string($askedVersion) && $askedVersion !== '' ? $askedVersion : null;
+        $reqVersion = $askedVersion ?? ($model === ($selection['model'] ?? null) ? ($selection['plan_version_id'] ?? null) : null);
+        // Choosing monthly without a plan version: the monthly approval reports that itself (422).
+        if ($model === BusinessCommercialModel::MODEL_MONTHLY && $reqVersion === null) {
+            // Only when the customer's own accepted model is already monthly. Otherwise the approval would fall back to a stale plan the
+            // customer accepted earlier (before they moved to PAYG), skipping their latest acceptance.
+            if (($selection['model'] ?? null) === BusinessCommercialModel::MODEL_MONTHLY) {
+                return null;
+            }
+
+            return ApiResponse::error('VALIDATION_ERROR', 'Choose the monthly plan to propose to the customer.', 422, ['plan_version_id' => ['Choose the monthly plan to propose to the customer.']]);
+        }
+        $same = fn (array $terms): bool => $model === ($terms['model'] ?? null) && ($model === BusinessCommercialModel::MODEL_PAYG || (string) $reqVersion === (string) ($terms['plan_version_id'] ?? ''));
+        $stored = is_array($selection['proposal'] ?? null) ? $selection['proposal'] : null;
+
+        if ($stored !== null && $same($stored)) {
+            return $this->freshConsentResponse($pending, 'Waiting for the customer to accept the updated terms. This restaurant cannot be approved until they do.');
+        }
+        if ($same($selection)) {
+            if ($stored !== null) {
+                return $this->freshConsentResponse($pending, 'A change to the terms is waiting for the customer to accept it. Withdraw it first to approve the terms they accepted.');
+            }
+            if ($svc->pending($pending) !== null) {
+                return $this->freshConsentResponse($pending, 'Waiting for the customer to accept the updated terms. This restaurant cannot be approved until they do.');
+            }
+
+            return null;
+        }
+
+        $reconsent = $request->has('reconsent_required') ? filter_var($request->input('reconsent_required'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) : null;
+        if (mb_strlen($reason) < 3 || $reconsent === null) {
+            return ApiResponse::error('VALIDATION_ERROR', 'The customer accepted different terms. Give a reason and say whether they must accept the new terms again.', 422, ['reason' => ['Give a reason for choosing terms the applicant did not accept.'], 'reconsent_required' => ['Say whether the owner must accept the new terms again.']]);
+        }
+        try {
+            $target = $svc->termsFor($model, $reqVersion);
+        } catch (OnboardingException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+        if ($target === null) {
+            return ApiResponse::error('PAYG_NOT_AVAILABLE', 'Pay-as-you-go is not available right now.', 422);
+        }
+        $svc->propose((string) $pending->id, $target, $reason, $reconsent, $actor);
+        $this->consentProposalStored = true;
+
+        return $this->freshConsentResponse($pending->fresh(), 'The customer must accept the new terms before this restaurant can be approved. They were asked to review them.');
+    }
+
+    private function freshConsentResponse(Business $pending, string $message): JsonResponse
+    {
+        $view = app(SignupTermsReconsentService::class)->view($pending);
+
+        return ApiResponse::error(SignupTermsReconsentService::REQUIRED, $message, 409, ['previous' => $view['previous'], 'proposed' => $view['proposed'], 'reason' => $view['reason']]  /* objects first: the client keeps the message when the first detail is not a sentence */);
+    }
+
+    /**
      * Approve a pending business registration: the one approval instant starts the free trial (exactly 14 days for a new
      * PAYG restaurant) and its pricing, all in one transaction (BusinessApprovalService). A business that is not pending
      * is a 409 and nothing changes; a trial length other than the allowed one is a 422; a business that cannot be priced
@@ -763,12 +866,66 @@ class SuperAdminController extends Controller
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
-        Business::findOrFail($id);
+        if (! app(SignupPlanConsentService::class)->enabled()) {
+            return $this->approveBusinessUnderGate($request, $id);
+        }
+
+        // Fresh consent is validated under the same lock propose() and accept() take (the business row), inside the approval transaction:
+        // a concurrent propose/accept waits for this transaction (or we wait for it), so approval never applies terms the customer has not
+        // accepted. The gate and the approval read the locked row; nothing is read from before the lock.
+        $this->consentProposalStored = false;
+        $refused = null;
+        try {
+            return DB::transaction(function () use ($request, $id, &$refused): JsonResponse {
+                Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+
+                $response = $this->approveBusinessUnderGate($request, $id);
+                // A refused approval rolls back everything done in this request, including a proposal withdrawal. The one thing that must
+                // persist with its 409 is a new proposal (that refusal exists precisely to record it).
+                if ($response->getStatusCode() >= 400 && ! $this->consentProposalStored) {
+                    $refused = $response;
+                    throw new \RuntimeException('approval refused: rolling back');
+                }
+
+                return $response;
+            });
+        } catch (\RuntimeException $e) {
+            if ($refused !== null) {
+                // Outside the rolled-back transaction: a pricing-text change that blocked this approval is audited once per business and version.
+                $business = Business::find($id);
+                if ($business !== null) {
+                    app(SignupTermsReconsentService::class)->auditTextChange($business);
+                }
+
+                return $refused;
+            }
+            throw $e;
+        }
+    }
+
+    private bool $consentProposalStored = false;
+
+    private function approveBusinessUnderGate(Request $request, string $id): JsonResponse
+    {
+        $pending = Business::findOrFail($id);
+        $selection = null;
+        $paygMismatchReason = null;
 
         // Monthly onboarding control ON: the SuperAdmin must confirm the commercial model. With the control OFF this block is skipped
         // entirely and the request is handled exactly as before.
         if (app(SignupPlanConsentService::class)->enabled()) {
-            $model = $request->input('commercial_model');
+            // The customer's own selection at sign-up is the default: approval never silently replaces it.
+            $selection = is_array($pending->metadata['signup_selection'] ?? null) ? $pending->metadata['signup_selection'] : null;
+            $model = $request->input('commercial_model') ?: ($selection['model'] ?? null);
+            if ($selection !== null) {
+                $blocked = $this->freshConsentGate($request, $pending, $selection, (string) $model);
+                if ($blocked !== null) {
+                    return $blocked;
+                }
+                // A withdrawn proposal changes the stored selection.
+                $selection = is_array($pending->fresh()->metadata['signup_selection'] ?? null) ? $pending->fresh()->metadata['signup_selection'] : $selection;
+                $model = $request->input('commercial_model') ?: ($selection['model'] ?? null);
+            }
             if (! in_array($model, [BusinessCommercialModel::MODEL_MONTHLY, BusinessCommercialModel::MODEL_PAYG], true)) {
                 return ApiResponse::error('VALIDATION_ERROR', 'Confirm the commercial model for this restaurant: monthly subscription or pay-as-you-go.', 422, ['commercial_model' => ['Choose monthly_subscription or payg.']]);
             }
@@ -806,6 +963,16 @@ class SuperAdminController extends Controller
         }
 
         $business = $result->business;
+        if ($selection !== null) {
+            // Record what approval did with the customer's selection. Terms that changed before approval were accepted by the customer
+            // first (fresh consent), so what changed is read from the consent history, not from a flag the SuperAdmin typed.
+            $accepted = collect($selection['history'] ?? [])->where('type', 'accepted')->last();
+            $changed = $accepted !== null && in_array($accepted['reason_code'] ?? null, ['model_changed', 'package_changed'], true);
+            $selection['confirmed'] = ['model' => BusinessCommercialModel::MODEL_PAYG, 'at' => now()->toIso8601String(), 'by' => (string) $request->user()?->id,
+                'changed_from_selection' => $changed, 'reconsent_required' => $accepted !== null, 'terms_changed_since_consent' => false,
+                'reason' => $changed ? ($accepted['proposal_reason'] ?? null) : null];
+            $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['signup_selection' => $selection])])->save();
+        }
         $pricingNote = $result->pricing === CommercialPricingProvisioner::APPLIED ? ' Commercial pricing was applied.' : ' Its existing commercial pricing was kept.';
         $trialNote = $result->trialKept
             ? 'Its original free trial dates were kept.'

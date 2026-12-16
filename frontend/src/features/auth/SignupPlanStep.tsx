@@ -1,4 +1,5 @@
-import type { PublicPlan } from '../../api/onboarding.api';
+import { CheckCircle2 } from 'lucide-react';
+import type { PublicPayg, PublicPlan } from '../../api/onboarding.api';
 import { formatPrice } from '../superadmin/finance/plans/planLogic';
 
 interface Props {
@@ -7,6 +8,10 @@ interface Props {
   onSelect: (slug: string) => void;
   consent: boolean;
   onConsent: (accepted: boolean) => void;
+  /** The public pay-as-you-go option, listed next to the monthly plans when the backend offers it. */
+  payg?: PublicPayg | null;
+  paygSelected?: boolean;
+  onSelectPayg?: () => void;
   /** Shown above the plans: a refused choice (changed price, missing choice or consent). */
   notice?: string | null;
 }
@@ -16,8 +21,13 @@ interface Props {
  * choice, Space selects, and the consent checkbox names the plan, its version and the price. Only what the public plans API returns is
  * shown, so no unavailable feature is ever advertised.
  */
-export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConsent, notice }: Props) {
-  const selected = plans.find((p) => p.slug === selectedSlug) ?? null;
+export function paygTermsText(p: PublicPayg): string {
+  const cap = p.max_fee_minor === null ? 'with no per-order maximum' : `up to ${formatPrice(p.max_fee_minor)} per order`;
+  return `${p.commission_percent}% commission on each eligible order (${cap}), prepaid wallet, minimum top-up ${formatPrice(p.minimum_topup_minor)}`;
+}
+
+export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConsent, notice, payg, paygSelected = false, onSelectPayg }: Props) {
+  const selected = paygSelected ? null : plans.find((p) => p.slug === selectedSlug) ?? null;
   return (
     <fieldset className="space-y-4 border-t border-line pt-6" data-testid="signup-plan-step">
       <legend className="sr-only">Choose your plan</legend>
@@ -33,7 +43,7 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
             <label
               key={plan.slug}
               htmlFor={id}
-              className={`flex cursor-pointer flex-col gap-2 rounded-lg border p-4 focus-within:ring-2 focus-within:ring-accent ${checked ? 'border-accent bg-accent/5' : 'border-line'}`}
+              className={`flex cursor-pointer flex-col gap-3 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-accent hover:bg-counter/60 ${checked ? 'border-accent bg-accent-soft/40' : 'border-line bg-paper'}`}
               data-testid={`plan-option-${plan.slug}`}
             >
               <span className="flex items-start gap-3">
@@ -47,20 +57,44 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
                   className="mt-1 h-5 w-5 shrink-0 accent-accent"
                 />
                 <span className="min-w-0">
-                  <span className="block text-base font-semibold text-ink">{plan.name}{plan.is_recommended ? <span className="ml-2 text-sm font-normal text-accent">Recommended</span> : null}</span>
-                  <span className="block text-base text-ink" data-testid={`plan-price-${plan.slug}`}>{formatPrice(plan.price.amount_minor)} per month</span>
+                  <span className="block text-base font-semibold text-ink">{plan.name}{plan.is_recommended ? <span className="ml-2 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent-strong">Recommended</span> : null}</span>
+                  <span className="block text-ink" data-testid={`plan-price-${plan.slug}`}><span className="text-2xl font-bold tracking-tight tabular-nums">{formatPrice(plan.price.amount_minor)}</span> <span className="text-sm text-ink-muted">per month</span></span>
                 </span>
               </span>
               {plan.description && <span className="text-sm text-ink-muted">{plan.description}</span>}
               {plan.features.length > 0 && (
-                <ul className="list-disc space-y-0.5 pl-9 text-sm text-ink-muted">
-                  {plan.features.map((f) => <li key={f.key}>{f.label}</li>)}
+                <ul className="space-y-1.5 border-t border-line pt-3 text-sm text-ink">
+                  {plan.features.map((f) => <li key={f.key} className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" /><span>{f.label}</span></li>)}
                 </ul>
               )}
             </label>
           );
         })}
+        {payg && onSelectPayg && (
+          <label
+            htmlFor="plan-payg"
+            className={`flex cursor-pointer flex-col gap-3 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-accent hover:bg-counter/60 ${paygSelected ? 'border-accent bg-accent-soft/40' : 'border-line bg-paper'}`}
+            data-testid="plan-option-payg"
+          >
+            <span className="flex items-start gap-3">
+              <input id="plan-payg" type="radio" name="plan" value="payg" checked={paygSelected} onChange={onSelectPayg} className="mt-1 h-5 w-5 shrink-0 accent-accent" />
+              <span className="min-w-0">
+                <span className="block text-base font-semibold text-ink">Pay as you go</span>
+                <span className="block text-sm text-ink-muted" data-testid="payg-terms">{paygTermsText(payg)}</span>
+              </span>
+            </span>
+          </label>
+        )}
       </div>
+
+      {paygSelected && payg && (
+        <div className="flex items-start gap-3">
+          <input id="plan-consent" type="checkbox" checked={consent} onChange={(e) => onConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 rounded border-line-strong accent-accent focus-visible:ring-2 focus-visible:ring-accent" />
+          <label htmlFor="plan-consent" className="cursor-pointer select-none text-base text-ink" data-testid="plan-consent-label">
+            I accept pay as you go: {paygTermsText(payg)}, starting after my free trial.
+          </label>
+        </div>
+      )}
 
       {selected && (
         <div className="flex items-start gap-3">

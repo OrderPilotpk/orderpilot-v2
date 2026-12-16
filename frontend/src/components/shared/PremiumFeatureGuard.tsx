@@ -51,15 +51,19 @@ export function PremiumLockedScreen({ feature, lock }: { feature: PremiumFeature
     const reason = lock === 'unknown' ? 'unknown' : (monthlyLockFor(entitlement) ?? 'not_in_plan');
     const inactive = reason === 'subscription_inactive';
     return (
-      <section className="mx-auto max-w-xl space-y-3 rounded-xl border border-line bg-paper p-6" data-testid="premium-locked" data-lock={lock} data-monthly-reason={reason} aria-labelledby="premium-locked-title">
-        <h2 id="premium-locked-title" className="flex items-center gap-2 text-lg font-semibold text-ink">
-          <Lock className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
-          {reason === 'unavailable' ? `${label} is not available` : `${label} is locked`}
-        </h2>
-        <p className="text-base text-ink">{MONTHLY_LOCK_COPY[reason]}</p>
+      <section className="mx-auto w-full max-w-3xl space-y-4 rounded-xl border border-line bg-paper p-5 sm:p-8" data-testid="premium-locked" data-lock={lock} data-monthly-reason={reason} aria-labelledby="premium-locked-title">
+        <div className="flex items-start gap-3 sm:gap-4">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-strong" aria-hidden="true"><Lock className="h-5 w-5" /></span>
+          <div className="min-w-0 space-y-1">
+            <h2 id="premium-locked-title" className="text-xl font-semibold text-ink sm:text-2xl">
+              {reason === 'unavailable' ? `${label} is not available` : `${label} is locked`}
+            </h2>
+            <p className="text-base text-ink-muted">{MONTHLY_LOCK_COPY[reason]}</p>
+          </div>
+        </div>
         {inactive && <Link to="/billing" className="inline-flex min-h-11 items-center rounded-lg bg-accent px-3 text-sm font-semibold text-accent-on hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2">Open billing</Link>}
-        {reason === 'not_in_plan' && <UnlockPlans feature={feature} />}
-        {(reason === 'admin_switch' || reason === 'account_not_operational' || reason === 'not_in_plan') && <p className="text-sm text-ink-muted">To ask about this, contact OrderPilot support.</p>}
+        {reason === 'not_in_plan' && <UnlockPlans feature={feature} showPlans />}
+        {(reason === 'admin_switch' || reason === 'account_not_operational') && <p className="text-sm text-ink-muted">To ask about this, contact OrderPilot support.</p>}
         {reason === 'unknown' && (
           <Button variant="outline" disabled={retrying} onClick={retry} className="h-11">
             Try again

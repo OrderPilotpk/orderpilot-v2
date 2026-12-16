@@ -22,7 +22,7 @@ class UpgradeRequestTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['commercial_billing.monthly.plan_publication_enabled' => true, 'commercial_billing.monthly.servicing_enabled' => true]);
+        config(['commercial_billing.monthly.plan_publication_enabled' => true, 'commercial_billing.monthly.servicing_enabled' => true, 'commercial_billing.subscription.upgrade_requests_enabled' => true]);
     }
 
     /** A published plan as the public API sees it: its current version is the published one. */
@@ -54,6 +54,18 @@ class UpgradeRequestTest extends TestCase
         app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionService::class)->grantComplimentary($subscription->id, 1, 'fixture coverage', $this->actor(), null, CarbonImmutable::now());   // a covered period: a plan change needs a renewal boundary
 
         return [$business, $owner, $plans];
+    }
+
+    public function test_the_change_plan_window_lists_every_published_plan_and_a_request_for_any_of_them_is_accepted(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+
+        $r = $this->asOwner($owner, $business, 'GET', 'recommendations?feature=plan_change')->assertOk();
+        $this->assertEqualsCanonicalizing(array_map(fn ($p) => $p->id, array_values($plans)), array_column($r->json('data.plans'), 'plan_version_id'));
+        $this->assertTrue(collect($r->json('data.plans'))->firstWhere('plan_version_id', $plans['whatsapp']->id)['is_current']);
+
+        $this->asOwner($owner, $business, 'POST', 'upgrade-requests', ['feature' => 'plan_change', 'plan_version_id' => $plans['qrweb']->id, 'note' => 'Asked from Website'])
+            ->assertStatus(201)->assertJsonPath('data.feature', 'plan_change');
     }
 
     public function test_a_locked_feature_recommends_exactly_the_published_plans_that_unlock_it_cheapest_first(): void
@@ -152,6 +164,26 @@ class UpgradeRequestTest extends TestCase
         $covered = app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionPeriodAppender::class)->coveredUntil($sub);
         $this->assertTrue($sub->scheduled_effective_period_start->equalTo($covered), 'effective at the renewal boundary');
         $this->assertSame($plans['whatsapp']->id, $sub->plan_version_id, 'the plan itself is unchanged until that boundary');
+    }
+
+    public function test_a_decided_request_stays_decided_and_a_second_ask_replays_the_pending_one(): void
+    {
+        [$business, $owner, $plans] = $this->world();
+        $admin = User::factory()->create(['is_superadmin' => true, 'email_verified_at' => now()]);
+        $base = '/api/v1/superadmin/subscription-billing/upgrade-requests';
+        $ask = fn () => $this->asOwner($owner, $business, 'POST', 'upgrade-requests', ['feature' => 'website_customization', 'plan_version_id' => $plans['qrweb']->id]);
+
+        $first = $ask()->assertCreated()->json('data.id');
+        $this->assertSame($first, $ask()->assertOk()->json('data.id'), 'a second ask returns the pending request, it never creates another');
+        $this->assertSame(1, SubscriptionUpgradeRequest::query()->where('business_id', $business->id)->count());
+
+        // approved: a later rejection or withdrawal cannot undo the decision (the plan change stays scheduled and consistent with it)
+        $this->actingAs($admin)->postJson("$base/$first/approve", ['note' => 'Agreed'])->assertOk();
+        $this->actingAs($admin)->postJson("$base/$first/reject", ['note' => 'changed my mind'])->assertStatus(409)->assertJsonPath('error.code', 'UPGRADE_REQUEST_CLOSED');
+        $this->actingAs($admin)->postJson("$base/$first/approve", ['note' => 'again'])->assertStatus(409)->assertJsonPath('error.code', 'UPGRADE_REQUEST_CLOSED');
+        $this->asOwner($owner, $business, 'DELETE', "upgrade-requests/$first")->assertOk();
+        $this->assertSame('approved', SubscriptionUpgradeRequest::find($first)->status);
+        $this->assertNotNull(\App\Models\BusinessSubscription::query()->where('business_id', $business->id)->value('scheduled_plan_version_id'));
     }
 
     private function money($plans): array

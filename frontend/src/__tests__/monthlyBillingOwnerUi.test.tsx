@@ -9,7 +9,7 @@ import { walletBillingApi } from '../features/settings/api/walletBillingApi';
 import { MonthlyBilling } from '../features/billing/subscription/MonthlyBilling';
 import { BillingModeSwitch } from '../features/settings/components/BillingModeSwitch';
 import {
-  subscriptionBillingApi, describePaymentError, saveBlob,
+  subscriptionBillingApi, describePaymentError, saveBlob, printBlob,
   type OwnerSubscription, type OwnerSubscriptionOverview, type SubscriptionInvoice, type SubscriptionPayment,
 } from '../features/billing/subscription/subscriptionBillingApi';
 
@@ -18,7 +18,8 @@ vi.mock('../features/billing/subscription/subscriptionBillingApi', async (import
   return {
     ...actual,
     saveBlob: vi.fn(),
-    subscriptionBillingApi: { getOverview: vi.fn(), getInvoices: vi.fn(), getPayments: vi.fn(), downloadInvoicePdf: vi.fn(), downloadReceipt: vi.fn(), submitPayment: vi.fn() },
+    printBlob: vi.fn(),
+    subscriptionBillingApi: { getModelTransition: vi.fn(), requestModelTransition: vi.fn(), requestMonthlyTransition: vi.fn(), withdrawModelTransition: vi.fn(), getOverview: vi.fn(), getInvoices: vi.fn(), getPayments: vi.fn(), downloadInvoicePdf: vi.fn(), downloadReceipt: vi.fn(), submitPayment: vi.fn() },
   };
 });
 vi.mock('../features/settings/api/walletBillingApi', async (importOriginal) => {
@@ -74,7 +75,7 @@ function load(o: OwnerSubscriptionOverview, invoices: SubscriptionInvoice[] = []
   wallet.getReceivingAccounts.mockResolvedValue([account as any]);
 }
 
-beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); open(); });
+beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); open(); api.getModelTransition.mockResolvedValue({ current_model: 'monthly_subscription', enabled: false, effective_at: null, readiness: null, pending: null }); });
 afterEach(() => cleanup());
 
 describe('subscription status card', () => {
@@ -446,5 +447,224 @@ describe('gating: only monthly restaurants get the subscription page', () => {
     expect((await screen.findByTestId('weekly-billing-retired')).textContent).toMatch(/Weekly billing has been retired/);
     expect(screen.queryByTestId('monthly-billing')).toBeNull();
     expect(api.getOverview).not.toHaveBeenCalled();
+  });
+});
+
+describe('invoice and receipt detail', () => {
+  const paid = () => invoice({ id: 'i0', invoice_number: 'INV-0000', status: 'paid', paid_at: '2026-11-25T07:00:00+00:00', payment: { id: 'pay0', status: 'verified' }, has_receipt: true });
+  const verified = () => payment({ id: 'pay0', invoice_id: 'i0', invoice_number: 'INV-0000', status: 'verified', verified_at: '2026-11-25T07:00:00+00:00', external_reference: 'REFPAID99', activated_period: { starts_at: '2026-11-30T19:00:00+00:00', ends_at: '2026-12-31T19:00:00+00:00' } });
+
+  it('opens a branded invoice from the row, downloads and prints the server PDF, and switches to a separate receipt', async () => {
+    load(overview(), [paid()], [verified()]);
+    api.downloadInvoicePdf.mockResolvedValue(new Blob(['inv']));
+    api.downloadReceipt.mockResolvedValue(new Blob(['rec']));
+    mount();
+    await userEvent.click(await screen.findByTestId('view-invoice-INV-0000'));
+    const dialog = await screen.findByTestId('invoice-detail-dialog');
+    expect(within(dialog).getByText('OrderPilot')).toBeTruthy();
+    expect(within(dialog).getByTestId('invoice-detail-title').textContent).toBe('Invoice INV-0000');
+    expect(within(dialog).getByText(/Billed to Hub/)).toBeTruthy();
+    expect(within(dialog).getByTestId('invoice-detail-amount').textContent).toContain('15,000');
+    expect(within(dialog).getByTestId('invoice-detail-status').textContent).toBe('Paid');
+    expect(within(dialog).getByTestId('invoice-detail-payment').textContent).toContain('REFPAID99');
+
+    await userEvent.click(within(dialog).getByTestId('invoice-detail-download'));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'invoice-INV-0000.pdf'));
+    await userEvent.click(within(dialog).getByTestId('invoice-detail-print'));
+    await waitFor(() => expect(printBlob).toHaveBeenCalledTimes(1));
+    expect(api.downloadInvoicePdf).toHaveBeenCalledTimes(2);
+
+    await userEvent.click(within(dialog).getByTestId('invoice-detail-tab-receipt'));
+    expect(within(dialog).getByTestId('invoice-detail-title').textContent).toBe('Payment receipt INV-0000');
+    expect(within(dialog).getByTestId('receipt-reference').textContent).toBe('REFPAID99');
+    await userEvent.click(within(dialog).getByTestId('invoice-detail-download'));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'receipt-INV-0000.pdf'));
+    expect(api.downloadReceipt).toHaveBeenCalledWith('pay0');
+  });
+
+  it('offers no receipt for an unpaid invoice and shows an error when the document cannot be loaded', async () => {
+    load(overview(), [invoice()], []);
+    api.downloadInvoicePdf.mockRejectedValue(new Error('x'));
+    mount();
+    await userEvent.click(await screen.findByTestId('view-invoice-INV-0001'));
+    const dialog = await screen.findByTestId('invoice-detail-dialog');
+    expect(within(dialog).queryByTestId('invoice-detail-tab-receipt')).toBeNull();
+    await userEvent.click(within(dialog).getByTestId('invoice-detail-print'));
+    expect((await within(dialog).findByTestId('invoice-detail-error')).textContent).toMatch(/could not be loaded/);
+  });
+});
+
+describe('consolidated billing page', () => {
+  it('shows one payment status and one Change plan entry for a submitted payment', async () => {
+    load(overview(), [invoice({ payment: { id: 'pay1', status: 'pending_verification' } })], [payment()]);
+    mount();
+    expect(await screen.findAllByText(/waiting to be verified/)).toHaveLength(1);
+    expect(screen.queryByTestId('payment-state')).toBeNull();
+    expect(screen.queryByTestId('compare-plans')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /change plan/i })).toHaveLength(1);
+    expect(screen.queryByText(/wallet|top-up|commission/i)).toBeNull();
+  });
+});
+
+describe('owner billing-model transition', () => {
+  const paygTerms = { commission_percent: '5', max_fee_minor: 10000, minimum_topup_minor: 50000, currency: 'PKR', terms_version: 'tv1' };
+  const ready = { current_model: 'monthly_subscription', to_model: 'payg' as const, payg_terms_version: 'tv1', payg_terms: paygTerms, enabled: true, effective_at: '2026-12-31T19:00:00+00:00', readiness: { eligible: true, blockers: [], advisories: [] }, pending: null };
+
+  it('is hidden while the server says transitions are unavailable and for a manager', async () => {
+    load(overview());
+    mount();
+    await screen.findByTestId('monthly-billing');
+    expect(screen.queryByTestId('model-transition-card')).toBeNull();
+    cleanup();
+    open('manager');
+    api.getModelTransition.mockResolvedValue(ready);
+    load(overview());
+    mount();
+    await screen.findByTestId('monthly-billing');
+    expect(screen.queryByTestId('model-transition-card')).toBeNull();
+  });
+
+  it('needs consent to the PAYG terms shown, then asks Laravel to schedule it and says nothing changes before the paid period ends', async () => {
+    load(overview());
+    api.getModelTransition.mockResolvedValue(ready);
+    api.requestModelTransition.mockResolvedValue({ id: 't1', status: 'scheduled', to_model: 'payg', effective_at: ready.effective_at, is_pending: true });
+    mount();
+    await userEvent.click(await screen.findByTestId('model-transition-open'));
+    const confirm = await screen.findByTestId('model-transition-confirm') as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    const terms = screen.getByTestId('model-transition-terms').textContent ?? '';
+    expect(terms).toMatch(/5% commission on each eligible order \(up to Rs\. 100 per order\)/);
+    expect(terms).toMatch(/minimum top-up Rs\. 500/);
+    await userEvent.click(screen.getByTestId('model-transition-consent'));
+    expect(confirm.disabled).toBe(false);
+    api.getModelTransition.mockResolvedValue({ ...ready, pending: { id: 't1', status: 'scheduled', to_model: 'payg', effective_at: ready.effective_at, is_pending: true } });
+    await userEvent.click(confirm);
+    await waitFor(() => expect(api.requestModelTransition).toHaveBeenCalledTimes(1));
+    expect(typeof api.requestModelTransition.mock.calls[0][0]).toBe('string');
+    expect(api.requestModelTransition.mock.calls[0][1]).toBe('tv1');
+    expect((await screen.findByTestId('model-transition-pending')).textContent).toMatch(/monthly plan works as usual/);
+  });
+
+  it('cannot confirm the switch to PAYG when the terms to accept are not available', async () => {
+    load(overview());
+    api.getModelTransition.mockResolvedValue({ ...ready, payg_terms: null });
+    mount();
+    expect((await screen.findByTestId('model-transition-open') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('lists blockers and disables the request when readiness fails; a pending request can be withdrawn', async () => {
+    load(overview());
+    api.getModelTransition.mockResolvedValue({ ...ready, readiness: { eligible: false, blockers: [{ code: 'OPEN_SUBSCRIPTION_INVOICE', message: 'An invoice is still open.' }], advisories: [] } });
+    mount();
+    expect((await screen.findByTestId('model-transition-blockers')).textContent).toContain('An invoice is still open.');
+    expect((screen.getByTestId('model-transition-open') as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    load(overview());
+    api.getModelTransition.mockResolvedValue({ ...ready, readiness: null, pending: { id: 't9', status: 'scheduled', to_model: 'payg', effective_at: ready.effective_at, is_pending: true } });
+    api.withdrawModelTransition.mockResolvedValue({ id: 't9', status: 'cancelled', to_model: 'payg', effective_at: null, is_pending: false });
+    mount();
+    await userEvent.click(await screen.findByTestId('model-transition-withdraw'));
+    await waitFor(() => expect(api.withdrawModelTransition).toHaveBeenCalledWith('t9'));
+  });
+
+  it('a blocked or failed request says it needs OrderPilot approval, and an arranged-by-OrderPilot change cannot be withdrawn by the owner', async () => {
+    load(overview());
+    api.getModelTransition.mockResolvedValue({ ...ready, readiness: null, pending: { id: 't8', status: 'blocked', to_model: 'payg', effective_at: ready.effective_at, is_pending: true } });
+    api.withdrawModelTransition.mockRejectedValue(new ApiError('no', 403, 'COMMERCIAL_MODEL_TRANSITION_NOT_WITHDRAWABLE'));
+    mount();
+    expect((await screen.findByTestId('model-transition-pending')).textContent).toMatch(/needs OrderPilot approval/);
+    await userEvent.click(screen.getByTestId('model-transition-withdraw'));
+    expect((await screen.findByTestId('model-transition-withdraw-error')).textContent).toMatch(/only OrderPilot can withdraw it/);
+  });
+
+  it('does not offer withdrawing a change OrderPilot arranged (the server says it is not withdrawable)', async () => {
+    load(overview());
+    api.getModelTransition.mockResolvedValue({ ...ready, readiness: null, pending: { id: 't7', status: 'scheduled', to_model: 'payg', effective_at: ready.effective_at, is_pending: true, withdrawable: false } });
+    mount();
+    expect((await screen.findByTestId('model-transition-arranged')).textContent).toMatch(/only OrderPilot can withdraw it/);
+    expect(screen.queryByTestId('model-transition-withdraw')).toBeNull();
+  });
+
+  it('shows a clear message and clears the key when the terms changed under the owner', async () => {
+    load(overview());
+    api.getModelTransition.mockResolvedValue(ready);
+    api.requestModelTransition.mockRejectedValue(new ApiError('changed', 409, 'PAYG_TERMS_CHANGED'));
+    mount();
+    await userEvent.click(await screen.findByTestId('model-transition-open'));
+    await userEvent.click(await screen.findByTestId('model-transition-consent'));
+    await userEvent.click(screen.getByTestId('model-transition-confirm'));
+    expect((await screen.findByTestId('model-transition-error')).textContent).toMatch(/price or terms changed/);
+  });
+});
+
+describe('owner billing-model transition: pay-as-you-go to a monthly plan', () => {
+  const growth: any = { slug: 'growth', name: 'Growth', description: 'For busy kitchens', plan_id: 'p1', plan_version_id: 'v1', is_current: false, price: { amount_minor: 1500000, currency: 'PKR', interval: 'month' }, features: [{ key: 'ai_bot', label: 'AI ordering assistant' }, { key: 'analytics', label: 'Analytics' }] };
+  const lite: any = { slug: 'lite', name: 'Lite', description: null, plan_id: 'p2', plan_version_id: 'v2', is_current: false, price: { amount_minor: 500000, currency: 'PKR', interval: 'month' }, features: [{ key: 'web_ordering', label: 'Web ordering' }] };
+  const paygState = { current_model: 'payg', to_model: 'monthly_subscription' as const, payg_terms_version: 'tv1', payg_terms: null, plans: [lite, growth], pricing_terms_version: 'mp-1', enabled: true, effective_at: null, readiness: { eligible: true, blockers: [], advisories: [] }, pending: null };
+
+  beforeEach(() => { open('owner', 'prepaid'); });
+
+  it('is offered to a PAYG owner on the billing page beside the wallet, with each plan, its price and its features from the server', async () => {
+    api.getModelTransition.mockResolvedValue(paygState);
+    mount(<BillingModeSwitch />);
+    expect(await screen.findByTestId('payg-wallet-stub')).toBeTruthy();
+    const card = await screen.findByTestId('model-transition-card');
+    expect(within(card).getByRole('heading', { name: 'Move to a monthly plan' })).toBeTruthy();
+    expect(within(screen.getByTestId('model-transition-plan-growth')).getByText('Rs. 15,000')).toBeTruthy();
+    expect(within(screen.getByTestId('model-transition-plan-growth')).getByText('AI ordering assistant')).toBeTruthy();
+    expect(within(screen.getByTestId('model-transition-plan-lite')).getByText('Rs. 5,000')).toBeTruthy();
+  });
+
+  it('is not shown to a PAYG manager, nor when the server offers no plan', async () => {
+    open('manager', 'prepaid');
+    api.getModelTransition.mockResolvedValue(paygState);
+    mount(<BillingModeSwitch />);
+    await screen.findByTestId('payg-wallet-stub');
+    expect(screen.queryByTestId('model-transition-card')).toBeNull();
+    cleanup();
+    open('owner', 'prepaid');
+    api.getModelTransition.mockResolvedValue({ ...paygState, enabled: false, plans: [] });
+    mount(<BillingModeSwitch />);
+    await screen.findByTestId('payg-wallet-stub');
+    expect(screen.queryByTestId('model-transition-card')).toBeNull();
+  });
+
+  it('shows the exact plan and price in the consent, needs the tick, and sends that plan, its price and the terms version', async () => {
+    api.getModelTransition.mockResolvedValue(paygState);
+    api.requestMonthlyTransition.mockResolvedValue({ id: 't1', status: 'executed', to_model: 'monthly_subscription', effective_at: null, is_pending: false });
+    mount(<BillingModeSwitch />);
+    await userEvent.click(await screen.findByTestId('model-transition-choose-growth'));
+    const terms = await screen.findByTestId('model-transition-terms');
+    expect(terms.textContent).toMatch(/Growth.*Rs\. 15,000.*per month, starting now/);
+    const confirm = screen.getByTestId('model-transition-confirm') as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await userEvent.click(screen.getByTestId('model-transition-consent'));
+    expect(screen.getByTestId('model-transition-dialog').textContent).toMatch(/I agree to move to Growth at Rs\. 15,000 per month/);
+    await userEvent.click(confirm);
+    await waitFor(() => expect(api.requestMonthlyTransition).toHaveBeenCalledTimes(1));
+    const [idem, chosen, version] = api.requestMonthlyTransition.mock.calls[0];
+    expect(typeof idem).toBe('string');
+    expect(chosen.plan_version_id).toBe('v1');
+    expect(chosen.price.amount_minor).toBe(1500000);
+    expect(version).toBe('mp-1');
+    expect(api.requestModelTransition).not.toHaveBeenCalled();
+  });
+
+  it('lists the readiness blockers, disables choosing a plan, and tells the owner OrderPilot can help', async () => {
+    api.getModelTransition.mockResolvedValue({ ...paygState, readiness: { eligible: false, blockers: [{ code: 'OPEN_WALLET_HOLDS', message: 'The wallet still holds funds for orders in flight.' }], advisories: [] } });
+    mount(<BillingModeSwitch />);
+    expect((await screen.findByTestId('model-transition-blockers')).textContent).toMatch(/still holds funds.*OrderPilot support/s);
+    expect((screen.getByTestId('model-transition-choose-growth') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('refreshes and asks again when the price changed, and refuses nothing silently', async () => {
+    api.getModelTransition.mockResolvedValue(paygState);
+    api.requestMonthlyTransition.mockRejectedValue(new ApiError('changed', 409, 'SUBSCRIPTION_TERMS_CHANGED'));
+    mount(<BillingModeSwitch />);
+    await userEvent.click(await screen.findByTestId('model-transition-choose-lite'));
+    await userEvent.click(await screen.findByTestId('model-transition-consent'));
+    await userEvent.click(screen.getByTestId('model-transition-confirm'));
+    expect((await screen.findByTestId('model-transition-error')).textContent).toMatch(/price or terms changed/);
+    await waitFor(() => expect(api.getModelTransition.mock.calls.length).toBeGreaterThan(1));
   });
 });

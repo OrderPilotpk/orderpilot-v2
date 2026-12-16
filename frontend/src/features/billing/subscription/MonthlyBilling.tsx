@@ -1,66 +1,26 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Ban, CheckCircle2, Clock, Download, Hourglass, Loader2, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, CreditCard, Download, Lock, Loader2, Sparkles } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
-import { Badge } from '../../../components/ui/badge';
+import { useFeatureAvailable } from '../../../hooks/useFeatureLock';
+import { PREMIUM_FEATURE_LABELS, premiumLockFor, type PremiumFeature } from '../../../lib/premiumAccess';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { formatInZone } from '../../../lib/billingDisplay';
 import { formatPkrMinor, walletBillingApi } from '../../settings/api/walletBillingApi';
 import { useRestoreFocus } from '../../superadmin/finance/plans/useRestoreFocus';
 import { PayInvoiceDialog } from './PayInvoiceDialog';
+import { ManageSubscriptionCard } from './ManageSubscriptionCard';
+import { ChangePlanDialog } from '../../../components/shared/ChangePlanDialog';
 import { NoticeLanguageSetting } from './NoticeLanguageSetting';
+import { INVOICE_STATUS, KIND_LABELS, PAYMENT_VIEW, STATE_VIEW, StatusBadge, dayInZone } from './billingViews';
+import { InvoiceDetailDialog } from './InvoiceDetailDialog';
+import { ModelTransitionCard } from './ModelTransitionCard';
 import {
   saveBlob, subscriptionBillingApi,
-  type AiUsage, type OwnerSubscription, type PlanSnapshot, type SubscriptionInvoice, type SubscriptionPayment, type SubscriptionPaymentStatus, type SubscriptionState,
+  type AiUsage, type OwnerSubscription, type PlanSnapshot, type SubscriptionInvoice, type SubscriptionPayment,
 } from './subscriptionBillingApi';
-
-type Tone = 'success' | 'warning' | 'danger' | 'neutral';
-
-const STATE_VIEW: Record<SubscriptionState, { label: string; tone: Tone; Icon: typeof CheckCircle2 }> = {
-  trialing: { label: 'Free trial', tone: 'neutral', Icon: Hourglass },
-  active: { label: 'Active', tone: 'success', Icon: CheckCircle2 },
-  grace: { label: 'Payment overdue', tone: 'warning', Icon: AlertTriangle },
-  expired: { label: 'Expired', tone: 'danger', Icon: ShieldAlert },
-  cancelled: { label: 'Cancelled', tone: 'danger', Icon: Ban },
-};
-
-const PAYMENT_VIEW: Record<SubscriptionPaymentStatus, { label: string; tone: Tone; Icon: typeof CheckCircle2 }> = {
-  pending_verification: { label: 'Pending verification', tone: 'warning', Icon: Clock },
-  verified: { label: 'Verified', tone: 'success', Icon: CheckCircle2 },
-  rejected: { label: 'Rejected', tone: 'danger', Icon: XCircle },
-  reversed: { label: 'Reversed', tone: 'neutral', Icon: RotateCcw },
-};
-
-const INVOICE_STATUS: Record<SubscriptionInvoice['status'], { label: string; tone: Tone; Icon: typeof CheckCircle2 }> = {
-  open: { label: 'Open', tone: 'warning', Icon: Clock },
-  paid: { label: 'Paid', tone: 'success', Icon: CheckCircle2 },
-  void: { label: 'Void', tone: 'neutral', Icon: Ban },
-};
-
-const KIND_LABELS: Record<string, string> = { initial: 'First invoice', renewal: 'Renewal', reactivation: 'Reactivation' };
-
-function StatusBadge({ view, testId }: { view: { label: string; tone: Tone; Icon: typeof CheckCircle2 }; testId?: string }) {
-  // The icon and the words carry the meaning; colour only reinforces it.
-  return (
-    <Badge variant={view.tone} data-testid={testId}>
-      <view.Icon className="w-3.5 h-3.5" aria-hidden="true" />
-      {view.label}
-    </Badge>
-  );
-}
-
-/** A calendar date in the restaurant's time zone (no clock time). */
-function dayInZone(iso: string | null | undefined, timeZone: string): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  try {
-    return new Intl.DateTimeFormat('en-PK', { day: 'numeric', month: 'short', year: 'numeric', timeZone }).format(date);
-  } catch {
-    return new Intl.DateTimeFormat('en-PK', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
-  }
-}
 
 function priceText(plan: PlanSnapshot): string {
   return `${formatPkrMinor(plan.price_minor)}${plan.interval === 'month' ? ' per month' : ''}`;
@@ -101,15 +61,55 @@ function stateCopy(sub: OwnerSubscription, tz: string): { headline: string; deta
   }
 }
 
-export function SubscriptionStatusCard({ sub, timezone }: { sub: OwnerSubscription; timezone: string }) {
+const DAY_MS = 86_400_000;
+
+/** Days left and "day X of N" of a free trial, from the server's two dates (display only; nothing is decided from it). */
+function trialProgress(sub: OwnerSubscription): { left: number; day: number; total: number; percent: number } | null {
+  if (sub.state !== 'trialing' || !sub.trial_ends_at) return null;
+  const end = Date.parse(sub.trial_ends_at);
+  const start = sub.started_at ? Date.parse(sub.started_at) : NaN;
+  if (!Number.isFinite(end) || !Number.isFinite(start) || end <= start) return null;
+  const total = Math.max(1, Math.round((end - start) / DAY_MS));
+  const left = Math.max(0, Math.ceil((end - Date.now()) / DAY_MS));
+  const day = Math.min(total, Math.max(1, total - left + 1));
+  return { left, day, total, percent: Math.min(100, Math.max(2, Math.round(((total - left) / total) * 100))) };
+}
+
+/**
+ * The subscription at a glance, in the same card language as the pay-as-you-go overview: the plan and its price up front, a trial
+ * countdown while there is one, then the plain-words state, the key dates and the actions (Change plan, Pay invoice) the page passes in.
+ */
+export function SubscriptionStatusCard({ sub, timezone, actions }: { sub: OwnerSubscription; timezone: string; actions?: ReactNode }) {
   const view = STATE_VIEW[sub.state] ?? STATE_VIEW.expired;
   const copy = stateCopy(sub, timezone);
+  const trial = trialProgress(sub);
   return (
-    <Card className="p-5 sm:p-6 rounded-2xl space-y-4" data-testid="subscription-status-card" aria-labelledby="subscription-status-heading">
+    <Card className="p-4 sm:p-5 rounded-xl space-y-5" data-testid="subscription-status-card" aria-labelledby="subscription-status-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="subscription-status-heading" className="text-base font-semibold text-ink">Your subscription</h2>
+        <h2 id="subscription-status-heading" className="flex items-center gap-2 text-sm font-semibold text-ink-muted">
+          <span className="rounded-xl border border-accent/30 bg-accent-soft p-2 text-accent" aria-hidden="true"><CreditCard className="w-4 h-4" /></span>
+          Your subscription
+        </h2>
         <StatusBadge view={view} testId="subscription-state" />
       </div>
+
+      {sub.plan && (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <p className="text-xl font-bold tracking-tight sm:text-2xl text-ink" data-testid="plan-name">{sub.plan.name}<span className="text-sm font-normal text-ink-muted">, version {sub.plan.version}</span></p>
+          <p className="text-ink" data-testid="plan-price"><span className="text-xl font-bold tracking-tight sm:text-2xl tabular-nums">{formatPkrMinor(sub.plan.price_minor)}</span><span className="text-sm text-ink-muted">{sub.plan.interval === 'month' ? ' per month' : ''}</span></p>
+        </div>
+      )}
+
+      {trial && (
+        <div className="space-y-1.5" data-testid="trial-progress">
+          <p className="text-sm font-semibold text-ink">{trial.left} {trial.left === 1 ? 'day' : 'days'} of free trial left</p>
+          <div className="h-2 w-full rounded-full bg-counter overflow-hidden" role="progressbar" aria-label="Free trial progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={trial.percent}>
+            <div className="h-full rounded-full bg-accent" style={{ width: `${trial.percent}%` }} />
+          </div>
+          <p className="flex justify-between text-[11px] text-ink-muted"><span>Day {trial.day} of {trial.total}</span><span>Nothing is charged during the trial</span></p>
+        </div>
+      )}
+
       <div role="status" aria-live="polite" className="space-y-1" data-testid="subscription-state-copy">
         <p className="text-sm font-medium text-ink">{copy.headline}</p>
         <p className="text-sm text-ink-muted">{copy.detail}</p>
@@ -126,20 +126,18 @@ export function SubscriptionStatusCard({ sub, timezone }: { sub: OwnerSubscripti
         </p>
       )}
 
-      <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-        {sub.plan && (
-          <>
-            <div><dt className="text-xs text-ink-muted">Plan</dt><dd className="font-semibold text-ink" data-testid="plan-name">{planText(sub.plan)}</dd></div>
-            <div><dt className="text-xs text-ink-muted">Price</dt><dd className="font-semibold text-ink tabular-nums" data-testid="plan-price">{priceText(sub.plan)}</dd></div>
-          </>
-        )}
-        {sub.covered_until && (
-          <div><dt className="text-xs text-ink-muted">{sub.state === 'expired' || sub.state === 'cancelled' ? 'Ended' : 'Paid until'}</dt><dd className="font-semibold text-ink" data-testid="covered-until">{formatInZone(sub.covered_until, timezone)}</dd></div>
-        )}
-        {sub.state === 'grace' && sub.grace_ends_at && (
-          <div><dt className="text-xs text-ink-muted">Pay by</dt><dd className="font-semibold text-ink" data-testid="grace-ends">{formatInZone(sub.grace_ends_at, timezone)}</dd></div>
-        )}
-      </dl>
+      {(sub.covered_until || (sub.state === 'grace' && sub.grace_ends_at)) && (
+        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+          {sub.covered_until && (
+            <div className="rounded-xl border border-line bg-counter/60 p-3"><dt className="text-xs text-ink-muted">{sub.state === 'expired' || sub.state === 'cancelled' ? 'Ended' : sub.state === 'trialing' ? 'Trial ends' : 'Paid until'}</dt><dd className="font-semibold text-ink" data-testid="covered-until">{formatInZone(sub.covered_until, timezone)}</dd></div>
+          )}
+          {sub.state === 'grace' && sub.grace_ends_at && (
+            <div className="rounded-xl border border-line bg-counter/60 p-3"><dt className="text-xs text-ink-muted">Pay by</dt><dd className="font-semibold text-ink" data-testid="grace-ends">{formatInZone(sub.grace_ends_at, timezone)}</dd></div>
+          )}
+        </dl>
+      )}
+
+      {actions && <div className="flex flex-wrap gap-2 border-t border-line pt-4" data-testid="subscription-actions">{actions}</div>}
     </Card>
   );
 }
@@ -151,8 +149,8 @@ export function AiUsageCard({ usage, timezone }: { usage: AiUsage | null; timezo
   const percent = Math.min(100, Math.round((used / usage.limit) * 100));
   const reached = used >= usage.limit;
   return (
-    <Card className="p-5 sm:p-6 rounded-2xl space-y-3" data-testid="ai-usage-card" aria-labelledby="ai-usage-heading">
-      <h2 id="ai-usage-heading" className="text-base font-semibold text-ink">AI assistant use today</h2>
+    <Card className="p-4 sm:p-5 rounded-xl space-y-3" data-testid="ai-usage-card" aria-labelledby="ai-usage-heading">
+      <h2 id="ai-usage-heading" className="text-base font-semibold text-ink sm:text-lg">AI assistant use today</h2>
       <p className="text-sm text-ink" data-testid="ai-usage-text">
         <span className="font-semibold tabular-nums">{used}</span> of <span className="font-semibold tabular-nums">{usage.limit}</span> AI replies used today
       </p>
@@ -166,6 +164,33 @@ export function AiUsageCard({ usage, timezone }: { usage: AiUsage | null; timezo
         {reached ? 'You have reached today’s limit. ' : ''}
         {usage.resets_at ? `The count starts again at ${formatInZone(usage.resets_at, usage.timezone || timezone)}.` : ''}
       </p>
+    </Card>
+  );
+}
+
+const PLAN_MODULES: PremiumFeature[] = ['public_storefront', 'web_ordering', 'website_customization', 'table_ordering', 'meta_cloud_api', 'whatsapp_gateway', 'ai_bot', 'order_placement', 'analytics', 'knowledge_faqs', 'menu_flyer_processing'];
+
+/** What the plan includes, read from the same entitlements that lock and unlock every screen (so this list can never disagree with them). */
+export function PlanFeaturesCard() {
+  const features = useWorkspaceStore((st) => st.currentWorkspace.features);
+  const entitlements = useWorkspaceStore((st) => st.currentWorkspace.entitlements);
+  const isSuperAdmin = useWorkspaceStore((st) => Boolean(st.currentUser?.is_superadmin));
+  const rows = PLAN_MODULES.filter((f) => entitlements?.[f] !== undefined || features?.[f] !== undefined)
+    .map((f) => ({ f, included: premiumLockFor(f, features, isSuperAdmin, entitlements) === null }));
+  if (rows.length === 0) return null;
+  return (
+    <Card className="p-4 sm:p-5 rounded-xl space-y-3" data-testid="plan-features-card" aria-labelledby="plan-features-heading">
+      <h2 id="plan-features-heading" className="text-base font-semibold text-ink sm:text-lg">What is in your plan</h2>
+      <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+        {rows.map(({ f, included }) => (
+          <li key={f} className="flex items-center gap-2" data-testid={`plan-feature-${f}`} data-included={included}>
+            {included
+              ? <CheckCircle2 className="w-4 h-4 shrink-0 text-accent" aria-hidden="true" />
+              : <Lock className="w-4 h-4 shrink-0 text-ink-subtle" aria-hidden="true" />}
+            <span className={included ? 'text-ink' : 'text-ink-muted'}>{PREMIUM_FEATURE_LABELS[f]}{included ? '' : ' (not in your plan)'}</span>
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }
@@ -206,6 +231,14 @@ export function MonthlyBilling() {
   const accounts = useQuery({ queryKey: ['wallet-receiving-accounts', workspaceId], queryFn: walletBillingApi.getReceivingAccounts, enabled: enabled && isOwner, staleTime: 60_000 });
 
   const [payOpen, setPayOpen] = useState(false);
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [detail, setDetail] = useState<{ id: string; view: 'invoice' | 'receipt' } | null>(null);
+  const restaurantName = useWorkspaceStore((s) => s.currentWorkspace.name) || 'Your restaurant';
+  const aiInPlan = useFeatureAvailable('ai_bot');   // a plan without the AI assistant has no AI usage to show
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('changePlan') === '1') { setChangeOpen(true); searchParams.delete('changePlan'); setSearchParams(searchParams, { replace: true }); }
+  }, [searchParams, setSearchParams]);
   const { remember, onCloseAutoFocus } = useRestoreFocus('[data-testid="download-open-invoice"]');
   const download = useDownload();
   const paymentsById = new Map<string, SubscriptionPayment>((payments.data ?? []).map((p) => [p.id, p]));
@@ -215,11 +248,11 @@ export function MonthlyBilling() {
   };
 
   if (overview.isLoading) {
-    return <Card className="p-6 rounded-2xl flex items-center gap-2 text-sm text-ink-muted" role="status" data-testid="monthly-loading"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading your subscription...</Card>;
+    return <Card className="p-6 rounded-xl flex items-center gap-2 text-sm text-ink-muted" role="status" data-testid="monthly-loading"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading your subscription...</Card>;
   }
   if (overview.isError || !overview.data) {
     return (
-      <Card className="p-6 rounded-2xl space-y-3" role="alert" data-testid="monthly-error">
+      <Card className="p-6 rounded-xl space-y-3" role="alert" data-testid="monthly-error">
         <p className="text-sm text-ink">Your subscription could not be loaded just now.</p>
         <Button variant="outline" onClick={() => void overview.refetch()}>Try again</Button>
       </Card>
@@ -235,18 +268,29 @@ export function MonthlyBilling() {
   return (
     <div className="space-y-4" data-testid="monthly-billing">
       {!sub ? (
-        <Card className="p-6 rounded-2xl space-y-1" role="status" data-testid="no-subscription">
+        <Card className="p-6 rounded-xl space-y-1" role="status" data-testid="no-subscription">
           <p className="text-sm font-medium text-ink">No subscription is set up for this restaurant yet.</p>
           <p className="text-sm text-ink-muted">Please contact OrderPilot support.</p>
         </Card>
       ) : (
-        <SubscriptionStatusCard sub={sub} timezone={timezone} />
+        <SubscriptionStatusCard
+          sub={sub} timezone={timezone}
+          actions={isOwner ? (
+            <>
+              {openInvoice && !pendingPayment && (
+                <Button type="button" className="min-h-11" disabled={servicingOff} title={servicingOff ? 'Submitting a payment is temporarily unavailable.' : undefined} onClick={() => { remember(); setPayOpen(true); }} data-testid="pay-invoice">Pay this invoice</Button>
+              )}
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => setChangeOpen(true)} data-testid="change-plan-billing"><Sparkles className="w-4 h-4 mr-1.5" aria-hidden="true" />Change plan</Button>
+            </>
+          ) : undefined}
+        />
       )}
 
-      <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />
+      {aiInPlan && <AiUsageCard usage={overview.data.ai_usage} timezone={timezone} />}
+      <PlanFeaturesCard />
 
-      <Card className="p-5 sm:p-6 rounded-2xl space-y-4" data-testid="open-invoice-card" aria-labelledby="open-invoice-heading">
-        <h2 id="open-invoice-heading" className="text-base font-semibold text-ink">Current invoice</h2>
+      <Card className="p-4 sm:p-5 rounded-xl space-y-4" data-testid="open-invoice-card" aria-labelledby="open-invoice-heading">
+        <h2 id="open-invoice-heading" className="text-base font-semibold text-ink sm:text-lg">Current invoice</h2>
         {invoices.isLoading && <p className="text-sm text-ink-muted" role="status">Loading...</p>}
         {invoices.isError && <p className="text-sm text-danger" role="alert">Your invoices could not be loaded. Reload the page to try again.</p>}
         {!invoices.isLoading && !invoices.isError && !openInvoice && <p className="text-sm text-ink-muted" data-testid="no-open-invoice">You have no invoice to pay right now.</p>}
@@ -277,15 +321,6 @@ export function MonthlyBilling() {
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              {isOwner && !pendingPayment && (
-                <Button
-                  type="button" className="min-h-11" data-testid="pay-invoice" disabled={servicingOff}
-                  title={servicingOff ? 'Submitting a payment is temporarily unavailable.' : undefined}
-                  onClick={() => { remember(); setPayOpen(true); }}
-                >
-                  Pay this invoice
-                </Button>
-              )}
               <Button
                 type="button" variant="outline" className="min-h-11" data-testid="download-open-invoice"
                 disabled={download.busy === openInvoice.id}
@@ -301,22 +336,29 @@ export function MonthlyBilling() {
 
       {download.error && <p role="alert" className="text-sm text-danger" data-testid="download-error">{download.error}</p>}
 
-      <Card className="rounded-2xl overflow-hidden" data-testid="invoice-history" aria-labelledby="invoice-history-heading">
-        <div className="p-5 sm:p-6 pb-3"><h2 id="invoice-history-heading" className="text-base font-semibold text-ink">Invoices</h2></div>
+      {!invoices.isLoading && !invoices.isError && history.length === 0 && !payments.isLoading && !payments.isError && (payments.data ?? []).length === 0 ? (
+        <Card className="p-4 sm:p-5 rounded-xl space-y-1" data-testid="billing-empty-history">
+          <h2 className="text-base font-semibold text-ink sm:text-lg">Invoices and payments</h2>
+          <p className="text-sm text-ink-muted">Nothing yet. Your first invoice appears here before your trial ends, and every payment you make is listed with its receipt.</p>
+        </Card>
+      ) : (
+      <>
+      <Card className="rounded-xl overflow-hidden" data-testid="invoice-history" aria-labelledby="invoice-history-heading">
+        <div className="p-4 sm:p-5 pb-3"><h2 id="invoice-history-heading" className="text-base font-semibold text-ink sm:text-lg">Invoices</h2></div>
         {history.length === 0 ? (
-          <p className="px-5 sm:px-6 pb-5 text-sm text-ink-muted">No invoices yet.</p>
+          <p className="px-4 sm:px-5 pb-5 text-sm text-ink-muted">No invoices yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <caption className="sr-only">Your subscription invoices, newest first</caption>
               <thead>
                 <tr className="text-left text-xs text-ink-muted border-y border-line">
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium">Invoice</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Invoice</th>
                   <th scope="col" className="px-3 py-2 font-medium">Issued</th>
                   <th scope="col" className="px-3 py-2 font-medium">Amount</th>
                   <th scope="col" className="px-3 py-2 font-medium">Status</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Period</th>
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium text-right">Documents</th>
+                  <th scope="col" className="hidden md:table-cell px-3 py-2 font-medium">Period</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium text-right">Documents</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -324,18 +366,21 @@ export function MonthlyBilling() {
                   const paymentRow = inv.payment ? paymentsById.get(inv.payment.id) : undefined;
                   const period = paymentRow?.activated_period;
                   return (
-                    <tr key={inv.id} data-testid={`invoice-row-${inv.invoice_number}`}>
-                      <th scope="row" className="px-5 sm:px-6 py-3 text-left font-medium text-ink">
-                        {inv.invoice_number}
+                    <tr key={inv.id} data-testid={`invoice-row-${inv.invoice_number}`} className="cursor-pointer hover:bg-counter/60" onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setDetail({ id: inv.id, view: 'invoice' }); }}>
+                      <th scope="row" className="px-4 sm:px-5 py-3 text-left font-medium text-ink">
+                        <button
+                          type="button" className="-mx-1 min-h-11 rounded px-1 text-left font-medium underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-0"
+                          aria-label={`View invoice ${inv.invoice_number}`} data-testid={`view-invoice-${inv.invoice_number}`} onClick={() => setDetail({ id: inv.id, view: 'invoice' })}
+                        >{inv.invoice_number}</button>
                         <span className="block text-xs font-normal text-ink-muted">{KIND_LABELS[inv.kind] ?? inv.kind}</span>
                       </th>
                       <td className="px-3 py-3 text-ink-muted">{dayInZone(inv.issued_at, timezone)}</td>
                       <td className="px-3 py-3 tabular-nums text-ink">{formatPkrMinor(inv.amount_minor)}</td>
                       <td className="px-3 py-3"><StatusBadge view={INVOICE_STATUS[inv.status]} /></td>
-                      <td className="px-3 py-3 text-ink-muted" data-testid="invoice-period">
+                      <td className="hidden md:table-cell px-3 py-3 text-ink-muted" data-testid="invoice-period">
                         {period ? `${dayInZone(period.starts_at, timezone)} to ${dayInZone(period.ends_at, timezone)}` : inv.status === 'void' && inv.void_reason ? 'Void' : ''}
                       </td>
-                      <td className="px-5 sm:px-6 py-3 text-right whitespace-nowrap">
+                      <td className="px-4 sm:px-5 py-3 text-right whitespace-nowrap">
                         <Button
                           type="button" variant="ghost" size="sm" aria-label={`Download invoice ${inv.invoice_number} as PDF`} data-testid={`download-invoice-${inv.invoice_number}`}
                           disabled={download.busy === inv.id}
@@ -362,33 +407,33 @@ export function MonthlyBilling() {
         )}
       </Card>
 
-      <Card className="rounded-2xl overflow-hidden" data-testid="payment-history" aria-labelledby="payment-history-heading">
-        <div className="p-5 sm:p-6 pb-3"><h2 id="payment-history-heading" className="text-base font-semibold text-ink">Payments</h2></div>
+      <Card className="rounded-xl overflow-hidden" data-testid="payment-history" aria-labelledby="payment-history-heading">
+        <div className="p-4 sm:p-5 pb-3"><h2 id="payment-history-heading" className="text-base font-semibold text-ink sm:text-lg">Payments</h2></div>
         {payments.isError ? (
-          <p className="px-5 sm:px-6 pb-5 text-sm text-danger" role="alert">Your payments could not be loaded. Reload the page to try again.</p>
+          <p className="px-4 sm:px-5 pb-5 text-sm text-danger" role="alert">Your payments could not be loaded. Reload the page to try again.</p>
         ) : (payments.data ?? []).length === 0 ? (
-          <p className="px-5 sm:px-6 pb-5 text-sm text-ink-muted">No payments yet.</p>
+          <p className="px-4 sm:px-5 pb-5 text-sm text-ink-muted">No payments yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <caption className="sr-only">Your subscription payments, newest first</caption>
               <thead>
                 <tr className="text-left text-xs text-ink-muted border-y border-line">
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium">Invoice</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Invoice</th>
                   <th scope="col" className="px-3 py-2 font-medium">Submitted</th>
                   <th scope="col" className="px-3 py-2 font-medium">Amount</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Reference</th>
-                  <th scope="col" className="px-5 sm:px-6 py-2 font-medium">Status</th>
+                  <th scope="col" className="hidden md:table-cell px-3 py-2 font-medium">Reference</th>
+                  <th scope="col" className="px-4 sm:px-5 py-2 font-medium">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {(payments.data ?? []).map((p) => (
                   <tr key={p.id} data-testid={`payment-row-${p.id}`}>
-                    <th scope="row" className="px-5 sm:px-6 py-3 text-left font-medium text-ink">{p.invoice_number ?? ''}</th>
+                    <th scope="row" className="px-4 sm:px-5 py-3 text-left font-medium text-ink">{p.invoice_number ?? ''}</th>
                     <td className="px-3 py-3 text-ink-muted">{formatInZone(p.submitted_at, timezone)}</td>
                     <td className="px-3 py-3 tabular-nums text-ink">{formatPkrMinor(p.amount_minor)}</td>
-                    <td className="px-3 py-3 text-ink-muted break-all">{p.external_reference ?? ''}</td>
-                    <td className="px-5 sm:px-6 py-3">
+                    <td className="hidden md:table-cell px-3 py-3 text-ink-muted break-all">{p.external_reference ?? ''}</td>
+                    <td className="px-4 sm:px-5 py-3">
                       <StatusBadge view={PAYMENT_VIEW[p.status] ?? PAYMENT_VIEW.pending_verification} testId={`payment-status-${p.status}`} />
                       {p.status === 'rejected' && p.reject_reason && <span className="block text-xs text-ink-muted mt-1">Reason: {p.reject_reason}</span>}
                       {p.status === 'reversed' && <span className="block text-xs text-ink-muted mt-1">This payment was reversed and no longer counts.</span>}
@@ -401,7 +446,19 @@ export function MonthlyBilling() {
         )}
       </Card>
 
+      </>
+      )}
+
+      {isOwner && overview.data?.subscription && <ManageSubscriptionCard sub={overview.data.subscription} workspaceId={workspaceId} timezone={timezone} servicingOff={servicingOff} />}
+      {isOwner && sub && <ModelTransitionCard workspaceId={workspaceId} timezone={timezone} />}
       <NoticeLanguageSetting workspaceId={workspaceId} isOwner={isOwner} />
+      <ChangePlanDialog open={changeOpen} onOpenChange={setChangeOpen} />
+      <InvoiceDetailDialog
+        invoice={detail ? history.find((i) => i.id === detail.id) ?? null : null}
+        payment={(() => { const inv = detail ? history.find((i) => i.id === detail.id) : undefined; return inv?.payment ? paymentsById.get(inv.payment.id) : undefined; })()}
+        restaurantName={restaurantName} timezone={timezone} view={detail?.view ?? 'invoice'}
+        onViewChange={(view) => setDetail((d) => (d ? { ...d, view } : d))} onClose={() => setDetail(null)}
+      />
 
       {isOwner && openInvoice && (
         <PayInvoiceDialog

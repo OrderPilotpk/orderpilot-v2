@@ -172,7 +172,7 @@ describe('app shell', () => {
     </QueryClientProvider>,
   );
 
-  it('a monthly restaurant sees the subscription banner and chip, with a link to the monthly Billing page', async () => {
+  it('a monthly restaurant sees the subscription banner (and no duplicate chip), with a link to the monthly Billing page', async () => {
     setStore('monthly');
     vi.mocked(subscriptionBillingApi.getOverview).mockResolvedValue(overview(sub({ state: 'expired' })));
     shell();
@@ -180,7 +180,7 @@ describe('app shell', () => {
     expect(banner.getAttribute('data-state')).toBe('expired');
     expect(screen.getByTestId('monthly-banner-cta').getAttribute('href')).toBe('/billing');
     expect(banner.textContent).not.toMatch(WALLET_WORDS);
-    expect(await screen.findByTestId('monthly-validity-chip')).toBeTruthy();
+    expect(screen.queryByTestId('monthly-validity-chip')).toBeNull();   // the banner already says it
     expect(screen.queryByTestId('wallet-banner')).toBeNull();
   });
 

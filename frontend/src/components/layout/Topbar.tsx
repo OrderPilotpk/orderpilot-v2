@@ -1,3 +1,4 @@
+import { useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, AlertCircle, RefreshCw, ArrowLeft, Settings, Store } from 'lucide-react';
@@ -70,6 +71,7 @@ export function Topbar() {
     navigate('/dashboard');
   };
 
+  const waInPlan = useWhatsAppInPlan();
   const renderWhatsAppBadge = () => {
     const status = connection.status;
 
@@ -179,7 +181,7 @@ export function Topbar() {
           )}
           {/* A page can put its own buttons here (the Website page's Reset and Save). */}
           <div className="hidden items-center gap-2 empty:hidden lg:flex" id="topbar-actions" />
-          {showWhatsAppBadge && renderWhatsAppBadge()}
+          {showWhatsAppBadge && waInPlan && renderWhatsAppBadge()}
           {isMonthlyAccess(access) && <MonthlyValidityChip />}
           <button
             type="button"

@@ -17,6 +17,8 @@ import { dismissChatKeys, useDismissedChats } from '../alerts/dismissedChats';
 import { GoLiveChecklist } from './GoLiveChecklist';
 import { StoreLinkCard } from './StoreLinkCard';
 import { useGoLive } from './useGoLive';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
+import { useFeatureAvailable, useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 
 function Section({ title, aside, children, testId }: { title: string; aside?: ReactNode; children: ReactNode; testId?: string }) {
   return (
@@ -50,12 +52,15 @@ export function RestaurantDashboard() {
   const { currentUser, currentWorkspace } = useWorkspaceStore();
   const openOrderDetail = useUIStore((s) => s.openOrderDetail);
 
+  const waInPlan = useWhatsAppInPlan();   // WhatsApp widgets, chats and warnings exist only when the plan has WhatsApp
+  const storefrontInPlan = useFeatureAvailable('public_storefront');
+  const analyticsInPlan = useFeatureAvailable('analytics');
   const isOwnerOrManager = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
 
   // Same query key and options as the alert strip, so the cache is shared and no extra request is made.
   const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 100, pollingInterval: 15000 });
   const { conversations: inboxConversations } = useInbox({ perPage: 50 });
-  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics, roleForbidden } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000 });
+  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics, roleForbidden } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000, enabled: analyticsInPlan });
 
   // Staff roles cannot read analytics (403): the page then shows the operational counts only.
   const isAnalyticsForbidden = roleForbidden || Boolean(
@@ -70,7 +75,7 @@ export function RestaurantDashboard() {
   const { data: activeOrdersCount } = useQuery({
     queryKey: ['active-orders-count', currentWorkspace?.id],
     queryFn: ordersApi.getActiveOrdersCount,
-    enabled: Boolean(currentWorkspace?.id && (!isOwnerOrManager || isAnalyticsForbidden)),
+    enabled: Boolean(currentWorkspace?.id && (!isOwnerOrManager || isAnalyticsForbidden || !analyticsInPlan)),
     refetchInterval: 15000,
   });
 
@@ -85,6 +90,8 @@ export function RestaurantDashboard() {
     businessId: currentWorkspace?.id,
     enabled: isOwnerOrManager,
     whatsappConnected: Boolean(currentWorkspace?.whatsappConnected),
+    whatsappInPlan: waInPlan,
+    storefrontInPlan,
     dineInEnabled: currentWorkspace?.dineInEnabled === true,
     orderCount: ordersLoading || ordersError ? null : orders.length,
   });
@@ -102,14 +109,14 @@ export function RestaurantDashboard() {
 
   const dismissedChats = useDismissedChats();
   const actions = useMemo(() => {
-    const raw = buildHomeActions(orders, inboxConversations as unknown[], Boolean(currentWorkspace?.whatsappConnected), Date.now(), dismissedChats);
+    const raw = buildHomeActions(orders, waInPlan ? inboxConversations as unknown[] : [], waInPlan ? Boolean(currentWorkspace?.whatsappConnected) : true, Date.now(), dismissedChats);
     // Inside AppShell, if the setup checklist's current step is already "Connect WhatsApp", don't repeat a second WhatsApp CTA right below it.
     if (inAppShell && goLive.visible && goLive.summary.next?.id === 'whatsapp') {
       return raw.filter((action) => action.id !== 'whatsapp');
     }
     return raw;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders, inboxConversations, dismissedChats, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
+  }, [orders, inboxConversations, waInPlan, dismissedChats, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
 
   const ordersToday = analytics?.orders_today?.count ?? analytics?.ordersTodayData?.count ?? analytics?.ordersToday ?? 0;
   const ordersChange = analytics?.orders_today?.change_pct ?? analytics?.ordersTodayData?.changePct ?? analytics?.ordersChangePct ?? null;
@@ -129,6 +136,8 @@ export function RestaurantDashboard() {
       : null;
 
   const recentOrders = orders.slice(0, 5);
+  const todayKey = new Date().toDateString();
+  const ordersPlacedToday = orders.filter((o) => o.createdAt && new Date(o.createdAt).toDateString() === todayKey).length;
 
   const recentChats = recentConversations.slice(0, 5).map((c) => {
     const staff = Boolean(c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused');
@@ -188,7 +197,16 @@ export function RestaurantDashboard() {
 
       {/* 2. Today, in one calm group. A comparison appears only when the server sent a real, non-zero percentage. */}
       <Section title="Today" testId="home-today">
-        {isAnalyticsForbidden ? (
+        {!analyticsInPlan ? (
+          <div className="space-y-3" data-testid="home-today-locked">
+            {/* Operating counts never depend on the Analytics module: they come from the orders themselves. */}
+            <dl className="grid grid-cols-1 divide-y divide-line sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <Figure lead label="Orders today" testId="home-orders" value={ordersLoading ? <span className="block h-9 w-12 animate-pulse rounded bg-counter" /> : ordersPlacedToday} />
+              <Figure lead label="In progress" testId="home-in-progress" value={typeof inProgress === 'number' ? inProgress : '—'} />
+            </dl>
+            <p className="text-sm text-ink-muted" data-testid="home-sales-reports-note">Sales and customer reports are part of Analytics, which is not in your plan. <Link to="/billing?changePlan=1" className="font-semibold text-accent-strong underline-offset-2 hover:underline">Compare plans</Link></p>
+          </div>
+        ) : isAnalyticsForbidden ? (
           <p className="text-sm text-ink-muted">Sales and customer figures are visible to owners and managers. {typeof inProgress === 'number' ? `${inProgress} ${inProgress === 1 ? 'order is' : 'orders are'} in progress.` : ''}</p>
         ) : analyticsError ? (
           <div className="flex flex-wrap items-center gap-3" role="alert">
@@ -233,7 +251,7 @@ export function RestaurantDashboard() {
           )}
         </Section>
 
-        <Section title="Recent WhatsApp chats" aside={<MoreLink to="/inbox">Open inbox</MoreLink>} testId="home-recent-chats">
+        {waInPlan && <Section title="Recent WhatsApp chats" aside={<MoreLink to="/inbox">Open inbox</MoreLink>} testId="home-recent-chats">
           {conversationsLoading ? (
             <div className="space-y-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-counter" />)}</div>
           ) : conversationsError ? (
@@ -255,7 +273,7 @@ export function RestaurantDashboard() {
               ))}
             </ul>
           )}
-        </Section>
+        </Section>}
       </div>
     </div>
   );

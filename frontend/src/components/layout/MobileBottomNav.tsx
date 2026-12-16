@@ -1,3 +1,4 @@
+import { useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutGrid, Lock, LogOut, Store, X } from 'lucide-react';
@@ -46,6 +47,7 @@ export function MobileBottomNav() {
     (item) => cleanPath === item.href || cleanPath.startsWith(`${item.href}/`),
   );
 
+  const waInPlan = useWhatsAppInPlan();
   const waConnected = Boolean(currentWorkspace.whatsappConnected);
   const waDotClass = waConnected ? 'bg-success' : 'bg-danger';
 
@@ -226,7 +228,7 @@ export function MobileBottomNav() {
                   >
                     <span className="relative inline-flex">
                       <Icon className="h-5 w-5 stroke-[1.8]" aria-hidden="true" />
-                      {item.href === '/inbox' && (
+                      {item.href === '/inbox' && waInPlan && (
                         <span
                           className={cn('absolute -right-1.5 -top-1 h-2 w-2 rounded-full ring-2 ring-counter', waDotClass)}
                           aria-hidden="true"

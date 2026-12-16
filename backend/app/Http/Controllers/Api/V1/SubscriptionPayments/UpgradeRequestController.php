@@ -13,6 +13,7 @@ use App\Models\SubscriptionUpgradeRequest;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The restaurant side of "this feature is locked, what unlocks it": the published plans that include the feature (read: owner and
@@ -53,37 +54,54 @@ class UpgradeRequestController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate(['feature' => 'required|string|max:64', 'plan_version_id' => 'required|uuid', 'note' => 'nullable|string|max:500']);
+        if (! config('commercial_billing.subscription.upgrade_requests_enabled', false)) {
+            return ApiResponse::error('UPGRADE_REQUESTS_RETIRED', 'Plan changes no longer need approval. Choose the plan on the Billing page.', 410);
+        }
         $business = $this->business();
         if (! $this->modes->isMonthly((string) $business->id) || $this->reader->subscriptionFor($business) === null) {
             return ApiResponse::error('UPGRADE_NOT_APPLICABLE', 'Only a restaurant on a monthly subscription can ask for a plan change.', 409);
+        }
+        if ($this->reader->subscriptionFor($business)?->scheduled_plan_version_id !== null) {
+            return ApiResponse::error('PLAN_CHANGE_ALREADY_SCHEDULED', 'A plan change is already scheduled for this restaurant.', 409);
         }
         $plan = collect($this->recommendations->forFeature($data['feature'], $this->currentVersionId($business)))->firstWhere('plan_version_id', $data['plan_version_id']);
         if ($plan === null || $plan['is_current']) {
             return ApiResponse::error('UPGRADE_PLAN_NOT_AVAILABLE', 'That plan is no longer published or does not include this feature. Please pick one from the list again.', 422);
         }
-        $existing = SubscriptionUpgradeRequest::query()->where('business_id', $business->id)->where('feature_key', $data['feature'])->where('status', SubscriptionUpgradeRequest::PENDING)->first();
-        if ($existing !== null) {
-            return ApiResponse::success($this->shape($existing), ['replayed' => true]);
-        }
-        $row = SubscriptionUpgradeRequest::query()->create([
-            'business_id' => $business->id, 'feature_key' => $data['feature'], 'requested_plan_id' => $plan['plan_id'], 'requested_plan_version_id' => $plan['plan_version_id'], 'accepted_price_minor' => (int) $plan['price']['amount_minor'],
-            'status' => SubscriptionUpgradeRequest::PENDING, 'note' => $data['note'] ?? null, 'requested_by' => $request->user()?->id,
-        ]);
 
-        return ApiResponse::success($this->shape($row), [], 201);
+        // Check-then-create under the business row lock (the same first lock every subscription command takes), so two simultaneous asks
+        // from the same restaurant make exactly one pending request instead of two.
+        return DB::transaction(function () use ($business, $data, $plan, $request): JsonResponse {
+            Business::withoutGlobalScopes()->whereKey($business->id)->lockForUpdate()->first();
+            $existing = SubscriptionUpgradeRequest::query()->where('business_id', $business->id)->where('feature_key', $data['feature'])->where('status', SubscriptionUpgradeRequest::PENDING)->first();
+            if ($existing !== null) {
+                return ApiResponse::success($this->shape($existing), ['replayed' => true]);
+            }
+            $row = SubscriptionUpgradeRequest::query()->create([
+                'business_id' => $business->id, 'feature_key' => $data['feature'], 'requested_plan_id' => $plan['plan_id'], 'requested_plan_version_id' => $plan['plan_version_id'], 'accepted_price_minor' => (int) $plan['price']['amount_minor'],
+                'status' => SubscriptionUpgradeRequest::PENDING, 'note' => $data['note'] ?? null, 'requested_by' => $request->user()?->id,
+            ]);
+
+            return ApiResponse::success($this->shape($row), [], 201);
+        });
     }
 
     public function withdraw(string $id): JsonResponse
     {
-        $row = SubscriptionUpgradeRequest::query()->where('business_id', $this->business()->id)->whereKey($id)->first();
-        if ($row === null) {
-            return ApiResponse::error('NOT_FOUND', 'Request not found.', 404);
-        }
-        if ($row->status === SubscriptionUpgradeRequest::PENDING) {
-            $row->update(['status' => SubscriptionUpgradeRequest::WITHDRAWN, 'resolved_at' => now()]);
-        }
+        $businessId = $this->business()->id;
 
-        return ApiResponse::success($this->shape($row->fresh()));
+        // The decision is made on the locked row, so a withdrawal can never overwrite an approval or a rejection that won the race.
+        return DB::transaction(function () use ($businessId, $id): JsonResponse {
+            $row = SubscriptionUpgradeRequest::query()->where('business_id', $businessId)->whereKey($id)->lockForUpdate()->first();
+            if ($row === null) {
+                return ApiResponse::error('NOT_FOUND', 'Request not found.', 404);
+            }
+            if ($row->status === SubscriptionUpgradeRequest::PENDING) {
+                $row->update(['status' => SubscriptionUpgradeRequest::WITHDRAWN, 'resolved_at' => now()]);
+            }
+
+            return ApiResponse::success($this->shape($row->fresh()));
+        });
     }
 
     /** @return array<string, mixed> */

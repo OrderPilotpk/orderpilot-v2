@@ -16,6 +16,13 @@ class SetTokenFromCookie
     public function handle(Request $request, Closure $next): Response
     {
         if (! $request->bearerToken()) {
+            // CSRF defence: the session cookie is sent by the browser on its own, so for a state-changing request it is only honoured when the
+            // caller also sent a header an HTML form cannot send (the SPA always does). A request from another page without it stays
+            // unauthenticated. Safe methods keep working as before.
+            $unsafe = ! in_array($request->getMethod(), ['GET', 'HEAD', 'OPTIONS'], true);
+            if ($unsafe && strcasecmp((string) $request->header('X-Requested-With'), 'XMLHttpRequest') !== 0) {
+                return $next($request);
+            }
             $rawToken = $request->cookie('orderpilot_token') ?? $request->cookies->get('orderpilot_token');
             if (is_string($rawToken) && $rawToken !== '') {
                 $token = null;

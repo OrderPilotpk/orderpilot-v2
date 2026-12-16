@@ -140,11 +140,17 @@ class MonthlyApprovalTest extends TestCase
         $this->approve($business, ['commercial_model' => 'monthly_subscription', 'plan_version_id' => $other->id, 'reason' => 'Agreed a custom plan by phone'])->assertStatus(422);
         $this->assertUntouchedPending($business);
 
+        $this->approve($business, ['commercial_model' => 'monthly_subscription', 'plan_version_id' => $other->id, 'reason' => 'Agreed a custom plan by phone', 'reconsent_required' => true])
+            ->assertStatus(409)->assertJsonPath('error.code', 'FRESH_CONSENT_REQUIRED');
+        $this->assertUntouchedPending($business);
+        // Policy change (fresh consent): a plan the applicant did not accept needs their acceptance before approval, which then follows.
+        $this->ownerAcceptsUpdatedTerms($business);
         $this->approve($business, ['commercial_model' => 'monthly_subscription', 'plan_version_id' => $other->id, 'reason' => 'Agreed a custom plan by phone', 'reconsent_required' => true])->assertOk();
 
         $this->assertSame($other->id, BusinessSubscription::where('business_id', $business->id)->value('plan_version_id'));
         $consent = BusinessSignupPricingConsent::where('business_id', $business->id)->firstOrFail();
-        $this->assertSame([$asked->id, $other->id, true], [$consent->plan_version_id, $consent->confirmed_plan_version_id, $consent->reconsent_required]);
+        // The consent row now holds the latest acceptance (the owner accepted the new plan); the earlier one lives in the selection history.
+        $this->assertSame([$other->id, $other->id, false], [$consent->plan_version_id, $consent->confirmed_plan_version_id, $consent->reconsent_required]);
         $audit = CommercialAuditRecord::where('business_id', $business->id)->where('action', 'business.approved_monthly')->firstOrFail();
         $this->assertSame('Agreed a custom plan by phone', $audit->reason);
     }
@@ -189,7 +195,11 @@ class MonthlyApprovalTest extends TestCase
         $this->onboardingOn();
         $business = $this->pendingBusiness('Payg Grill', $this->publicPlan());
 
-        $this->approve($business, ['commercial_model' => 'payg', 'plan_id' => 'business'])->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
+        $this->approve($business, ['commercial_model' => 'payg', 'plan_id' => 'business', 'reason' => 'Applicant chose monthly; owner moved them to PAYG', 'reconsent_required' => true])
+            ->assertStatus(409)->assertJsonPath('error.code', 'FRESH_CONSENT_REQUIRED');
+        // Policy change (fresh consent): moving a monthly applicant to PAYG needs their acceptance first.
+        $this->ownerAcceptsUpdatedTerms($business);
+        $this->approve($business, ['commercial_model' => 'payg', 'plan_id' => 'business', 'reason' => 'Applicant chose monthly; owner moved them to PAYG', 'reconsent_required' => true])->assertOk()->assertJsonPath('data.commercial_pricing', 'applied');
 
         $f = $this->footprint($business);
         $this->assertSame([1, 2, 1], [$f['legacy_subscriptions'], $f['pricing_versions'], $f['billing_modes']]);

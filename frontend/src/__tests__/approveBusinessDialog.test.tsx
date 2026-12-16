@@ -35,7 +35,7 @@ describe('SuperAdmin approval dialog (model and plan confirmation)', () => {
     const onConfirm = open();
     expect((await screen.findByTestId('requested-plan')).textContent).toContain('Rs. 5,000');
     expect((screen.getByTestId('model-monthly_subscription') as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId('plan-select') as HTMLSelectElement).value).toBe('v1');
+    expect(screen.queryByTestId('plan-select')).toBeNull();   // the applicant's own choice is simply confirmed, no list to pick from
     expect(screen.queryByTestId('plan-changed-box')).toBeNull();
     expect(document.body.textContent).toMatch(/14-day free trial/);
 
@@ -46,6 +46,7 @@ describe('SuperAdmin approval dialog (model and plan confirmation)', () => {
   it('changing the plan asks for a reason and a re-consent decision, and blocks confirm until a reason is given', async () => {
     const onConfirm = open();
     await screen.findByTestId('requested-plan');
+    fireEvent.click(screen.getByTestId('change-plan'));
     fireEvent.change(screen.getByTestId('plan-select'), { target: { value: 'v2' } });
 
     expect(screen.getByTestId('plan-changed-box').textContent).toContain('Bespoke v1');
@@ -90,5 +91,40 @@ describe('SuperAdmin approval dialog (model and plan confirmation)', () => {
     await screen.findByTestId('requested-plan');
     await waitFor(() => expect(screen.getByTestId('approve-error').textContent).toContain('not available'));
     expect(document.body.textContent).not.toMatch(/\btax\b|\bVAT\b|\bGST\b/i);
+  });
+
+  it('says the customer has to accept updated terms while the server reports fresh consent as required', async () => {
+    getApprovalContext.mockResolvedValue({ ...CONTEXT, fresh_consent: { required: true, reason: 'terms_updated', previous: null, proposed: null } });
+    open();
+    expect((await screen.findByTestId('awaiting-customer-consent')).textContent).toMatch(/Waiting for the customer to accept updated terms/);
+  });
+
+  it('shows no waiting notice when nothing is outstanding', async () => {
+    open();
+    await screen.findByTestId('requested-plan');
+    expect(screen.queryByTestId('awaiting-customer-consent')).toBeNull();
+  });
+
+  it('defaults to the model the customer chose and needs a reason to move a monthly customer to pay-as-you-go', async () => {
+    getApprovalContext.mockResolvedValue({ ...CONTEXT, selected_model: 'monthly_subscription' });
+    const onConfirm = open();
+    await screen.findByTestId('requested-plan');
+    expect((screen.getByTestId('model-monthly_subscription') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByTestId('model-payg'));
+    expect(screen.getByTestId('model-changed-box').textContent).toMatch(/until the customer accepts/);
+    expect((screen.getByTestId('approve-confirm') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('approve-reason'), { target: { value: 'Asked by phone' } });
+    fireEvent.click(screen.getByTestId('approve-confirm'));
+    expect(onConfirm).toHaveBeenCalledWith({ commercial_model: 'payg', reason: 'Asked by phone', reconsent_required: true });
+  });
+
+  it('a customer who chose pay-as-you-go starts on pay-as-you-go and approves without a reason', async () => {
+    getApprovalContext.mockResolvedValue({ ...CONTEXT, selected_model: 'payg', requested: null });
+    const onConfirm = open();
+    await screen.findByTestId('model-payg');
+    await waitFor(() => expect((screen.getByTestId('model-payg') as HTMLInputElement).checked).toBe(true));
+    expect(screen.queryByTestId('model-changed-box')).toBeNull();
+    fireEvent.click(screen.getByTestId('approve-confirm'));
+    expect(onConfirm).toHaveBeenCalledWith({ commercial_model: 'payg' });
   });
 });

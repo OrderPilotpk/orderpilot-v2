@@ -10,12 +10,12 @@
     {
       "step": "excactive-analytics-ui",
       "result": "pass",
-      "detail": "/analytics shows the locked screen (premium-locked): \"Analytics is locked This feature is not included in your current plan. To ask about this, contact OrderPilot support. Everything else in you\""
+      "detail": "/analytics shows the locked screen (premium-locked): \"Analytics is locked This feature is not included in your current plan. Sales and order reports Customer and item insights Change plan Starts\""
     },
     {
       "step": "excactive-knowledge-ui",
       "result": "pass",
-      "detail": "/knowledge shows the locked screen (premium-locked): \"Knowledge is locked This feature is not included in your current plan. To ask about this, contact OrderPilot support. Everything else in you\""
+      "detail": "/knowledge shows the locked screen (premium-locked): \"Knowledge is locked This feature is not included in your current plan. The assistant answers from your own documents and FAQs Change plan St\""
     },
     {
       "step": "excactive-table-ui",
@@ -40,12 +40,12 @@
     {
       "step": "exctrial-analytics-ui",
       "result": "pass",
-      "detail": "/analytics shows the locked screen (premium-locked): \"Analytics is locked This feature is not included in your current plan. To ask about this, contact OrderPilot support. Everything else in you\""
+      "detail": "/analytics shows the locked screen (premium-locked): \"Analytics is locked This feature is not included in your current plan. Sales and order reports Customer and item insights Change plan Starts\""
     },
     {
       "step": "exctrial-knowledge-ui",
       "result": "pass",
-      "detail": "/knowledge shows the locked screen (premium-locked): \"Knowledge is locked This feature is not included in your current plan. To ask about this, contact OrderPilot support. Everything else in you\""
+      "detail": "/knowledge shows the locked screen (premium-locked): \"Knowledge is locked This feature is not included in your current plan. The assistant answers from your own documents and FAQs Change plan St\""
     },
     {
       "step": "exctrial-table-ui",
