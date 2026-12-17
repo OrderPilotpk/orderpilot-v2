@@ -161,6 +161,20 @@ class RolloutRoutingTest extends TestCase
         $this->app['env'] = $environment;
     }
 
+    public function test_mode_all_also_assigns_a_whatsapp_web_qr_conversation_to_the_kernel(): void
+    {
+        $message = $this->inbound(self::CUSTOMER, 'menu please');
+        $conversation = $message->conversation;
+        $this->connection->update(['transport' => 'baileys']);
+        $this->mode('all');
+
+        AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation));
+
+        $metadata = $conversation->fresh()->metadata;
+        $this->assertSame(AgentKernelRouting::KERNEL_V1, $metadata['agent_architecture']);
+        $this->assertSame(AgentKernelRouting::ROLLOUT, $metadata['agent_assigned_by']);
+    }
+
     public function test_opt_in_serves_only_businesses_a_superadmin_switched_on(): void
     {
         $this->mode('opt_in');

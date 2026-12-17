@@ -50,7 +50,7 @@ final class AgentKernelRouting
     }
 
     /**
-     * Staging pilot: assign a real Meta Cloud conversation to the kernel when the
+     * Staging pilot: assign a real WhatsApp conversation (Meta Cloud or WhatsApp Web) to the kernel when the
      * pilot covers it and the existing bot has nothing in progress there.
      */
     public static function assignPilot(Conversation $conversation, ?WhatsAppConnection $connection): void
@@ -60,7 +60,7 @@ final class AgentKernelRouting
             || $conversation->isTest()
             || ! (bool) Config::get('agent.kernel.enabled', false)
             || $connection === null
-            || ! $connection->isMetaCloud()
+            || ! self::supportsKernel($connection)
             || (string) $connection->business_id !== (string) $conversation->business_id
             || ! self::pilotCovers($conversation)) {
             return;
@@ -88,7 +88,7 @@ final class AgentKernelRouting
     }
 
     /**
-     * Rollout to real customers: assign a real Meta Cloud conversation to the kernel when the rollout mode
+     * Rollout to real customers: assign a real WhatsApp conversation (Meta Cloud or WhatsApp Web) to the kernel when the rollout mode
      * covers its business and the existing bot has nothing in progress there.
      */
     public static function assignRollout(Conversation $conversation, ?WhatsAppConnection $connection): void
@@ -97,7 +97,7 @@ final class AgentKernelRouting
         if ($assigned !== null
             || $conversation->isTest()
             || $connection === null
-            || ! $connection->isMetaCloud()
+            || ! self::supportsKernel($connection)
             || (string) $connection->business_id !== (string) $conversation->business_id
             || ! self::rolloutCovers($conversation)) {
             return;
@@ -121,6 +121,12 @@ final class AgentKernelRouting
             ]),
         ])->save();
         Log::info('Agent rollout: conversation assigned to the agent kernel.', ['conversation_id' => (string) $conversation->id]);
+    }
+
+    /** Meta Cloud and WhatsApp Web (QR / Baileys) conversations can both be served by the kernel. */
+    private static function supportsKernel(WhatsAppConnection $connection): bool
+    {
+        return $connection->isMetaCloud() || $connection->transport === 'baileys';
     }
 
     /** The business's only WhatsApp connection when the rollout covers this conversation (else null). */
