@@ -159,7 +159,7 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(api.list).toHaveBeenCalledTimes(1);
   });
 
-  it('Wallet & Billing opens only the current notice; earlier ones wait behind one link', async () => {
+  it('Wallet & Billing keeps every notice that still applies open; only stale ones wait behind one link', async () => {
     open('owner');
     api.list.mockResolvedValue([
       notice({ id: 'n3', kind: 'payg_trial_ended', title: 'Your OrderPilot free trial ended' }),
@@ -173,7 +173,7 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(earlier.open).toBe(false);
     expect(within(earlier).getByText('Earlier notices (2)')).toBeTruthy();
     expect(within(earlier).getAllByTestId('billing-notice')).toHaveLength(2);
-    // the current notice sits outside the collapsed block
+    // the notice that still applies sits outside the collapsed block
     expect(screen.getAllByTestId('billing-notice').filter((el) => !earlier.contains(el)).map((el) => el.getAttribute('data-kind'))).toEqual(['payg_trial_ended']);
   });
 
@@ -202,5 +202,18 @@ describe('Billing Hub trial notices (T35)', () => {
     wrap(<BillingNoticeBanner />);
     expect(screen.queryByTestId('home-billing-notice')).toBeNull();
     expect(api.list).not.toHaveBeenCalled();
+  });
+
+  it('an unfixed problem is never hidden: two notices that both still apply are both open, and the Overview says how many', async () => {
+    open('owner');
+    api.list.mockResolvedValue([
+      notice({ id: 'w2', kind: 'payg_wallet_insufficient', wallet_state: 'unknown', title: 'Your wallet is below the minimum' }),
+      notice({ id: 'a1', kind: 'payg_access_paused', wallet_state: 'unknown', title: 'Access paused' }),
+    ]);
+    wrap(<><BillingNotices /><BillingNoticeBanner /></>);
+    await screen.findAllByTestId('billing-notice');
+    expect(screen.queryByTestId('billing-notices-earlier')).toBeNull();
+    expect(screen.getAllByTestId('billing-notice')).toHaveLength(2);
+    expect(within(screen.getByTestId('home-billing-notice')).getByText('+1 more')).toBeTruthy();
   });
 });

@@ -30,7 +30,7 @@ const WALLET_BADGE: Record<string, { text: string; tone: string } | undefined> =
  * never derives a notice, a date or a wallet state of its own.
  */
 export function BillingNotices() {
-  const { allowed, query: notices, current, earlier } = useBillingNotices();
+  const { allowed, query: notices, active, earlier } = useBillingNotices();
 
   if (!allowed) return null;
   // An empty list is not shown at all; while loading nothing is shown (no placeholder card pushing the dashboard down).
@@ -51,8 +51,8 @@ export function BillingNotices() {
       )}
       {notices.isSuccess && (
         <div className="space-y-3">
-          {/* Only the notice that describes the present is open; the rest wait behind one link. */}
-          {current && <ul><NoticeItem notice={current} /></ul>}
+          {/* Every notice that still applies stays open; only stale ones wait behind one link. */}
+          {active.length > 0 && <ul className="space-y-3">{active.map((n) => <NoticeItem key={n.id} notice={n} />)}</ul>}
           {earlier.length > 0 && (
             <details className="group" data-testid="billing-notices-earlier">
               <summary className="cursor-pointer text-xs font-medium text-ink-muted hover:text-ink">Earlier notices ({earlier.length})</summary>
