@@ -23,6 +23,10 @@
         }
       },
       "secrets": [
+        {
+          "name": "GATEWAY_SECRET",
+          "valueFrom": "SECRET_ARNS:GATEWAY_SECRET::"
+        },
         { "name": "APP_KEY", "valueFrom": "SECRET_ARNS:APP_KEY::" },
         { "name": "DB_CONNECTION", "valueFrom": "SECRET_ARNS:DB_CONNECTION::" },
         { "name": "DB_HOST", "valueFrom": "SECRET_ARNS:DB_HOST::" },
@@ -53,6 +57,7 @@
         { "name": "MAIL_FROM_NAME", "valueFrom": "SECRET_ARNS:MAIL_FROM_NAME::" }
       ],
       "environment": [
+        { "name": "BAILEYS_GATEWAY_URL", "value": "http://whatsapp-gateway.orderpilot.internal:3001" },
         { "name": "APP_ENV", "value": "production" },
         { "name": "APP_DEBUG", "value": "false" },
         { "name": "RUN_MIGRATIONS", "value": "false" },

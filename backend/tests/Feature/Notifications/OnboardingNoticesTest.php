@@ -39,6 +39,9 @@ class OnboardingNoticesTest extends TestCase
         parent::setUp();
         Queue::fake();
         $this->now = CarbonImmutable::parse('2026-12-20 10:00:00', 'UTC');   // 15:00 in Karachi, inside the sending hours
+        // Freeze the clock at the fixture date; the test used to depend on the real date and began failing on 20 Dec.
+        CarbonImmutable::setTestNow($this->now);
+        \Carbon\Carbon::setTestNow($this->now);
         config([
             'commercial_notifications.mode' => 'on',
             'commercial_notifications.email_enabled' => true,

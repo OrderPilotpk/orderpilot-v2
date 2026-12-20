@@ -32,6 +32,9 @@ class ConnectionNoticesTest extends TestCase
         parent::setUp();
         Queue::fake();   // the scheduler pass only queues the send; the tests run it by hand
         $this->now = CarbonImmutable::parse('2026-12-20 10:00:00', 'UTC');
+        // Freeze the clock at the fixture date; the test used to depend on the real date and began failing on 20 Dec.
+        CarbonImmutable::setTestNow($this->now);
+        \Carbon\Carbon::setTestNow($this->now);
         config([
             'commercial_notifications.mode' => 'on',
             'commercial_notifications.email_enabled' => true,
