@@ -9,6 +9,7 @@ import { walletBillingApi } from '../features/settings/api/walletBillingApi';
 import { billingSummaryApi } from '../features/settings/api/billingSummaryApi';
 import { BillingNotices } from '../features/settings/components/BillingNotices';
 import { WalletBillingSettings } from '../features/settings/components/WalletBillingSettings';
+import { BillingNoticeBanner } from '../features/dashboard/BillingNoticeBanner';
 
 vi.mock('../features/settings/api/paygNotificationsApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/settings/api/paygNotificationsApi')>();
@@ -156,5 +157,50 @@ describe('Billing Hub trial notices (T35)', () => {
     await waitFor(() => expect(screen.getByTestId('billing-notices')).toBeTruthy());
     expect(await screen.findByText('Trial ended')).toBeTruthy();
     expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('Wallet & Billing opens only the current notice; earlier ones wait behind one link', async () => {
+    open('owner');
+    api.list.mockResolvedValue([
+      notice({ id: 'n3', kind: 'payg_trial_ended', title: 'Your OrderPilot free trial ended' }),
+      notice({ id: 'n2', kind: 'payg_trial_d2', applies: false, title: 'Trial ends in 2 days' }),
+      notice({ id: 'n1', kind: 'payg_trial_d4', applies: false, title: 'Trial ends in 4 days' }),
+    ]);
+    wrap(<BillingNotices />);
+
+    await screen.findAllByTestId('billing-notice');
+    const earlier = screen.getByTestId('billing-notices-earlier') as HTMLDetailsElement;
+    expect(earlier.open).toBe(false);
+    expect(within(earlier).getByText('Earlier notices (2)')).toBeTruthy();
+    expect(within(earlier).getAllByTestId('billing-notice')).toHaveLength(2);
+    // the current notice sits outside the collapsed block
+    expect(screen.getAllByTestId('billing-notice').filter((el) => !earlier.contains(el)).map((el) => el.getAttribute('data-kind'))).toEqual(['payg_trial_ended']);
+  });
+
+  it('the Overview shows one line for the current notice with a link to billing, nothing for earlier ones or other roles', async () => {
+    open('owner');
+    api.list.mockResolvedValue([
+      notice({ id: 'n3', kind: 'payg_trial_ended', title: 'Your OrderPilot free trial ended' }),
+      notice({ id: 'n2', kind: 'payg_trial_d2', applies: false, title: 'Trial ends in 2 days' }),
+    ]);
+    wrap(<BillingNoticeBanner />);
+    const banner = await screen.findByTestId('home-billing-notice');
+    expect(within(banner).getByText('Your OrderPilot free trial ended')).toBeTruthy();
+    expect(within(banner).getByRole('link', { name: 'View billing' }).getAttribute('href')).toBe('/settings?tab=billing');
+    expect(screen.queryByText('Trial ends in 2 days')).toBeNull();
+
+    cleanup();
+    open('owner');
+    api.list.mockResolvedValue([notice({ applies: false })]);
+    wrap(<BillingNoticeBanner />);
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('home-billing-notice')).toBeNull();
+
+    cleanup();
+    open('operator');
+    api.list.mockClear();
+    wrap(<BillingNoticeBanner />);
+    expect(screen.queryByTestId('home-billing-notice')).toBeNull();
+    expect(api.list).not.toHaveBeenCalled();
   });
 });
