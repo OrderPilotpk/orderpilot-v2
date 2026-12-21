@@ -114,6 +114,42 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Menu import from image (plan feature menu_image_import)
+    |--------------------------------------------------------------------------
+    |
+    | The owner uploads photos of a menu; one Bedrock call reads them all and
+    | streams one item per line. Nothing is written to the menu until the owner
+    | reviews the result. `enabled` is the kill switch (no new imports at all).
+    | Extraction needs no reasoning, so thinking is off for this call and every
+    | output token is an item.
+    |
+    */
+    'menu_image_import' => [
+        'enabled'              => (bool) env('MENU_IMAGE_IMPORT_ENABLED', true),
+        'model'                => env('MENU_IMAGE_IMPORT_MODEL', 'global.anthropic.claude-haiku-5-5'),
+        'max_output_tokens'    => (int) env('MENU_IMAGE_IMPORT_MAX_OUTPUT_TOKENS', 12000),
+        'daily_limit'          => (int) env('MENU_IMAGE_IMPORT_DAILY_LIMIT', 10),
+        'max_images'           => 5,
+        'max_image_kb'         => 8192,
+        // Longest side and total pixels of one picture, read from its header before anything decodes it.
+        'max_side_px'          => 8000,
+        'max_megapixels'       => 40,
+        'max_items'            => 300,
+        'max_variants'         => 12,
+        // A run still queued or reading after this many minutes is marked failed (timeout).
+        'stale_after_minutes'  => (int) env('MENU_IMAGE_IMPORT_STALE_MINUTES', 10),
+        // The same pictures again within this window return the earlier result without a new AI call.
+        'dedupe_hours'         => 24,
+        // Uploaded pictures are deleted when the run ends; anything left behind (a killed worker) is purged after this.
+        'retention_hours'      => 24,
+        // DB writes of streamed items are throttled to about one per this many milliseconds.
+        'write_interval_ms'    => 750,
+        // HTTP limit for the one Bedrock call, in seconds. Kept below the job timeout (170 s), which is below the queue's retry_after.
+        'timeout'              => (float) env('MENU_IMAGE_IMPORT_TIMEOUT', 150),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Conversation Session Inactivity Timeout
     |--------------------------------------------------------------------------
     |

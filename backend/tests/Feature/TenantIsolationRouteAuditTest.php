@@ -128,6 +128,7 @@ class TenantIsolationRouteAuditTest extends TestCase
             ['POST', 'knowledge/sources/{source}/resync'],
 
             ['DELETE', 'restaurant/menu-flyers/{flyer}'],
+            ['GET', 'restaurant/menu-image-imports/{menuimport}'],
             ['PATCH', 'restaurant/menu/categories/{category}', ['name' => 'HIJACKED']],
             ['DELETE', 'restaurant/menu/categories/{category}'],
             ['PATCH', 'restaurant/menu/deals/{deal}', ['name' => 'HIJACKED', 'price' => 1]],

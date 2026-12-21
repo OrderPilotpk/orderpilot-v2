@@ -4,6 +4,8 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuItemForm } from './MenuItemForm';
 import { CSVImportDialog } from './CSVImportDialog';
+import { MenuImageImportDialog } from './MenuImageImportDialog';
+import { useFeatureAvailable } from '../../hooks/useFeatureLock';
 import { MenuFlyerUploader } from './MenuFlyerUploader';
 import { CategoryFormModal } from './CategoryFormModal';
 import { AddOnsManagementModal } from './AddOnsManagementModal';
@@ -13,7 +15,7 @@ import { Switch } from '../../components/ui/switch';
 import { TouchCheckbox } from '../../components/ui/touch-checkbox';
 import { formatPKR, cn } from '../../lib/utils';
 import { DealsManagementSection } from './DealsManagementSection';
-import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText, UtensilsCrossed } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText, UtensilsCrossed, ImagePlus, Lock } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { ListPagination } from '../../components/shared/ListPagination';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
@@ -117,6 +119,8 @@ export function MenuPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
+  const [photoImportOpen, setPhotoImportOpen] = useState(false);
+  const photoImportAvailable = useFeatureAvailable('menu_image_import');
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [addOnsModalOpen, setAddOnsModalOpen] = useState(false);
 
@@ -366,6 +370,11 @@ export function MenuPage() {
                   Add-ons
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Item className={menuItemClass} onSelect={() => setPhotoImportOpen(true)} data-testid="menu-import-photos">
+                  <ImagePlus className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  Import from photos
+                  {!photoImportAvailable && <Lock className="ml-auto h-3.5 w-3.5 text-ink-muted" aria-label="Not in your plan" />}
+                </DropdownMenu.Item>
                 <DropdownMenu.Item className={menuItemClass} onSelect={() => setCsvOpen(true)}>
                   <Upload className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   Import from CSV
@@ -670,6 +679,7 @@ export function MenuPage() {
       )}
 
       {csvOpen && <CSVImportDialog isOpen={csvOpen} onClose={() => setCsvOpen(false)} />}
+      {photoImportOpen && <MenuImageImportDialog isOpen={photoImportOpen} onClose={() => setPhotoImportOpen(false)} />}
       {categoryModalOpen && <CategoryFormModal isOpen={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} />}
       {addOnsModalOpen && <AddOnsManagementModal isOpen={addOnsModalOpen} onClose={() => setAddOnsModalOpen(false)} />}
     </div>

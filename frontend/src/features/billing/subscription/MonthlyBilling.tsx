@@ -181,7 +181,7 @@ export function AiUsageCard({ usage, timezone }: { usage: AiUsage | null; timezo
   );
 }
 
-const PLAN_MODULES: PremiumFeature[] = ['public_storefront', 'web_ordering', 'website_customization', 'table_ordering', 'meta_cloud_api', 'whatsapp_gateway', 'ai_bot', 'order_placement', 'analytics', 'knowledge_faqs', 'menu_flyer_processing'];
+const PLAN_MODULES: PremiumFeature[] = ['public_storefront', 'web_ordering', 'website_customization', 'table_ordering', 'meta_cloud_api', 'whatsapp_gateway', 'ai_bot', 'order_placement', 'analytics', 'knowledge_faqs', 'menu_flyer_processing', 'menu_image_import'];
 
 /** What the plan includes, read from the same entitlements that lock and unlock every screen (so this list can never disagree with them). */
 export function PlanFeaturesCard({ stopped = false }: { stopped?: boolean }) {
