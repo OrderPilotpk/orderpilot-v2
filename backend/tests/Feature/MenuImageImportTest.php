@@ -256,7 +256,7 @@ class MenuImageImportTest extends TestCase
         // Split mid-line to prove partial lines are joined.
         $this->bedrock->chunks = str_split($text, 37);
         $this->bedrock->onEvent = function () use (&$seen) {
-            usleep(20_000);
+            usleep(120_000);   // longer than the 100 ms write interval, so the throttled writes happen on any machine speed
             $seen[] = (int) MenuImageImport::withoutGlobalScopes()->value('items_count');
         };
 
