@@ -2,6 +2,7 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Models\MenuCategory;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use App\Support\CaseInsensitiveLike;
@@ -100,33 +101,99 @@ class CatalogSearchService
             }
         }
 
-        return $results->map(function (MenuItem $item) {
-            return [
-                'id' => (string) $item->id,
-                'name' => (string) $item->name,
-                'description' => (string) ($item->description ?? ''),
-                'price' => (float) $item->price,
-                'category' => $item->category?->name ?? 'General',
-                'is_available' => (bool) $item->is_available,
-                'aliases' => $item->aliases ?? [],
-                'ingredients' => $item->ingredients ?? [],
-                'spice_level' => $item->spice_level ?? null,
-                'dietary_type' => $item->dietary_type ?? null,
-                'serving_size' => $item->serving_size ?? null,
-                'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
-                'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
-                    'id' => (string) $v->id,
-                    'name' => (string) $v->name,
-                    'price' => (float) ($v->price_override ?? $item->price),
-                ])->values()->all(),
-                'add_ons' => $item->addOns->map(fn ($a) => [
-                    'id' => (string) $a->id,
-                    'name' => (string) $a->name,
-                    'price' => (float) $a->price,
-                    'is_available' => (bool) $a->is_available,
-                ])->values()->all(),
-            ];
-        })->values()->all();
+        return $results->map(fn (MenuItem $item) => $this->itemRow($item))->values()->all();
+    }
+
+    /**
+     * Categories named by the query ("beverages", "Beverage main kia hai", "drinks" for "Cold Drinks"), with their
+     * available items, so asking for a category by name finds what it holds. Every word of the query, other than
+     * common filler words, must be in the category name; singular and plural forms match.
+     *
+     * @return array<int, array{name: string, items: array<int, array<string, mixed>>}>
+     */
+    public function searchCategories(string $businessId, string $query, int $limit = 40): array
+    {
+        $words = $this->categoryWords($query);
+        if ($words === []) {
+            return [];
+        }
+
+        $matches = [];
+        foreach (MenuCategory::where('business_id', $businessId)->get(['id', 'name']) as $category) {
+            if (array_diff($words, $this->categoryWords((string) $category->name)) !== []) {
+                continue;
+            }
+            $items = MenuItem::where('business_id', $businessId)
+                ->where('category_id', $category->id)
+                ->where('is_available', true)
+                ->with(['category', 'variants', 'addOns'])
+                ->orderBy('sort_order')
+                ->limit($limit)
+                ->get();
+            if ($items->isNotEmpty()) {
+                $matches[] = ['name' => (string) $category->name, 'items' => $items->map(fn (MenuItem $item) => $this->itemRow($item))->values()->all()];
+            }
+        }
+
+        return $matches;
+    }
+
+    /** @return array<int, string> names of the categories that have at least one available item */
+    public function categoryNames(string $businessId): array
+    {
+        return MenuCategory::where('business_id', $businessId)
+            ->whereHas('items', fn ($q) => $q->where('business_id', $businessId)->where('is_available', true))
+            ->orderBy('name')
+            ->pluck('name')
+            ->map(fn ($name) => (string) $name)
+            ->values()
+            ->all();
+    }
+
+    /** @return array<int, string> lower-case words of 3+ letters without a plural "s", filler words dropped */
+    private function categoryWords(string $text): array
+    {
+        $filler = ['main', 'mein', 'mai', 'kia', 'kya', 'hai', 'hain', 'koi', 'kuch', 'aap', 'aur', 'wala', 'wali', 'walay', 'ka', 'ki', 'ke',
+            'the', 'and', 'any', 'you', 'have', 'what', 'menu', 'please', 'plz', 'show', 'list', 'options', 'option', 'item', 'items'];
+        $words = [];
+        foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) as $word) {
+            if (mb_strlen($word) < 3 || in_array($word, $filler, true)) {
+                continue;
+            }
+            $words[] = preg_replace('/(?<=\p{L}{3})s$/u', '', $word);
+        }
+
+        return array_values(array_unique($words));
+    }
+
+    /** @return array<string, mixed> */
+    private function itemRow(MenuItem $item): array
+    {
+        return [
+            'id' => (string) $item->id,
+            'name' => (string) $item->name,
+            'description' => (string) ($item->description ?? ''),
+            'price' => (float) $item->price,
+            'category' => $item->category?->name ?? 'General',
+            'is_available' => (bool) $item->is_available,
+            'aliases' => $item->aliases ?? [],
+            'ingredients' => $item->ingredients ?? [],
+            'spice_level' => $item->spice_level ?? null,
+            'dietary_type' => $item->dietary_type ?? null,
+            'serving_size' => $item->serving_size ?? null,
+            'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
+            'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
+                'id' => (string) $v->id,
+                'name' => (string) $v->name,
+                'price' => (float) ($v->price_override ?? $item->price),
+            ])->values()->all(),
+            'add_ons' => $item->addOns->map(fn ($a) => [
+                'id' => (string) $a->id,
+                'name' => (string) $a->name,
+                'price' => (float) $a->price,
+                'is_available' => (bool) $a->is_available,
+            ])->values()->all(),
+        ];
     }
 
     /**

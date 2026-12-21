@@ -285,8 +285,8 @@ class ProcessConversationMessage implements ShouldQueue
             // Agent kernel: owns pinned test conversations, and real Meta Cloud conversations
             // assigned by the staging pilot (flag-gated, off by default, never in production).
             // Runs after the lock, block, takeover, AI-enabled and duplicate checks above.
-            AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation));
-            AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation));
+            AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation), $message);
+            AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation), $message);
             if (AgentKernelRouting::handles($conversation)) {
                 app(AgentKernelConversationHandler::class)->handle($conversation, $message);
 
@@ -314,6 +314,10 @@ class ProcessConversationMessage implements ShouldQueue
                     'intent' => 'reset_cart',
                     'is_deterministic' => true,
                 ]);
+
+                // The reset left nothing in progress: a conversation the kernel would cover moves to it here.
+                AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation));
+                AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation));
 
                 return;
             }

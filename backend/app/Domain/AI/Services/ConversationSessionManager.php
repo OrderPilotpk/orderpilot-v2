@@ -170,7 +170,7 @@ class ConversationSessionManager
     /**
      * Perform the session rollover:
      * 1. Abandon active carts using the canonical schema status ('abandoned')
-     * 2. Clear ephemeral metadata (pending clarification, greeting, session fulfillment/address overrides)
+     * 2. Clear ephemeral metadata (pending clarification and order confirmation, greeting, session fulfillment/address overrides)
      * 3. Update session markers (ai_session_started_at, ai_context_reset_at)
      * Placed orders and customer records are NEVER deleted or modified.
      */
@@ -198,6 +198,7 @@ class ConversationSessionManager
         $metadata['ai_context_reset_at'] = $iso;
 
         unset($metadata['pending_clarification']);
+        unset($metadata['pending_order_confirmation']); // its cart was just abandoned, so a later "yes" could never place it
         unset($metadata['greeted_at']);
         unset($metadata['fulfillment_type']);
         unset($metadata['delivery_address']);
