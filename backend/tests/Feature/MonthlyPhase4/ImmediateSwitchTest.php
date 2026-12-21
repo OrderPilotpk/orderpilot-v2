@@ -91,9 +91,9 @@ class ImmediateSwitchTest extends TestCase
         $this->service->switchNow($business->id, 'monthly_subscription', $this->admin()->id, 'Move to monthly now', 'k', $this->publishedVersion()->id);
         $subscription = BusinessSubscription::query()->where('business_id', $business->id)->sole();
 
-        $invoice = app(SubscriptionInvoiceService::class)->issueDue($subscription->id, $this->t0);
-
-        $this->assertNotNull($invoice);
+        // QA-BILL-13: the switch itself issued the first invoice; the scheduled issuer finds nothing more to issue.
+        $this->assertNull(app(SubscriptionInvoiceService::class)->issueDue($subscription->id, $this->t0));
+        $invoice = \App\Models\SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
         $this->assertSame('initial', $invoice->kind);
         $this->assertSame($this->t0->toDateTimeString(), $invoice->due_at->utc()->toDateTimeString(), 'MT-7: due immediately');
         $reader = app(SubscriptionStatusReader::class);
@@ -192,6 +192,7 @@ class ImmediateSwitchTest extends TestCase
         $this->assertTrue($first->grace_allowed);
 
         $this->advanceTo('2027-02-10 09:00:05');
+        $this->voidOpenInvoices($business->id);
         $this->service->switchNow($business->id, 'payg', $admin->id, 'Back to PAYG after a try', 'k2', null, BillingModeService::PRICING_PAYG_TERMS);
         $this->advanceTo('2027-02-10 09:00:10');
         $this->service->switchNow($business->id, 'monthly_subscription', $admin->id, 'Again to monthly', 'k3', $version->id);
@@ -210,6 +211,7 @@ class ImmediateSwitchTest extends TestCase
         $business = $this->paygBusiness();
         $admin = $this->admin();
         $this->service->switchNow($business->id, 'monthly_subscription', $admin->id, 'First switch to monthly', 'k1', $this->publishedVersion()->id);
+        $this->voidOpenInvoices($business->id);
         $this->refused('COMMERCIAL_MODEL_CHANGED_THIS_SECOND', fn () => $this->service->switchNow($business->id, 'payg', $admin->id, 'Immediately back again', 'k2', null, BillingModeService::PRICING_PAYG_TERMS));
         $this->assertSame('monthly_subscription', app(BillingModeService::class)->modelFor($business->id), 'the refused switch was rolled back completely');
     }

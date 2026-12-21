@@ -84,6 +84,7 @@ final class SubscriptionPaymentService
                     return [$this->sameIntentOrFail($existing, $intent), true];
                 }
                 $this->locks->acquire($method, $reference);
+                $this->locks->acquireProof($prepared['sha256']);     // QA-BILL-1: one screenshot backs one payment, across restaurants and paths
                 $subscription = BusinessSubscription::query()->whereKey($invoice->subscription_id)->lockForUpdate()->firstOrFail();
                 $locked = SubscriptionInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
 
@@ -100,6 +101,9 @@ final class SubscriptionPaymentService
                 if ($this->claims->claimedAnywhere($referenceKey, releasedFor: ['business_id' => $businessId, 'invoice_id' => (string) $locked->id])) {
                     throw $this->referenceTaken();
                 }
+                if ($this->claims->proofClaimedBySubscriptionSide($prepared['sha256']) || $this->claims->proofClaimedByPaygSide($prepared['sha256'])) {
+                    throw $this->proofReused();
+                }
 
                 $stored = $this->storage->store($prepared, $businessId, $id);
                 $payment = new SubscriptionPayment;
@@ -111,7 +115,7 @@ final class SubscriptionPaymentService
                     'accepted_plan_version_id' => $in['accepted_plan_version_id'], 'accepted_amount_minor' => (int) $in['accepted_amount_minor'], 'accepted_at' => $now,
                     'submitted_by_id' => $actorId, 'submitted_at' => $now, 'idempotency_key' => $key,
                     'proof_disk' => $stored['storage_disk'], 'proof_path' => $stored['file_path'], 'proof_mime' => $prepared['mime_type'],
-                    'proof_size' => $prepared['file_size_bytes'], 'proof_sha256' => $prepared['sha256'],
+                    'proof_size' => $prepared['file_size_bytes'], 'proof_sha256' => $prepared['sha256'], 'proof_key' => $prepared['sha256'],
                 ])->save();
                 $this->audit->record($businessId, 'subscription_payment_submitted', $payment, 'user', $actorId, null, $reference, null, [
                     'invoice_id' => (string) $locked->id, 'amount_minor' => (int) $locked->amount_minor, 'payment_method' => $method, 'receiving_account_id' => (string) $account->id,
@@ -205,7 +209,8 @@ final class SubscriptionPaymentService
             if ($payment->status !== SubscriptionPayment::PENDING) {
                 throw new PaymentRefusal('SUBSCRIPTION_PAYMENT_INVALID_TRANSITION', 'Only a payment waiting for verification can be rejected.', 409);
             }
-            $payment->update(['status' => SubscriptionPayment::REJECTED, 'rejected_by_id' => $actorId, 'rejected_at' => $at, 'reject_reason' => $reason]);
+            // A rejected claim frees its screenshot, as it frees its reference (wallet top-ups do the same with their proof_key).
+            $payment->update(['status' => SubscriptionPayment::REJECTED, 'rejected_by_id' => $actorId, 'rejected_at' => $at, 'reject_reason' => $reason, 'proof_key' => null]);
             $this->audit->record((string) $payment->business_id, 'subscription_payment_rejected', $payment, 'user', $actorId, $reason, $payment->external_reference,
                 ['status' => SubscriptionPayment::PENDING], ['status' => SubscriptionPayment::REJECTED]);
             $this->raise(SubscriptionLifecycleEvent::PAYMENT_REJECTED, $payment, (string) $ids['subscription_id'], $at);
@@ -333,8 +338,17 @@ final class SubscriptionPaymentService
         if (str_contains($message, 'one_live') || str_contains($message, 'subscription_invoice_id')) {
             throw new PaymentRefusal('SUBSCRIPTION_PAYMENT_ALREADY_PENDING', 'A payment for this invoice is already waiting for verification or has been verified.', 409);
         }
+        if (str_contains($message, 'proof_key')) {
+            throw $this->proofReused();
+        }
 
         throw $this->referenceTaken();
+    }
+
+    private function proofReused(): PaymentRefusal
+    {
+        // Deliberately generic, like referenceTaken(): it never reveals which restaurant or which path used the screenshot.
+        return new PaymentRefusal('SUBSCRIPTION_PAYMENT_PROOF_ALREADY_USED', 'This payment screenshot was already submitted for another payment. Upload the screenshot of this transfer.', 422);
     }
 
     private function referenceTaken(): PaymentRefusal

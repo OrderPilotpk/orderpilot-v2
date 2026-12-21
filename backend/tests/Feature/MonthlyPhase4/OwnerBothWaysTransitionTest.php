@@ -210,6 +210,7 @@ class OwnerBothWaysTransitionTest extends TestCase
         $this->assertSame($trial[1], $first->trial_ends_at->utc()->toDateTimeString(), 'the existing trial continues, it is not restarted');
 
         $this->advanceTo('2027-02-10 09:00:05');
+        $this->voidOpenInvoices($b->id);
         app(ModelTransitionService::class)->switchNow($b->id, 'payg', $this->admin()->id, 'Back to PAYG for a while', 'rt-2', null, 'payg_terms');
         $this->advanceTo('2027-02-10 09:00:10');
         $this->as($owner, $b)->postJson(self::URL, $this->monthlyBody($v, 'rt-3'))->assertCreated();
@@ -239,6 +240,7 @@ class OwnerBothWaysTransitionTest extends TestCase
         $this->assertSame(3, $quota->usedToday($biz));
 
         $this->advanceTo('2027-02-10 09:00:05');
+        $this->voidOpenInvoices($b->id);
         app(ModelTransitionService::class)->switchNow($b->id, 'payg', $this->admin()->id, 'Back to PAYG for a while', 'q-2', null, 'payg_terms');
         $this->advanceTo('2027-02-10 09:00:10');
         $this->as($owner, $b)->postJson(self::URL, $this->monthlyBody($other, 'q-3'))->assertCreated();

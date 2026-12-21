@@ -582,10 +582,12 @@ class ModelTransitionService
         if ($to === Model::MODEL_MONTHLY) {
             $version = SubscriptionPlanVersion::query()->findOrFail($planVersionId);
             $created = $this->enrollment->enrollWithContext($business, $version, $actorId, $reason, MonthlyEnrollmentService::SOURCE_TRANSITION, $now, ['id' => $historyId, 'source_transition_id' => $transitionId, 'readiness_snapshot' => $readiness]);
+            $firstInvoice = $this->issueFirstInvoice((string) $created->id, $now);
+            $this->raiseSwitched(SubscriptionLifecycleEvent::MODEL_SWITCHED_TO_MONTHLY, $businessId, (string) $created->id, $transitionId, $now, $from, $to);
 
             return [
                 'history_id' => $historyId, 'subscription_id' => $created->id, 'plan_version_id' => $version->id, 'grace_allowed' => (bool) $created->grace_allowed,
-                'trial_ends_at' => $created->trial_ends_at?->toIso8601String(), 'wallet' => 'untouched', 'money_movement' => 'none',
+                'trial_ends_at' => $created->trial_ends_at?->toIso8601String(), 'first_invoice_id' => $firstInvoice?->id, 'wallet' => 'untouched', 'money_movement' => 'none',
             ];
         }
 
@@ -596,9 +598,36 @@ class ModelTransitionService
         $closed = false;
         if ($subscription !== null) {
             $closed = $this->closeSubscription($subscription, $now);
+            $this->raiseSwitched(SubscriptionLifecycleEvent::MODEL_SWITCHED_TO_PAYG, $businessId, (string) $subscription->id, $transitionId, $now, $from, $to);
         }
 
         return ['history_id' => $historyId, 'pricing_version_id' => (string) $pricing->id, 'pricing_choice' => $pricingChoice, 'subscription_id' => $subscription?->id, 'subscription_closed' => $closed, 'wallet' => 'untouched', 'money_movement' => 'none'];
+    }
+
+    /**
+     * QA-BILL-13: the first invoice is issued inside the switch, by the same issuer and the same rule the scheduled `subscriptions:issue-invoices`
+     * uses (issueDue: nothing before the lead window of a still-running trial, one invoice per issue_key and period), so the scheduled run finds
+     * it and issues nothing more. Like that command it only runs while monthly servicing is on. A failure here never undoes the owner's switch:
+     * the savepoint is rolled back, it is logged, and the next scheduled run issues the invoice.
+     */
+    private function issueFirstInvoice(string $subscriptionId, CarbonImmutable $now): ?SubscriptionInvoice
+    {
+        if (! config('commercial_billing.monthly.servicing_enabled')) {
+            return null;
+        }
+        try {
+            return app(SubscriptionInvoiceService::class)->issueDue($subscriptionId, $now);
+        } catch (Throwable $e) {
+            Log::error('First subscription invoice could not be issued at the billing-model switch; the scheduled run will issue it.', ['subscription_id' => $subscriptionId, 'error' => mb_substr($e->getMessage(), 0, 300)]);
+
+            return null;
+        }
+    }
+
+    /** QA-BILL-2: the customer is told the model changed (instead of a "subscription cancelled" notice). Raised after commit, deduped per transition. */
+    private function raiseSwitched(string $kind, string $businessId, string $subscriptionId, string $transitionId, CarbonImmutable $now, string $from, string $to): void
+    {
+        DB::afterCommit(fn () => event(new SubscriptionLifecycleEvent($kind, $businessId, $subscriptionId, $transitionId, "model-switched:{$transitionId}", $now, ['from_model' => $from, 'to_model' => $to])));
     }
 
     /** Closes the subscription at the switch (no refund, no money movement). Idempotent. */

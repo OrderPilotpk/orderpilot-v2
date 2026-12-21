@@ -33,7 +33,8 @@ class SubscriptionNoticeDeliveryAndDueTest extends TestCase
     public function test_every_copy_entry_is_unapproved_bilingual_and_free_of_tax_wording(): void
     {
         $kinds = [E::INVOICE_ISSUED, E::INVOICE_DUE_REMINDER, E::PAYMENT_SUBMITTED, E::PAYMENT_VERIFIED, E::PAYMENT_REJECTED, E::PAYMENT_REVERSED,
-            E::GRACE_STARTED, E::EXPIRED, E::REACTIVATED, E::CANCELLED, E::PLAN_CHANGE_SCHEDULED, E::PLAN_CHANGE_CANCELLED, E::MODEL_TRANSITION_BLOCKED];
+            E::GRACE_STARTED, E::EXPIRED, E::REACTIVATED, E::CANCELLED, E::PLAN_CHANGE_SCHEDULED, E::PLAN_CHANGE_CANCELLED, E::MODEL_TRANSITION_BLOCKED,
+            E::MODEL_SWITCHED_TO_PAYG, E::MODEL_SWITCHED_TO_MONTHLY];
         $this->assertEqualsCanonicalizing($kinds, NoticeCopyRegistry::kinds());
         foreach ($kinds as $kind) {
             foreach (['en', 'ur'] as $locale) {

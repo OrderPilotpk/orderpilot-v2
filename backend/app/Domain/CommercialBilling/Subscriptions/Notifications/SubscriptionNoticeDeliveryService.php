@@ -86,9 +86,9 @@ final class SubscriptionNoticeDeliveryService
             $prepared = $this->gate->prepare($delivery, $locale, $now);
         } catch (NoticeNotDeliverable $e) {
             // Not approved / switched off: nothing was sent and the attempt is given back. A stale fact is final.
-            return in_array($e->getMessage(), ['copy_missing', 'copy_not_approved', 'mode_not_on', 'recorded_without_delivery'], true)
+            return in_array($e->reason, ['copy_missing', 'copy_not_approved', 'mode_not_on', 'recorded_without_delivery'], true)
                 ? $this->release($id, $token, $now)
-                : $this->settle($id, $token, Delivery::SUPPRESSED, $e->getMessage(), $now);
+                : $this->settle($id, $token, Delivery::SUPPRESSED, $e->reason, $now);
         }
         if (in_array(config('mail.default'), ['log', 'array'], true) && ! app()->environment('testing', 'pgsql.testing')) {
             return $this->release($id, $token, $now);

@@ -58,7 +58,7 @@ class PreLaunchAcceptanceTest extends TestCase
         $body = fn (array $more = []) => [
             'amount_minor' => (int) $invoice->amount_minor, 'receiving_account_id' => (string) \App\Models\CommercialReceivingAccount::query()->where('method', 'bank_transfer')->value('id'),
             'reference' => 'TRX-'.random_int(100000, 999999), 'accepted_plan_version_id' => (string) $invoice->plan_version_id,
-            'accepted_amount_minor' => (int) $invoice->amount_minor, 'proof' => UploadedFile::fake()->createWithContent('proof.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')),
+            'accepted_amount_minor' => (int) $invoice->amount_minor, 'proof' => UploadedFile::fake()->createWithContent('proof.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==').\Illuminate\Support\Str::uuid()),
         ] + $more;
         $post = fn (array $more = []) => $this->actingAs($owner)->withHeaders(['X-Business-Id' => $business->id, 'Idempotency-Key' => 'pre-'.uniqid()])
             ->post('/api/v1/billing/subscription/invoices/'.$invoice->id.'/payments', $body($more), ['Accept' => 'application/json']);

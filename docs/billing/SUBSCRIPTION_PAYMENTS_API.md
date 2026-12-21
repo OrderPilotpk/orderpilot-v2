@@ -68,6 +68,9 @@ An exception that carries a `reference_key` holds it permanently (open or resolv
 ## Reference protection (all financial paths)
 `reference_key = lower(method):UPPER(reference without spaces and punctuation)` (`ReferenceClaimLock::key`). The advisory lock `ReferenceClaimLock::acquire` is taken inside the transaction, after the business row, before any check. A reference is claimed by: a `wallet_topups` row that still holds `reference_key` (rejected top-ups null it), a non-rejected `commercial_payments` row, a non-rejected `subscription_payments` row (reversed stays claimed), any `subscription_refunds` row, any `subscription_payment_exceptions` row with the key. The symmetric checks: subscription submit, verify, exceptions and refunds call `ReferenceClaims::claimedAnywhere`; `WalletTopUpService` and `CommercialPaymentService` now also refuse a reference held by the subscription side (`ReferenceClaims::claimedBySubscriptionSide`). Otherwise PAYG behaviour is unchanged. Refusals are generic (`PAYMENT_REFERENCE_ALREADY_CLAIMED`) and never name the other restaurant or path. The partial unique index on `reference_key` (non-rejected) is the database backstop.
 
+## Proof protection (QA-BILL-1)
+One payment screenshot (the SHA-256 of the file) backs one payment, across restaurants and paths. A subscription payment is refused with `SUBSCRIPTION_PAYMENT_PROOF_ALREADY_USED` (422, generic, never names the other restaurant) when the file already backs a pending, verified or reversed subscription payment, or a wallet top-up that still holds its `proof_key`. A wallet top-up is refused (`WALLET_TOPUP_DUPLICATE`) when the file backs such a subscription payment. A rejected payment or top-up (including the system rejection `cannot_activate`) frees the file. Both paths take the `payment-proof:` advisory lock (`ReferenceClaimLock::acquireProof`) right after the reference lock; `subscription_payments.proof_key` (unique, null once rejected) is the database backstop, as `wallet_topups.proof_key` is. The SuperAdmin payment view carries `proof_reused` (bool) and `proof_reused_count` (other subscription payments and wallet top-ups with the same file, any restaurant, any status, rejected included) so the review can warn "seen before".
+
 ## Error codes
 | HTTP | Code | Meaning |
 |---|---|---|
@@ -78,6 +81,7 @@ An exception that carries a `reference_key` holds it permanently (open or resolv
 | 409 | `SUBSCRIPTION_TERMS_CHANGED` | accepted version/amount differs from the invoice, or explicit acceptance missing when `terms_changed` |
 | 409 | `SUBSCRIPTION_PAYMENT_ALREADY_PENDING` | a pending or verified payment already exists for the invoice |
 | 409 | `PAYMENT_REFERENCE_ALREADY_CLAIMED` | the bank reference funds another operation |
+| 422 | `SUBSCRIPTION_PAYMENT_PROOF_ALREADY_USED` | the screenshot already backs a live or verified payment or top-up |
 | 409 | `IDEMPOTENCY_KEY_CONFLICT` | same key, different request |
 | 422 | `IDEMPOTENCY_KEY_REQUIRED`, `SUBSCRIPTION_PAYMENT_REFERENCE_INVALID`, `SUBSCRIPTION_PAYMENT_ACCOUNT_INVALID`, `COMMERCIAL_PAYMENT_PROOF_*`, `REASON_REQUIRED`, `VALIDATION_ERROR`, `SUBSCRIPTION_EXCEPTION_INVALID`, `SUBSCRIPTION_EXCEPTION_RESOLUTION_INVALID`, `SUBSCRIPTION_REFUND_REFERENCE_INVALID` | bad input |
 | 403 | `PAYMENT_SAME_ACTOR` | verifier = submitter, or refund confirmer = requester |

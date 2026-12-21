@@ -31,4 +31,15 @@ class ReferenceClaimLock
 
         return $key;
     }
+
+    /**
+     * The same serialisation for a payment screenshot (its SHA-256): a subscription payment and a wallet top-up carrying one file, in any
+     * restaurants, are claimed one after the other. Take it right after the reference lock (same rank in the lock order).
+     */
+    public function acquireProof(string $sha256): void
+    {
+        if (DB::connection()->getDriverName() === 'pgsql') {
+            DB::select('select pg_advisory_xact_lock(hashtext(?))', ['payment-proof:'.strtolower($sha256)]);
+        }
+    }
 }

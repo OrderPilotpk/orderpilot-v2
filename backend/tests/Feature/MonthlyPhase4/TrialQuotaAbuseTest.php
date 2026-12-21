@@ -68,6 +68,7 @@ class TrialQuotaAbuseTest extends TestCase
             $this->assertFalse($quota->reserve($biz), 'a switch never gives the used-up day back');
 
             $this->advanceTo($this->t0->addSeconds(5)->toDateTimeString());
+            $this->voidOpenInvoices($b->id);
             $svc->switchNow($b->id, 'payg', $admin, 'Trial switch to PAYG '.$i, "tq-p-{$i}", null, 'payg_terms');
             $this->assertNull($quota->planLimit($b->fresh()), 'PAYG has no plan limit');
             $this->assertSame($used, $quota->usedToday($b->fresh()), 'the counter is not touched or reset by PAYG');

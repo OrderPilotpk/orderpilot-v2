@@ -98,6 +98,7 @@ final class WalletTopUpService
 
                 // The same lock a weekly-statement payment takes on this reference: the two paths cannot both claim it.
                 $this->references->acquire($method, $reference);
+                $this->references->acquireProof($prepared['sha256']);   // the same screenshot lock a subscription payment takes (QA-BILL-1)
                 $this->assertNotAlreadyClaimed($referenceKey, $method, $reference, $prepared['sha256']);
 
                 $stored = $this->storage->store($prepared, (string) $business->id, $id);
@@ -240,7 +241,9 @@ final class WalletTopUpService
             || WalletTopUp::withoutGlobalScopes()->where('proof_key', $sha256)->exists()
             || $this->usedByStatementPayment($method, $reference)
             // Monthly billing: a bank transfer behind a subscription payment, refund or payment exception can never fund a top-up too.
-            || app(ReferenceClaims::class)->claimedBySubscriptionSide($referenceKey);
+            || app(ReferenceClaims::class)->claimedBySubscriptionSide($referenceKey)
+            // ...and its screenshot cannot back a top-up once it backs a live or verified subscription payment (QA-BILL-1).
+            || app(ReferenceClaims::class)->proofClaimedBySubscriptionSide($sha256);
         if ($taken) {
             throw new CommercialAccountingException('WALLET_TOPUP_DUPLICATE: This payment reference or proof was already submitted.');
         }

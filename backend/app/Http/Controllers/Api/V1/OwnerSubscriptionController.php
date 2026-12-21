@@ -175,7 +175,12 @@ class OwnerSubscriptionController extends Controller
                 'state' => $status->state,
                 'started_at' => $subscription->started_at?->toIso8601String(),
                 'trial_ends_at' => $subscription->trial_ends_at?->toIso8601String(),
+                // The end of everything covered, the trial INCLUDED (a PAYG trial carried over at a switch counts): not a payment date.
                 'covered_until' => $status->coveredUntil?->toIso8601String(),
+                // QA-BILL-13: the end of the latest live paid (or SuperAdmin-granted complimentary) period; null when nothing was ever paid.
+                // This, not covered_until, is what "Paid until" may show.
+                'paid_until' => ($paidUntil = SubscriptionPeriod::query()->where('subscription_id', $subscription->id)->whereNull('voided_at')->max('ends_at')) === null
+                    ? null : \Carbon\CarbonImmutable::parse($paidUntil, 'UTC')->toIso8601String(),
                 'grace_ends_at' => $status->graceEndsAt?->toIso8601String(),
                 'cancel_at_period_end' => (bool) $subscription->cancel_at_period_end,
                 'cancel_effective_at' => $subscription->cancelled_at?->toIso8601String(),
