@@ -769,7 +769,7 @@ jobs:
           echo "✅ ALL TASK DEFINITION PREFLIGHT ASSERTIONS PASSED SANELY."
 
       - name: Configure AWS Credentials using GitHub OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_STAGING_ROLE_ARN }}
           aws-region: ${{ vars.STAGING_AWS_REGION }}
