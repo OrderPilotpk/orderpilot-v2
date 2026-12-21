@@ -2,13 +2,19 @@
 
 namespace App\Domain\Agent\Integration;
 
+use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Models\Cart;
 use App\Models\Conversation;
+use App\Models\Message;
 use App\Models\WhatsAppConnection;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Decides which architecture owns a conversation. The kernel handles a
@@ -53,7 +59,7 @@ final class AgentKernelRouting
      * Staging pilot: assign a real WhatsApp conversation (Meta Cloud or WhatsApp Web) to the kernel when the
      * pilot covers it and the existing bot has nothing in progress there.
      */
-    public static function assignPilot(Conversation $conversation, ?WhatsAppConnection $connection): void
+    public static function assignPilot(Conversation $conversation, ?WhatsAppConnection $connection, ?Message $inbound = null): void
     {
         $assigned = ($conversation->metadata ?? [])[self::ARCHITECTURE_KEY] ?? null;
         if ($assigned !== null
@@ -66,24 +72,14 @@ final class AgentKernelRouting
             return;
         }
 
-        // Never take over mid-flow: a legacy cart or pending confirmation stays with the existing bot.
-        $legacyCart = Cart::where('conversation_id', $conversation->id)->where('status', 'active')->whereHas('items')->exists();
-        $legacyConfirmation = (($conversation->metadata ?? [])['pending_order_confirmation']['state'] ?? null) === OrderConfirmationGuard::STATE_AWAITING;
-        if ($legacyCart || $legacyConfirmation) {
+        // Never take over mid-flow: a fresh legacy cart or pending confirmation stays with the existing bot.
+        if (! self::assign($conversation, $inbound, self::STAGING_PILOT)) {
             Log::info('Agent pilot: conversation left on the existing bot because it has an order in progress.', [
                 'conversation_id' => (string) $conversation->id,
             ]);
 
             return;
         }
-
-        $conversation->forceFill([
-            'metadata' => array_merge($conversation->metadata ?? [], [
-                self::ARCHITECTURE_KEY => self::KERNEL_V1,
-                self::ASSIGNED_BY_KEY => self::STAGING_PILOT,
-                'agent_assigned_at' => now()->toIso8601String(),
-            ]),
-        ])->save();
         Log::info('Agent pilot: conversation assigned to the agent kernel.', ['conversation_id' => (string) $conversation->id]);
     }
 
@@ -91,7 +87,7 @@ final class AgentKernelRouting
      * Rollout to real customers: assign a real WhatsApp conversation (Meta Cloud or WhatsApp Web) to the kernel when the rollout mode
      * covers its business and the existing bot has nothing in progress there.
      */
-    public static function assignRollout(Conversation $conversation, ?WhatsAppConnection $connection): void
+    public static function assignRollout(Conversation $conversation, ?WhatsAppConnection $connection, ?Message $inbound = null): void
     {
         $assigned = ($conversation->metadata ?? [])[self::ARCHITECTURE_KEY] ?? null;
         if ($assigned !== null
@@ -103,24 +99,110 @@ final class AgentKernelRouting
             return;
         }
 
-        $legacyCart = Cart::where('conversation_id', $conversation->id)->where('status', 'active')->whereHas('items')->exists();
-        $legacyConfirmation = (($conversation->metadata ?? [])['pending_order_confirmation']['state'] ?? null) === OrderConfirmationGuard::STATE_AWAITING;
-        if ($legacyCart || $legacyConfirmation) {
+        if (! self::assign($conversation, $inbound, self::ROLLOUT)) {
             Log::info('Agent rollout: conversation left on the existing bot because it has an order in progress.', [
                 'conversation_id' => (string) $conversation->id,
             ]);
 
             return;
         }
-
-        $conversation->forceFill([
-            'metadata' => array_merge($conversation->metadata ?? [], [
-                self::ARCHITECTURE_KEY => self::KERNEL_V1,
-                self::ASSIGNED_BY_KEY => self::ROLLOUT,
-                'agent_assigned_at' => now()->toIso8601String(),
-            ]),
-        ])->save();
         Log::info('Agent rollout: conversation assigned to the agent kernel.', ['conversation_id' => (string) $conversation->id]);
+    }
+
+    /**
+     * Pins the conversation to the kernel unless the existing bot has a fresh order in progress there (an active
+     * cart with items, or a confirmation awaiting "yes"). Stale legacy order state is closed first, in the same
+     * transaction: no customer message, cart change or confirmation for agent.kernel.draft_idle_hours, or a
+     * confirmation whose cart is no longer active. Its carts are abandoned and the confirmation is cleared by the
+     * session rollover; placed orders are never touched. The kernel's session starts at this message, so it never
+     * reads what the existing bot said before.
+     */
+    private static function assign(Conversation $conversation, ?Message $inbound, string $assignedBy): bool
+    {
+        $carts = Cart::where('conversation_id', $conversation->id)->where('status', 'active')->whereHas('items')->get(['id', 'updated_at']);
+        $pending = ($conversation->metadata ?? [])['pending_order_confirmation'] ?? null;
+        $awaiting = is_array($pending) && ($pending['state'] ?? null) === OrderConfirmationGuard::STATE_AWAITING;
+        $stale = ($carts->isNotEmpty() || $awaiting) && self::legacyOrderIsStale($conversation, $inbound, $carts, $awaiting ? $pending : null);
+        if (($carts->isNotEmpty() || $awaiting) && ! $stale) {
+            return false;
+        }
+
+        DB::transaction(function () use ($conversation, $inbound, $assignedBy, $stale) {
+            $locked = Conversation::whereKey($conversation->id)->lockForUpdate()->first();
+            if ($locked === null) {
+                return;
+            }
+            if ($stale) {
+                app(ConversationSessionManager::class)->performSessionRollover($locked, now());
+                Log::info('Agent routing: stale order state of the existing bot closed before assigning the conversation.', [
+                    'conversation_id' => (string) $locked->id,
+                ]);
+            }
+            $locked->forceFill([
+                'metadata' => array_merge($locked->metadata ?? [], [
+                    self::ARCHITECTURE_KEY => self::KERNEL_V1,
+                    self::ASSIGNED_BY_KEY => $assignedBy,
+                    'agent_assigned_at' => now()->toIso8601String(),
+                    'ai_session_started_at' => ($inbound?->created_at ?? now())->toIso8601String(),
+                ]),
+            ])->save();
+            $conversation->metadata = $locked->metadata;
+            $conversation->syncOriginalAttribute('metadata');
+        });
+
+        return true;
+    }
+
+    /**
+     * Legacy order state is stale when nothing happened for agent.kernel.draft_idle_hours (no customer message
+     * before this one, cart change or confirmation), or when only a confirmation is left and its cart is no
+     * longer active (a later "yes" could never place it).
+     *
+     * @param  Collection<int, Cart>  $carts
+     */
+    private static function legacyOrderIsStale(Conversation $conversation, ?Message $inbound, Collection $carts, ?array $pending): bool
+    {
+        if ($carts->isEmpty() && $pending !== null) {
+            $cartId = (string) ($pending['cart_id'] ?? '');
+            $cartActive = Str::isUuid($cartId) && Cart::whereKey($cartId)->where('conversation_id', $conversation->id)->where('status', 'active')->exists();
+            if (! $cartActive) {
+                return true;
+            }
+        }
+
+        $idleHours = (int) Config::get('agent.kernel.draft_idle_hours', 3);
+        if ($idleHours <= 0) {
+            return false;
+        }
+        $cutoff = now()->subHours($idleHours);
+
+        $times = $carts->pluck('updated_at')->filter()->all();
+        foreach (['prompt_issued_at', 'created_at'] as $key) {
+            try {
+                if (! empty($pending[$key])) {
+                    $times[] = Carbon::parse($pending[$key]);
+                }
+            } catch (\Throwable) {
+                // An unreadable timestamp is no evidence of recent activity.
+            }
+        }
+        $previous = Message::where('conversation_id', $conversation->id)
+            ->where('direction', 'inbound')
+            ->whereIn('sender_type', ['customer', 'client'])
+            ->when($inbound !== null, fn ($q) => $q->where('id', '!=', $inbound->id)->where('created_at', '<=', $inbound->created_at))
+            ->latest('created_at')
+            ->value('created_at');
+        if ($previous !== null) {
+            $times[] = Carbon::parse($previous);
+        }
+
+        foreach ($times as $time) {
+            if (Carbon::parse($time)->greaterThan($cutoff)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Meta Cloud and WhatsApp Web (QR / Baileys) conversations can both be served by the kernel. */

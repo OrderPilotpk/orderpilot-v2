@@ -19,7 +19,7 @@ class SearchMenuTool implements AgentTool
 
     public function description(): string
     {
-        return 'Look up specific dishes or drinks on the menu: price, sizes, add-ons, ingredients and availability.';
+        return 'Look up specific dishes, drinks or a menu category on the menu: price, sizes, add-ons, ingredients and availability.';
     }
 
     public function parameters(): array
@@ -27,7 +27,7 @@ class SearchMenuTool implements AgentTool
         return [
             'type' => 'OBJECT',
             'properties' => [
-                'query' => ['type' => 'STRING', 'description' => 'Dish, drink or ingredient name as the customer referred to it.', 'minLength' => 1, 'maxLength' => 120],
+                'query' => ['type' => 'STRING', 'description' => 'Dish, drink, category or ingredient name as the customer referred to it.', 'minLength' => 1, 'maxLength' => 120],
             ],
             'required' => ['query'],
         ];
@@ -43,12 +43,20 @@ class SearchMenuTool implements AgentTool
         $query = trim((string) $arguments['query']);
         $items = $this->catalog->search($context->businessId(), $query, null, 8);
         $deals = $this->matchingDeals($context->businessId(), $query);
+        $categories = array_map(fn (array $category) => [
+            'category' => $category['name'],
+            'items' => array_map([MenuPresenter::class, 'compactItem'], $category['items']),
+        ], $this->catalog->searchCategories($context->businessId(), $query));
 
-        if ($items === [] && $deals === []) {
-            return ToolResult::notFound('Nothing on the menu matches this search. Use browse_menu to see everything that is offered.');
+        if ($items === [] && $deals === [] && $categories === []) {
+            return ToolResult::notFound(
+                'No dish or category name matches this search. The menu categories are listed: offer them or check them with browse_menu before saying something is not on the menu.',
+                ['menu_categories' => $this->catalog->categoryNames($context->businessId())],
+            );
         }
 
         return ToolResult::ok(array_filter([
+            'categories' => $categories ?: null,
             'items' => array_map([MenuPresenter::class, 'item'], $items) ?: null,
             'deals' => $deals ?: null,
         ]));
