@@ -173,7 +173,10 @@ class PostgresMonthlyPaymentRaceTest extends TestCase
         foreach (range(1, 3) as $round) {
             [$business, $owner, $invoice] = $this->monthly();
             $payg = $this->business();
-            DB::table('business_billing_modes')->insert(['id' => (string) Str::uuid(), 'business_id' => $payg->id, 'mode' => 'prepaid', 'source' => 'switched', 'effective_from' => now()->subDays(30), 'reason' => 'pg', 'created_at' => now(), 'updated_at' => now()]);
+            // A genuinely new restaurant made prepaid the normal way: the top-up checks the commercial model, not a bare mode row.
+            config(['commercial_billing.prepaid_enabled' => true]);
+            $this->assertNotNull(app(\App\Domain\CommercialBilling\BillingModeService::class)->assignToNewBusiness($payg), 'The wallet-side restaurant must be prepaid.');
+            $this->assertTrue(app(\App\Domain\CommercialBilling\BillingModeService::class)->isPrepaid((string) $payg->id));
             $paygOwner = User::factory()->create();
             BusinessMember::create(['business_id' => $payg->id, 'user_id' => $paygOwner->id, 'role' => 'owner', 'is_active' => true]);
             $reference = 'XPATH-'.$round.'-'.random_int(100000, 999999);
@@ -190,7 +193,7 @@ class PostgresMonthlyPaymentRaceTest extends TestCase
             $subscription = SubscriptionPayment::query()->where('reference_key', $key)->where('status', '!=', 'rejected')->count();
             $wallet = WalletTopUp::withoutGlobalScopes()->where('reference_key', $key)->count();
             $this->assertSame(1, $subscription + $wallet, "round {$round}: exactly one path holds the reference: ".json_encode($results));
-            $this->assertCount(1, array_filter($results, fn ($r) => isset($r['refused'])), 'the other path was refused: '.json_encode($results));
+            $this->assertCount(1, array_filter($results, fn ($r) => in_array($r['refused'] ?? null, ['PAYMENT_REFERENCE_ALREADY_CLAIMED', 'WALLET_TOPUP_DUPLICATE'], true)), 'the other path was refused as a duplicate: '.json_encode($results));
         }
     }
 
@@ -236,7 +239,10 @@ class PostgresMonthlyPaymentRaceTest extends TestCase
         foreach (range(1, 3) as $round) {
             [$business, $owner, $invoice] = $this->monthly();
             $payg = $this->business();
-            DB::table('business_billing_modes')->insert(['id' => (string) Str::uuid(), 'business_id' => $payg->id, 'mode' => 'prepaid', 'source' => 'switched', 'effective_from' => now()->subDays(30), 'reason' => 'pg', 'created_at' => now(), 'updated_at' => now()]);
+            // A genuinely new restaurant made prepaid the normal way: the top-up checks the commercial model, not a bare mode row.
+            config(['commercial_billing.prepaid_enabled' => true]);
+            $this->assertNotNull(app(\App\Domain\CommercialBilling\BillingModeService::class)->assignToNewBusiness($payg), 'The wallet-side restaurant must be prepaid.');
+            $this->assertTrue(app(\App\Domain\CommercialBilling\BillingModeService::class)->isPrepaid((string) $payg->id));
             $paygOwner = User::factory()->create();
             BusinessMember::create(['business_id' => $payg->id, 'user_id' => $paygOwner->id, 'role' => 'owner', 'is_active' => true]);
             $salt = 'xpath-proof-'.Str::uuid();
