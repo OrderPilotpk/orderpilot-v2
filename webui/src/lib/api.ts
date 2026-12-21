@@ -146,13 +146,15 @@ export type PlaceOrderResponse = {
 }
 
 export type TableSessionHubItem = { name: string; quantity: number; variant?: string | null; addOns: Array<{ name: string | null }>; specialInstructions?: string | null }
-export type TableSessionHubOrder = { id: string; orderNumber: string; status: string; paymentStatus: string; paymentMethod: string; placedAt?: string | null; total: number; items: TableSessionHubItem[] }
+export type TableSessionHubOrder = { id: string; orderNumber: string; status: string; paymentStatus: string; paymentMethod: string; placedAt?: string | null; total: number; items: TableSessionHubItem[]; cancellationReason?: string | null }
 export type TableSessionServiceRequest = { id: string; type: "call_waiter" | "request_bill"; status: "requested" | "acknowledged" | "resolved"; reason?: string | null; requestedAt?: string | null; acknowledgedAt?: string | null; resolvedAt?: string | null }
 export type TableOrderRequest = { id:string; orderId:string; type:"change_order"|"cancel_order"; status:"requested"|"acknowledged"|"rejected"|"resolved"; reasonCode?:string|null; customerNote?:string|null; rejectionReason?:string|null; resolutionNote?:string|null; requestedAt?:string|null; acknowledgedAt?:string|null; rejectedAt?:string|null; resolvedAt?:string|null; createdAt?:string|null }
 export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[]; bill?: { tableTotal: number; amountPaid: number; amountDue: number }; requests?: TableSessionServiceRequest[]; orderRequests?: TableOrderRequest[] }
 export type TableSessionResolveResponse = { state: "available" | "active_authorized" | "active_requires_recovery"; tableNumber?: string; session?: { id: string; tableNumber: string; status: string; lastActivityAt: string } }
 
 export type OrderStatusResponse = PlaceOrderResponse & {
+  /** Why the restaurant could not accept a cancelled order (customer-safe preset only; null otherwise). */
+  cancellationReason?: string | null
   paymentRejectionReason?: string | null
   paymentInstructions?: PaymentInstructions | null
 }

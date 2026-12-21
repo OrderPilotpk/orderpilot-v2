@@ -514,10 +514,14 @@ class RestaurantTableOrderingTest extends TestCase
         $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}")
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'INVALID_TABLE_QR');
+        // The saved tables stay listed (so a later save cannot drop them), but no QR credential is issued while forced off.
         $this->actingAsMember($this->owner)
             ->getJson('/api/v1/table-ordering/settings')
             ->assertOk()
-            ->assertJsonCount(0, 'data.tables');
+            ->assertJsonCount(2, 'data.tables')
+            ->assertJsonPath('data.tables.0.active', false)
+            ->assertJsonMissingPath('data.tables.0.tableToken')
+            ->assertJsonMissingPath('data.tables.0.url');
         $this->actingAsMember($this->owner)
             ->postJson('/api/v1/table-ordering/tables/1/rotate-token')
             ->assertStatus(403)
@@ -986,6 +990,7 @@ class RestaurantTableOrderingTest extends TestCase
             ->putJson('/api/v1/table-ordering/settings', [
                 'enabled' => true,
                 'tables' => ['1', '12', 'A1', 'VIP-1', 'Rooftop_5'],
+                'confirm_table_removal' => true,
             ])
             ->assertOk();
 
@@ -1094,6 +1099,7 @@ class RestaurantTableOrderingTest extends TestCase
             ->putJson('/api/v1/table-ordering/settings', [
                 'enabled' => true,
                 'tables' => ['1'],
+                'confirm_table_removal' => true,
             ])
             ->assertOk()
             ->assertJsonPath('data.auto_confirm', true);
@@ -1651,6 +1657,55 @@ class RestaurantTableOrderingTest extends TestCase
         return $this->actingAs($user)->withHeader('X-Business-Id', (string) ($business?->id ?? $this->business->id));
     }
 
+    public function test_switching_table_ordering_off_and_on_keeps_every_table_and_its_printed_qr(): void
+    {
+        $settings = fn () => $this->actingAsMember($this->owner)->getJson('/api/v1/table-ordering/settings')->assertOk();
+        $printed = collect($settings()->json('data.tables'))->pluck('tableToken', 'number')->all();
+        $this->assertEquals(['1', '2'], array_keys($printed));
+        $this->assertNotEmpty($printed[1]);
+
+        // Off: the page still lists the saved tables (no credentials while off).
+        $this->updateTableSettings(['enabled' => false, 'tables' => ['1', '2'], 'confirm_table_removal' => false]);
+        $off = $settings();
+        $this->assertSame(['1', '2'], array_column($off->json('data.tables'), 'number'));
+        $off->assertJsonMissingPath('data.tables.0.tableToken');
+
+        // On again, saving exactly what the page shows: same tables, same tokens; the printed QR still validates.
+        $this->actingAsMember($this->owner)
+            ->putJson('/api/v1/table-ordering/settings', [
+                'enabled' => true,
+                'tables' => array_column($off->json('data.tables'), 'number'),
+            ])
+            ->assertOk();
+        $after = collect($settings()->json('data.tables'))->pluck('tableToken', 'number')->all();
+        $this->assertSame($printed, $after);
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$printed[1]}")
+            ->assertOk()
+            ->assertJsonPath('data.valid', true);
+    }
+
+    public function test_a_save_that_drops_tables_is_refused_unless_the_removal_is_confirmed(): void
+    {
+        $token = $this->settingsToken('1', $this->owner);
+        $before = $this->business->fresh()->metadata['table_ordering'];
+
+        // A toggle sent with an empty list (a stale page) neither deletes the tables nor revokes their QR codes.
+        $this->actingAsMember($this->owner)
+            ->putJson('/api/v1/table-ordering/settings', ['enabled' => false, 'tables' => []])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'TABLE_REMOVAL_NOT_CONFIRMED')
+            ->assertJsonPath('error.details.removed_count', 2)
+            ->assertJsonPath('error.details.removed_tables', ['1', '2']);
+        $this->assertSame($before, $this->business->fresh()->metadata['table_ordering']);
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}")->assertOk();
+
+        // Confirmed: the removal happens and the removed table's printed QR stops working.
+        $this->actingAsMember($this->owner)
+            ->putJson('/api/v1/table-ordering/settings', ['enabled' => true, 'tables' => ['2'], 'confirm_table_removal' => true])
+            ->assertOk();
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}")->assertStatus(422);
+    }
+
     private function settingsPayload(array $overrides = []): array
     {
         return array_merge([
@@ -1659,6 +1714,8 @@ class RestaurantTableOrderingTest extends TestCase
             'require_customer_name' => true,
             'require_customer_phone' => true,
             'auto_confirm' => true,
+            // These tests change the table list on purpose; the unconfirmed-removal guard has its own tests.
+            'confirm_table_removal' => true,
         ], $overrides);
     }
 

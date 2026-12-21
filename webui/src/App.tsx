@@ -450,6 +450,7 @@ function LiveOrderTrackingRoute({
       restaurantPhone={restaurantPhone}
       paymentMethod={orderData.paymentMethod}
       paymentStatus={orderData.paymentStatus}
+      cancellationReason={orderData.cancellationReason}
       paymentRejectionReason={orderData.paymentRejectionReason}
       paymentInstructions={orderData.paymentInstructions}
       onUploadReceipt={trackingToken ? sendReceipt : undefined}

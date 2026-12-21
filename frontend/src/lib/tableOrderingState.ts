@@ -74,3 +74,10 @@ export function isPersistedActiveTable(
 ): boolean {
   return enabled && credentials.some((credential) => credential.number === tableNumber);
 }
+
+/** The confirmation shown before a save that removes saved tables: their printed QR codes stop working. */
+export function tableRemovalConfirmText(removedTables: string[]): string {
+  const count = removedTables.length;
+  const codes = count === 1 ? '1 printed QR code' : `${count} printed QR codes`;
+  return `Saving will remove ${count === 1 ? 'table' : 'tables'} ${removedTables.join(', ')}. ${codes} will stop working. Remove ${count === 1 ? 'it' : 'them'}?`;
+}

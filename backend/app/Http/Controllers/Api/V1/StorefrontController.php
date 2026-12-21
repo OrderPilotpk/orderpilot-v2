@@ -60,6 +60,9 @@ class StorefrontController extends Controller
     ) {
     }
 
+    /** The preset reasons of the staff "reject order" dialog (OrderAlertCenter), written for the customer. */
+    private const PUBLIC_CANCELLATION_REASONS = ['Item not available', 'Too busy right now', 'Restaurant is closed'];
+
     private const DEFAULT_TABLE_ORDERING_SETTINGS = [
         'enabled' => false,
         'tables' => [],
@@ -840,11 +843,13 @@ class StorefrontController extends Controller
 
         $service = app(RestaurantTableSessionService::class);
         $session = $service->findActive($business->id, $validated['table_number']);
-        if (! $session) {
+        $authorized = $session && $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number']);
+        // A visit whose orders were all rejected or cancelled does not hold the table: the next party may order (the order closes it).
+        if (! $session || (! $authorized && ! $service->holdsTable($session))) {
             return ApiResponse::success(['state' => 'available', 'tableNumber' => $validated['table_number']]);
         }
 
-        if (! $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) {
+        if (! $authorized) {
             return ApiResponse::success(['state' => 'active_requires_recovery', 'tableNumber' => $validated['table_number']]);
         }
 
@@ -1212,16 +1217,18 @@ class StorefrontController extends Controller
         $tableOrderingAvailable = $this->tableOrderingAvailability->isAvailable($business, $tableOrdering);
         $canManageCredentials = $this->canManageTableCredentials($request);
 
-        // Generate tokens only while the effective feature is available.
+        // The configured tables are always listed, also while table ordering is off or unavailable: an owner who switches it off
+        // and on again must see (and save back) the same tables, so their printed QR codes keep working. QR credentials (token
+        // and link) are only generated while the effective feature is available.
         $tables = [];
         try {
-            foreach ($tableOrderingAvailable ? ($tableOrdering['tables'] ?? []) : [] as $tableNum) {
+            foreach ($tableOrdering['tables'] ?? [] as $tableNum) {
                 $tableStr = (string) $tableNum;
                 if (! TableIdentifier::isValid($tableStr)) {
                     return ApiResponse::error('INVALID_TABLE_CONFIGURATION', 'A saved table identifier is invalid. Update the table configuration before generating QR codes.', 422);
                 }
-                $table = ['number' => $tableStr, 'persisted' => true, 'active' => true];
-                if ($canManageCredentials) {
+                $table = ['number' => $tableStr, 'persisted' => true, 'active' => $tableOrderingAvailable];
+                if ($canManageCredentials && $tableOrderingAvailable) {
                     $tokenVersion = $this->tableTokenVersion($tableOrdering, $tableStr);
                     $tableToken = TableToken::generate($business->id, $tableStr, $tokenVersion);
                     $table['tableToken'] = $tableToken;
@@ -1401,6 +1408,8 @@ class StorefrontController extends Controller
             'require_customer_name' => 'nullable|boolean',
             'require_customer_phone' => 'nullable|boolean',
             'auto_confirm' => 'nullable|boolean',
+            // Removing saved tables revokes their printed QR codes, so it must be asked for explicitly (never a side effect).
+            'confirm_table_removal' => 'nullable|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -1416,8 +1425,9 @@ class StorefrontController extends Controller
             return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'Table ordering is not available for this restaurant.', 403);
         }
 
+        $removedTables = [];
         try {
-            $updated = DB::transaction(function () use ($business, $validated) {
+            $updated = DB::transaction(function () use ($business, $validated, &$removedTables) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 $existingSettings = $this->tableOrderingSettings($business);
                 if ($validated['enabled'] && ! $this->tableOrderingAvailability->isAvailable(
@@ -1443,6 +1453,12 @@ class StorefrontController extends Controller
 
                 if (count($cleanTables) !== count(array_unique($cleanTables, SORT_STRING))) {
                     throw new \InvalidArgumentException('DUPLICATE_TABLE_IDENTIFIER: Table identifiers must be unique within this business.');
+                }
+
+                // A save that drops saved tables (for example a stale page that shows no tables) must never delete them silently.
+                $removedTables = array_values(array_diff($existingTables, $cleanTables));
+                if ($removedTables !== [] && ! ($validated['confirm_table_removal'] ?? false)) {
+                    throw new \RuntimeException('TABLE_REMOVAL_NOT_CONFIRMED');
                 }
 
                 $tokenVersions = [];
@@ -1475,6 +1491,16 @@ class StorefrontController extends Controller
                 return [$business, $meta['table_ordering']];
             });
         } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'TABLE_REMOVAL_NOT_CONFIRMED') {
+                $count = count($removedTables);
+
+                return ApiResponse::error(
+                    'TABLE_REMOVAL_NOT_CONFIRMED',
+                    "This save would remove {$count} ".($count === 1 ? 'table' : 'tables').' and their printed QR codes would stop working. Confirm the removal to continue.',
+                    409,
+                    ['removed_tables' => $removedTables, 'removed_count' => $count]
+                );
+            }
             if ($e->getMessage() === 'TABLE_ORDERING_UNAVAILABLE') {
                 return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'Table ordering is not available for this restaurant.', 403);
             }
@@ -1756,6 +1782,7 @@ class StorefrontController extends Controller
             'paymentMethod' => in_array(strtolower((string) $order->payment_method), ['cod', 'cash'], true) ? 'pay_at_table' : $order->payment_method,
             'placedAt' => $order->placed_at?->toIso8601String(),
             'total' => (float) $order->total,
+            'cancellationReason' => $this->publicCancellationReason($order),
             'items' => $order->items->map(fn ($item) => [
                 'name' => $item->item_name_snapshot,
                 'quantity' => (int) $item->quantity,
@@ -1771,6 +1798,25 @@ class StorefrontController extends Controller
         return ['id' => $request->id, 'type' => $request->type, 'status' => $request->status, 'reason' => $request->reason,
             'requestedAt' => $request->requested_at?->toIso8601String(), 'acknowledgedAt' => $request->acknowledged_at?->toIso8601String(),
             'resolvedAt' => $request->resolved_at?->toIso8601String()];
+    }
+
+    /**
+     * Why the restaurant cancelled (rejected) the order, for the guest. Only the customer-safe preset reasons of the staff reject
+     * dialog are shown; a free-text reason is a staff note and is never shown (the page then says the restaurant could not accept it).
+     */
+    private function publicCancellationReason(RestaurantOrder $order): ?string
+    {
+        if ($order->status !== 'cancelled') {
+            return null;
+        }
+        $reason = trim((string) $order->cancellation_reason);
+        foreach (self::PUBLIC_CANCELLATION_REASONS as $preset) {
+            if (strcasecmp($reason, $preset) === 0) {
+                return $preset;
+            }
+        }
+
+        return null;
     }
 
     private function transformPublicTrackingOrder(RestaurantOrder $order): array
@@ -1805,6 +1851,8 @@ class StorefrontController extends Controller
             $response['deliveryAddress'] = $order->delivery_address;
             $response['area'] = $order->area;
         }
+
+        $response['cancellationReason'] = $this->publicCancellationReason($order);
 
         // Payment follow-up for the customer: why a receipt was refused, and where to pay while it is still owed.
         $response['paymentRejectionReason'] = $order->payment_status === 'rejected' && trim((string) $order->payment_rejection_reason) !== ''

@@ -30,6 +30,7 @@ import {
   isPersistedActiveTable,
   normalizeTableOrderingResponse,
   tableOrderingLock,
+  tableRemovalConfirmText,
   type TableQrCredential,
 } from '../../lib/tableOrderingState';
 import { cn } from '../../lib/utils';
@@ -216,10 +217,18 @@ export function TableOrderingPage() {
       setIsSavingTableOrdering(false);
       return;
     }
+    // Removing saved tables revokes their printed QR codes: the owner must agree, naming how many stop working.
+    const savedTables = tableSettingsData ? normalizeTableOrderingResponse(tableSettingsData).tableNumbers : [];
+    const removedTables = savedTables.filter((table) => !normalizedTables.includes(table));
+    if (removedTables.length > 0 && !window.confirm(tableRemovalConfirmText(removedTables))) {
+      setIsSavingTableOrdering(false);
+      return;
+    }
     try {
       const res = await workspaceApi.updateTableOrderingSettings({
         enabled: tableOrderingEnabled,
         tables: normalizedTables,
+        ...(removedTables.length > 0 ? { confirm_table_removal: true } : {}),
       });
 
       const snapshot = normalizeTableOrderingResponse(res);

@@ -179,6 +179,8 @@ export const workspaceApi = {
     require_customer_name?: boolean;
     require_customer_phone?: boolean;
     auto_confirm?: boolean;
+    /** Required by the server when the save removes saved tables (their printed QR codes stop working). */
+    confirm_table_removal?: boolean;
   }): Promise<any> => {
     const res = await apiClient<ApiResponse<any>>('/table-ordering/settings', {
       method: 'PUT',

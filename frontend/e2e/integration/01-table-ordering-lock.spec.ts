@@ -29,9 +29,9 @@ test('monthly restaurant whose plan lacks table_ordering: page locked, message c
   expect(api.status).toBe(200);
   expect(api.body.data.unavailable_reason).toBe('FEATURE_NOT_IN_PLAN');
   j.pass('locked-api', `GET /table-ordering/settings -> unavailable_reason=${api.body.data.unavailable_reason}.`);
-  const write = await ownerApi(page, 'PUT', '/api/v1/table-ordering/settings', { data: { enabled: true, tables: [{ number: '1' }] } });
-  expect(write.status).toBeGreaterThanOrEqual(400);
-  expect(write.status).toBeLessThan(500);
+  const write = await ownerApi(page, 'PUT', '/api/v1/table-ordering/settings', { data: { enabled: true, tables: ['1'] } });
+  expect(write.status).toBe(403);
+  expect(write.code).toBe('TABLE_ORDERING_UNAVAILABLE');
   j.pass('locked-api-write', `PUT /table-ordering/settings enabling the feature is refused: HTTP ${write.status} ${write.code ?? ''}.`);
   await page.context().close();
 });

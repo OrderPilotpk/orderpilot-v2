@@ -13,7 +13,7 @@ test.afterAll(() => j.write());
 async function flyerUpload(page: Page) {
   const businessId = await page.evaluate(() => localStorage.getItem('orderpilot_business_id'));
   const res = await page.request.fetch('/api/v1/restaurant/menu-flyers', {
-    method: 'POST', headers: { Accept: 'application/json', 'X-Business-Id': businessId! },
+    method: 'POST', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-Business-Id': businessId! },
     multipart: { file: { name: 'flyer.png', mimeType: 'image/png', buffer: PNG } },
   });
   let body: any = null; try { body = await res.json(); } catch { /* */ }
