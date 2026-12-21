@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\KitchenStationController;
 use App\Http\Controllers\Api\V1\BusinessLogoController;
 use App\Http\Controllers\Api\V1\MenuDealImageController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
+use App\Http\Controllers\Api\V1\MenuImageImportController;
 use App\Http\Controllers\Api\V1\MenuItemImageController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
@@ -533,6 +534,12 @@ Route::prefix('v1')->group(function () {
 
                     Route::post('menu-flyers', [MenuFlyerController::class, 'store']);
                     Route::delete('menu-flyers/{id}', [MenuFlyerController::class, 'destroy']);
+
+                    // Menu import from image (plan feature menu_image_import): reads pictures with AI; nothing is saved until reviewed.
+                    Route::middleware('premium:menu_image_import')->group(function () {
+                        Route::post('menu-image-imports', [MenuImageImportController::class, 'store'])->middleware('throttle:10,1,menu-image-import-start');
+                        Route::get('menu-image-imports/{id}', [MenuImageImportController::class, 'show'])->middleware('throttle:180,1,menu-image-import-read');
+                    });
                 });
             });
 

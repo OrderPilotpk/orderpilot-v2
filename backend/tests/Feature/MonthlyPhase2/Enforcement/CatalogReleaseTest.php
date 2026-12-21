@@ -13,7 +13,7 @@ class CatalogReleaseTest extends TestCase
 {
     public function test_exactly_the_enforced_features_are_selectable(): void
     {
-        $expected = ['ai_bot', 'analytics', 'knowledge_faqs', 'menu_flyer_processing', 'meta_cloud_api', 'order_placement', 'public_storefront', 'table_ordering', 'web_ordering', 'website_customization', 'whatsapp_gateway'];
+        $expected = ['ai_bot', 'analytics', 'knowledge_faqs', 'menu_flyer_processing', 'menu_image_import', 'meta_cloud_api', 'order_placement', 'public_storefront', 'table_ordering', 'web_ordering', 'website_customization', 'whatsapp_gateway'];
         $actual = FeatureCatalog::selectableKeys();
         sort($actual);
 

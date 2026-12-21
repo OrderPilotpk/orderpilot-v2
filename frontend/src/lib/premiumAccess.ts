@@ -3,7 +3,7 @@ import type { FeatureEntitlement } from '../types';
 /** Features the dashboard can show as visible-but-locked. Knowledge and Analytics are core features of a prepaid restaurant. */
 export type PremiumFeature =
   | 'analytics' | 'knowledge_faqs' | 'broadcast' | 'table_ordering' | 'website_customization'
-  | 'whatsapp_gateway' | 'meta_cloud_api' | 'ai_bot' | 'order_placement' | 'menu_flyer_processing' | 'public_storefront' | 'web_ordering';
+  | 'whatsapp_gateway' | 'meta_cloud_api' | 'ai_bot' | 'order_placement' | 'menu_flyer_processing' | 'menu_image_import' | 'public_storefront' | 'web_ordering';
 
 /** Modules a restaurant may simply not have been told about (older server, PAYG): never locked on silence; the server enforces them either way. */
 const UNREPORTED_IS_OPEN: PremiumFeature[] = ['table_ordering', 'website_customization', 'whatsapp_gateway', 'meta_cloud_api', 'ai_bot', 'order_placement', 'menu_flyer_processing', 'public_storefront', 'web_ordering'];
@@ -30,6 +30,7 @@ export const PREMIUM_FEATURE_LABELS: Record<PremiumFeature, string> = {
   ai_bot: 'WhatsApp AI assistant',
   order_placement: 'WhatsApp AI ordering',
   menu_flyer_processing: 'Menu flyers',
+  menu_image_import: 'Menu import from image',
   public_storefront: 'Public restaurant page',
   web_ordering: 'Online ordering',
 };
@@ -44,6 +45,7 @@ export const PREMIUM_FEATURE_BENEFITS: Partial<Record<PremiumFeature, string[]>>
   ai_bot: ['The assistant answers customers on WhatsApp, day and night', 'It knows your menu, prices and opening hours'],
   order_placement: ['Customers place complete orders in a WhatsApp chat', 'Orders reach the kitchen like every other order'],
   menu_flyer_processing: ['Upload your menu flyers and send them to customers', 'No retyping: the menu stays the one source'],
+  menu_image_import: ['Photograph a printed menu and AI reads the items and prices', 'You review and edit everything before it is added'],
   public_storefront: ['A public page with your menu that anyone can open', 'The base for online ordering, Table QR and your own look'],
   web_ordering: ['Customers order from your restaurant page, pickup or delivery', 'Orders arrive in the same dashboard'],
   knowledge_faqs: ['The assistant answers from your own documents and FAQs'],

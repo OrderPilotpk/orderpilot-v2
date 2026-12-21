@@ -30,7 +30,7 @@ const STATUS_LABEL: Record<UpgradeRequestRow['status'], string> = { pending: 'Pe
 const FEATURE_LABEL: Record<string, string> = {
   table_ordering: 'Table & QR ordering', website_customization: 'Website customization', public_storefront: 'Public restaurant page', web_ordering: 'Online ordering',
   ai_bot: 'WhatsApp AI assistant', order_placement: 'WhatsApp AI ordering', whatsapp_gateway: 'WhatsApp inbox', meta_cloud_api: 'WhatsApp connection',
-  knowledge_faqs: 'Knowledge and FAQs', menu_flyer_processing: 'Menu flyers', analytics: 'Analytics', plan_change: 'A different plan',
+  knowledge_faqs: 'Knowledge and FAQs', menu_flyer_processing: 'Menu flyers', menu_image_import: 'Menu import from image', analytics: 'Analytics', plan_change: 'A different plan',
 };
 const fieldCls = 'mt-1 w-full rounded-lg border border-line-strong bg-paper px-3 py-2 text-base text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 sm:text-sm';
 

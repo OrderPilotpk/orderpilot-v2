@@ -182,6 +182,14 @@ Schedule::command('website:purge-banners')
     ->onOneServer()
     ->name('website-purge-abandoned-banners');
 
+// Menu import from image: stuck runs time out and uploaded pictures are deleted (finished runs at once, anything else after 24 h).
+Schedule::command('menu:purge-image-imports')
+    ->everyFifteenMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('menu-purge-image-imports');
+
 // Monthly billing Phase 3 (invoices): initial, renewal and reactivation invoices, issued inside the lead window. A no-op unless
 // COMMERCIAL_MONTHLY_SERVICING_ENABLED; idempotent and keyed per logical issuance, so overlapping runs never duplicate an invoice.
 Schedule::command('subscriptions:issue-invoices')

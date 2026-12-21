@@ -102,7 +102,7 @@ describe('the menu header', () => {
     fireEvent.keyDown(more, { key: 'Enter' });
     const list = await screen.findByTestId('menu-more-list');
     const labels = within(list).getAllByRole('menuitem').map((el) => el.textContent?.trim());
-    expect(labels).toEqual(['Categories', 'Add-ons', 'Import from CSV', 'Upload a menu flyer']);
+    expect(labels).toEqual(['Categories', 'Add-ons', 'Import from photos', 'Import from CSV', 'Upload a menu flyer']);
   });
 
   it('summarises the menu in one line from real counts', () => {

@@ -93,6 +93,11 @@ trait SeedsTenantAuditData
             'file_size' => 11, 'mime_type' => 'image/jpeg', 'extension' => 'jpg', 'status' => 'ready',
         ])->id;
 
+        $ids['menuimport'] = \App\Models\MenuImageImport::withoutGlobalScopes()->create([
+            'business_id' => $bid, 'status' => 'done', 'images_key' => hash('sha256', $marker), 'image_hashes' => [], 'items_count' => 1,
+            'items' => [['id' => 'r1', 'category' => "{$marker} Mains", 'name' => "{$marker} Photo Karahi", 'description' => '', 'price' => 900, 'variants' => [], 'confidence' => 'high', 'note' => '']],
+        ])->id;
+
         $conversation = Conversation::create(['business_id' => $bid, 'customer_id' => $ids['customer'], 'channel' => 'whatsapp', 'status' => 'active', 'handling_mode' => 'ai']);
         $ids['conversation'] = $conversation->id;
         $ids['message'] = Message::create([

@@ -256,3 +256,35 @@
     opacity: 1 !important;
   }
 }
+
+/* Menu import from photos: a thin line passes over each photo while the AI reads it, and found items fade in. Reduced motion: neither. */
+.menu-import-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0.55;
+  pointer-events: none;
+  animation: menu-import-scan 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes menu-import-scan {
+  from { top: 0; }
+  to { top: calc(100% - 2px); }
+}
+
+.menu-import-item-in {
+  animation: menu-import-item-in 260ms ease-out both;
+}
+
+@keyframes menu-import-item-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-import-scan { display: none; }
+  .menu-import-item-in { animation: none !important; transform: none !important; opacity: 1 !important; }
+}
