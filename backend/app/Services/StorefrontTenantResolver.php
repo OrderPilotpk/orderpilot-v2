@@ -82,10 +82,21 @@ class StorefrontTenantResolver
         return $business && $this->isApprovedForPublicStorefront($business) ? $business : null;
     }
 
+    /**
+     * The slug exactly as the lookup compares it (trimmed, lower case), or null when it can never match a restaurant.
+     * Rate limiters key on this so that " slug", "slug%09" or "SLUG" share the bucket of the restaurant they resolve to.
+     */
+    public static function normalizeSlug(?string $slug): ?string
+    {
+        $slug = strtolower(trim((string) $slug));
+
+        return $slug !== '' && preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $slug) === 1 ? $slug : null;
+    }
+
     private function resolveSlug(?string $slug): ?Business
     {
-        $slug = trim((string) $slug);
-        if ($slug === '' || preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i', $slug) !== 1) {
+        $slug = self::normalizeSlug($slug);
+        if ($slug === null) {
             return null;
         }
 

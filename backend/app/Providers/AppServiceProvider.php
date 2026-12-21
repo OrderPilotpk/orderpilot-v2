@@ -126,8 +126,14 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\RateLimiter::for('api', function (\Illuminate\Http\Request $request) {
             $token = $request->bearerToken();
 
+            // A bearer string is not checked here, so a per-token bucket alone let anyone rotate made-up tokens for unlimited
+            // budget. Tokens keep their own 600 a minute, under a ceiling per address across every token (about 30 busy
+            // dashboards behind one restaurant wifi).
             return $token
-                ? \Illuminate\Cache\RateLimiting\Limit::perMinute(600)->by('token:'.sha1($token))
+                ? [
+                    \Illuminate\Cache\RateLimiting\Limit::perMinute(600)->by('token:'.sha1($token)),
+                    \Illuminate\Cache\RateLimiting\Limit::perMinute(3000)->by('ip-tokens:'.$request->ip()),
+                ]
                 : \Illuminate\Cache\RateLimiting\Limit::perMinute(1200)->by('ip:'.$request->ip());
         });
 
@@ -145,10 +151,12 @@ class AppServiceProvider extends ServiceProvider
         // restaurant wifi share an address, and unnamed `throttle:N,1` limits share ONE counter per address, so menu browsing used
         // up the order budget and real orders were refused. Each of these has its own counter, per restaurant AND address, so one
         // restaurant's traffic never uses another's budget. A refusal is logged with the restaurant slug only (no personal data, no database lookup).
+        // Keyed on the slug as the restaurant lookup normalises it, so padding or case never opens a fresh bucket; every slug that
+        // can never resolve shares one bucket per address.
         $storefrontKey = static fn (\Illuminate\Http\Request $request, string $scope): string => $scope.':'
-            .sha1(strtolower((string) $request->route('slug'))).'|'.$request->ip();
+            .sha1(\App\Services\StorefrontTenantResolver::normalizeSlug((string) $request->route('slug')) ?? '#invalid').'|'.$request->ip();
         $storefrontRefusal = static fn (string $scope): \Closure => static function (\Illuminate\Http\Request $request, array $headers) use ($scope) {
-            $slug = strtolower((string) $request->route('slug'));
+            $slug = (string) \App\Services\StorefrontTenantResolver::normalizeSlug((string) $request->route('slug'));
             \Illuminate\Support\Facades\Log::warning('storefront.rate_limited', [
                 'limiter' => $scope,
                 // The slug, not a database lookup: a flood of refused requests must not cost a query each.
@@ -165,7 +173,11 @@ class AppServiceProvider extends ServiceProvider
         // Orders (table QR and web): 120 a minute per restaurant and address (was 30, shared with menu loads); a table visit that
         // presents its session token is also held to 30 a minute of its own, so one visit cannot use up the address's budget.
         \Illuminate\Support\Facades\RateLimiter::for('storefront-order', function (\Illuminate\Http\Request $request) use ($storefrontKey, $storefrontRefusal) {
-            $limits = [\Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by($storefrontKey($request, 'sf-order'))->response($storefrontRefusal('storefront-order'))];
+            $limits = [
+                \Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by($storefrontKey($request, 'sf-order'))->response($storefrontRefusal('storefront-order')),
+                // Ceiling per address across all restaurants: one address can never spray orders over many restaurants or slugs.
+                \Illuminate\Cache\RateLimiting\Limit::perMinute(300)->by('sf-order-ip:'.$request->ip())->response($storefrontRefusal('storefront-order-ip')),
+            ];
             $session = (string) $request->header('X-Table-Session-Token', '');
             if ($session !== '') {
                 $limits[] = \Illuminate\Cache\RateLimiting\Limit::perMinute(30)

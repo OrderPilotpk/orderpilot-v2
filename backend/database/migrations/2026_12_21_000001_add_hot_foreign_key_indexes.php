@@ -37,14 +37,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        foreach (self::INDEXES as $table => $indexes) {
-            foreach ($indexes as $name => $columns) {
-                if (Schema::hasIndex($table, $name)) {
-                    Schema::table($table, function (Blueprint $blueprint) use ($name) {
-                        $blueprint->dropIndex($name);
-                    });
-                }
-            }
-        }
+        // Intentionally empty: up() skips indexes that already existed, so dropping by name here could remove an index this
+        // migration never created. The indexes are harmless to keep.
     }
 };

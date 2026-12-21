@@ -72,11 +72,14 @@ class PublicEndpointThrottleTest extends TestCase
         $anonymous = Request::create('/api/v1/anything', 'GET', [], [], [], ['REMOTE_ADDR' => '198.51.100.9']);
 
         /** @var Limit $a */
-        $a = $limiter($withToken);
-        $b = $limiter($otherToken);
+        [$a, $aCeiling] = $limiter($withToken);
+        [$b, $bCeiling] = $limiter($otherToken);
         $c = $limiter($anonymous);
 
         $this->assertSame(600, $a->maxAttempts);
+        // Made-up tokens cannot be rotated for unlimited budget: every token from one address shares a ceiling.
+        $this->assertSame(3000, $aCeiling->maxAttempts);
+        $this->assertSame($aCeiling->key, $bCeiling->key);
         $this->assertNotSame($a->key, $b->key, 'each token is counted on its own');
         $this->assertStringNotContainsString('secret-token', $a->key, 'the token itself is never used as a cache key');
         $this->assertSame(1200, $c->maxAttempts);
