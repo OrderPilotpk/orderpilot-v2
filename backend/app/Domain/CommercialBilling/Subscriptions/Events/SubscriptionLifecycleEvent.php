@@ -38,6 +38,11 @@ final class SubscriptionLifecycleEvent
     /** SuperAdmin notice (Phase 4): a scheduled billing-model transition could not run and needs a decision. Entity id = the transition. */
     public const MODEL_TRANSITION_BLOCKED = 'billing_model_transition_blocked';
 
+    /** Customer notice (QA-BILL-2): the restaurant's billing model was changed to PAYG / to monthly. Entity id = the executed transition. */
+    public const MODEL_SWITCHED_TO_PAYG = 'billing_model_switched_to_payg';
+
+    public const MODEL_SWITCHED_TO_MONTHLY = 'billing_model_switched_to_monthly';
+
     /** @param array<string, mixed> $facts ids and amounts only; never proof paths or secrets */
     public function __construct(
         public readonly string $kind,

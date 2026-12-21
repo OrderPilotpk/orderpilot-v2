@@ -62,6 +62,9 @@ class OwnerBillingModelController extends Controller
             'plans' => $plans,
             'pricing_terms_version' => (string) config('commercial_billing.monthly_pricing_terms_version'),
             'effective_at' => $pending?->effective_at?->toIso8601String() ?? $boundary?->toIso8601String(),
+            // PAYG -> monthly (QA-BILL-13): when the first invoice falls due, so the consent can state it. Its amount is the chosen plan's
+            // plans[].price.amount_minor (the invoice is issued at that version's price).
+            'first_invoice' => $toMonthly && $pending === null ? $this->firstInvoicePreview($business) : null,
             'readiness' => $check === null ? null : [
                 'eligible' => $check['eligible'],
                 'blockers' => array_map(fn (array $b) => ['code' => $b['code'], 'message' => $b['message']], $check['blockers']),
@@ -148,7 +151,35 @@ class OwnerBillingModelController extends Controller
     {
         return ['id' => (string) $t->id, 'status' => $t->status, 'to_model' => $t->to_model, 'effective_at' => $t->effective_at?->toIso8601String(), 'is_pending' => $t->isPending(), 'created_at' => $t->created_at?->toIso8601String(),
             // Whether the owner may withdraw it: false for a change OrderPilot arranged (only OrderPilot can change that).
-            'withdrawable' => $t->isPending() && $this->transitions->isOwnerRequest($t)];
+            'withdrawable' => $t->isPending() && $this->transitions->isOwnerRequest($t),
+            // An executed switch to monthly: the first invoice issued with it (null while a running trial is outside the invoice lead window).
+            'first_invoice' => $this->firstInvoiceOf($t)];
+    }
+
+    /** @return array{due_at: string, due_now: bool, grace_ends_at: ?string} */
+    private function firstInvoicePreview(\App\Models\Business $business): array
+    {
+        $now = CarbonImmutable::now();
+        $trialEnds = $business->trial_ends_at ? CarbonImmutable::instance($business->trial_ends_at) : null;
+        $dueAt = $trialEnds !== null && $trialEnds->greaterThan($now) ? $trialEnds : $now;   // the same rule the issuer applies (MT-7)
+        $graceHours = (int) config('commercial_billing.subscription.grace_hours');
+        // A-2: grace only for the restaurant's first subscription ever.
+        $graceAllowed = $graceHours > 0 && ! \App\Models\BusinessSubscription::query()->where('business_id', $business->id)->exists();
+
+        return ['due_at' => $dueAt->toIso8601String(), 'due_now' => $dueAt->equalTo($now), 'grace_ends_at' => $graceAllowed ? $dueAt->addHours($graceHours)->toIso8601String() : null];
+    }
+
+    /** @return array{id: string, invoice_number: string, amount_minor: int, currency: string, due_at: ?string, status: string}|null */
+    private function firstInvoiceOf(Transition $t): ?array
+    {
+        if ($t->status !== Transition::STATUS_EXECUTED || $t->to_model !== BusinessCommercialModel::MODEL_MONTHLY || $t->subscription_id === null) {
+            return null;
+        }
+        $invoice = \App\Models\SubscriptionInvoice::query()->where('business_id', $t->business_id)->where('subscription_id', $t->subscription_id)
+            ->where('kind', \App\Models\SubscriptionInvoice::KIND_INITIAL)->where('status', '<>', \App\Models\SubscriptionInvoice::STATUS_VOID)->orderByDesc('issued_at')->first();
+
+        return $invoice === null ? null : ['id' => (string) $invoice->id, 'invoice_number' => (string) $invoice->invoice_number, 'amount_minor' => (int) $invoice->amount_minor,
+            'currency' => (string) $invoice->currency, 'due_at' => $invoice->due_at?->toIso8601String(), 'status' => (string) $invoice->status];
     }
 
     private function business()

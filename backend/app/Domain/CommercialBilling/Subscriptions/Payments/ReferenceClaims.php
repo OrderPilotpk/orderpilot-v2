@@ -59,6 +59,22 @@ final class ReferenceClaims
             ->contains(fn ($payment): bool => strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $payment->external_reference)) === $normalized);
     }
 
+    /**
+     * QA-BILL-1: a payment screenshot (SHA-256) already backs a subscription payment that was not rejected (pending, verified or
+     * reversed), in ANY restaurant. Callers hold ReferenceClaimLock::acquireProof() first.
+     */
+    public function proofClaimedBySubscriptionSide(string $sha256): bool
+    {
+        return SubscriptionPayment::query()->where(fn ($q) => $q->where('proof_key', $sha256)
+            ->orWhere(fn ($legacy) => $legacy->where('proof_sha256', $sha256)->where('status', '!=', SubscriptionPayment::REJECTED)))->exists();
+    }
+
+    /** The screenshot already backs a wallet top-up that still holds it (a rejected top-up releases its proof_key). */
+    public function proofClaimedByPaygSide(string $sha256): bool
+    {
+        return WalletTopUp::withoutGlobalScopes()->where('proof_key', $sha256)->exists();
+    }
+
     /** @param array{business_id: string, invoice_id: string}|null $releasedFor */
     public function claimedAnywhere(string $referenceKey, ?string $exceptPaymentId = null, ?string $exceptExceptionId = null, ?array $releasedFor = null): bool
     {

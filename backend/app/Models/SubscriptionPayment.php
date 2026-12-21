@@ -20,7 +20,7 @@ class SubscriptionPayment extends Model
 
     /** Never serialised: the proof's storage location is internal. */
     protected $hidden = ['proof_disk', 'proof_path'];
-    protected $fillable = ['business_id', 'subscription_invoice_id', 'amount_minor', 'currency', 'collection_method', 'provider', 'provider_reference', 'payment_method', 'external_reference', 'reference_key', 'status', 'accepted_plan_version_id', 'accepted_amount_minor', 'accepted_at', 'submitted_by_id', 'submitted_at', 'verified_by_id', 'verified_at', 'verified_amount_minor', 'rejected_by_id', 'rejected_at', 'reject_reason', 'reversed_by_id', 'reversed_at', 'reverse_reason', 'proof_disk', 'proof_path', 'proof_mime', 'proof_size', 'proof_sha256', 'idempotency_key'];
+    protected $fillable = ['business_id', 'subscription_invoice_id', 'amount_minor', 'currency', 'collection_method', 'provider', 'provider_reference', 'payment_method', 'external_reference', 'reference_key', 'status', 'accepted_plan_version_id', 'accepted_amount_minor', 'accepted_at', 'submitted_by_id', 'submitted_at', 'verified_by_id', 'verified_at', 'verified_amount_minor', 'rejected_by_id', 'rejected_at', 'reject_reason', 'reversed_by_id', 'reversed_at', 'reverse_reason', 'proof_disk', 'proof_path', 'proof_mime', 'proof_size', 'proof_sha256', 'proof_key', 'idempotency_key'];
 
     /** Collected money only: verified and not reversed. The one definition lives in CollectedPayments. */
     public function scopeCollected(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder

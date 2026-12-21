@@ -417,7 +417,7 @@ class DevSeedMonthlyIntegrationCommand extends Command
     private function proofFile(): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'proof');
-        file_put_contents($path, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+        file_put_contents($path, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==').\Illuminate\Support\Str::uuid());   // a distinct screenshot per payment (QA-BILL-1)
 
         return new UploadedFile($path, 'proof.png', 'image/png', null, true);
     }

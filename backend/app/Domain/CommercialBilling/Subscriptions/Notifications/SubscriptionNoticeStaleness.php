@@ -3,6 +3,9 @@
 namespace App\Domain\CommercialBilling\Subscriptions\Notifications;
 
 use App\Domain\CommercialBilling\Subscriptions\Events\SubscriptionLifecycleEvent as E;
+use App\Domain\CommercialBilling\BillingModeService;
+use App\Models\BusinessCommercialModel;
+use App\Models\BusinessCommercialModelTransition;
 use App\Models\BusinessSubscription;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
@@ -29,6 +32,14 @@ final class SubscriptionNoticeStaleness
         }
         if ((string) $subscription->business_id !== $businessId) {
             return 'tenant_mismatch';
+        }
+        if (in_array($kind, [E::MODEL_SWITCHED_TO_PAYG, E::MODEL_SWITCHED_TO_MONTHLY], true)) {
+            return self::modelSwitched($kind, $businessId, $entityId);
+        }
+        // §25.3 / QA-BILL-2: no cross-model notices. A monthly notice is dropped once the restaurant is on PAYG, whenever it is checked
+        // (at recording and again at send time). The SuperAdmin transition alarm is about the switch itself and is exempt.
+        if ($kind !== E::MODEL_TRANSITION_BLOCKED && app(BillingModeService::class)->modelOrNull($businessId) === BusinessCommercialModel::MODEL_PAYG) {
+            return 'billing_model_changed';
         }
 
         return match ($kind) {
@@ -109,6 +120,21 @@ final class SubscriptionNoticeStaleness
 
         // EXPIRED
         return $now->gte($graceEnds) ? null : 'not_expired';
+    }
+
+    /** The switch notice holds while the switch is executed and the restaurant is still on the model it moved to. */
+    private static function modelSwitched(string $kind, string $businessId, string $transitionId): ?string
+    {
+        $row = BusinessCommercialModelTransition::query()->whereKey($transitionId)->where('business_id', $businessId)->first();
+        if ($row === null) {
+            return 'transition_missing';
+        }
+        if ($row->status !== BusinessCommercialModelTransition::STATUS_EXECUTED) {
+            return 'transition_not_executed';
+        }
+        $target = $kind === E::MODEL_SWITCHED_TO_PAYG ? BusinessCommercialModel::MODEL_PAYG : BusinessCommercialModel::MODEL_MONTHLY;
+
+        return $row->to_model === $target && app(BillingModeService::class)->modelOrNull($businessId) === $target ? null : 'billing_model_changed';
     }
 
     private static function planChangeScheduled(BusinessSubscription $subscription, string $targetVersionId, array $facts): ?string

@@ -77,6 +77,8 @@ final class NoticeCopyRegistry
             E::PLAN_CHANGE_SCHEDULED => ['A plan change is scheduled', 'A plan change was scheduled for your next period.'],
             E::PLAN_CHANGE_CANCELLED => ['A plan change was cancelled', 'The scheduled plan change was cancelled. Your plan stays as it is.'],
             E::MODEL_TRANSITION_BLOCKED => ['A billing model change needs attention', 'A scheduled billing model change could not run. Open the restaurant billing page to retry, reschedule or cancel it.'],
+            E::MODEL_SWITCHED_TO_PAYG => ['You moved to Pay-as-you-go', 'Your restaurant is now on Pay-as-you-go billing. Your monthly subscription has ended, so no new subscription invoices will be issued. Orders are paid from your prepaid wallet.'],
+            E::MODEL_SWITCHED_TO_MONTHLY => ['You moved to Monthly', 'Your restaurant is now on a monthly plan. Your billing page shows your plan and when your first subscription invoice is due.'],
         ];
         $ur = [
             E::INVOICE_ISSUED => ['آپ کی سبسکرپشن انوائس تیار ہے', '{amount} {currency} کی انوائس جاری کی گئی ہے۔ ادائیگی کی آخری تاریخ {due_date} ہے۔'],
@@ -92,6 +94,8 @@ final class NoticeCopyRegistry
             E::PLAN_CHANGE_SCHEDULED => ['پلان کی تبدیلی طے کی گئی ہے', 'آپ کی اگلی مدت کے لیے پلان کی تبدیلی طے کی گئی ہے۔'],
             E::PLAN_CHANGE_CANCELLED => ['پلان کی تبدیلی منسوخ کر دی گئی', 'طے شدہ پلان کی تبدیلی منسوخ کر دی گئی۔ آپ کا پلان وہی رہے گا۔'],
             E::MODEL_TRANSITION_BLOCKED => ['بلنگ ماڈل کی تبدیلی پر توجہ درکار ہے', 'طے شدہ بلنگ ماڈل کی تبدیلی نہیں چل سکی۔ دوبارہ کوشش، نئی تاریخ یا منسوخی کے لیے ریسٹورنٹ کا بلنگ صفحہ کھولیں۔'],
+            E::MODEL_SWITCHED_TO_PAYG => ['آپ پے ایز یو گو پر منتقل ہو گئے', 'آپ کا ریسٹورنٹ اب پے ایز یو گو بلنگ پر ہے۔ آپ کی ماہانہ سبسکرپشن ختم ہو گئی ہے، اس لیے کوئی نئی سبسکرپشن انوائس جاری نہیں ہوگی۔ آرڈرز کی ادائیگی آپ کے پری پیڈ والیٹ سے ہوتی ہے۔'],
+            E::MODEL_SWITCHED_TO_MONTHLY => ['آپ ماہانہ پلان پر منتقل ہو گئے', 'آپ کا ریسٹورنٹ اب ماہانہ پلان پر ہے۔ آپ کا بلنگ صفحہ آپ کا پلان اور پہلی سبسکرپشن انوائس کی آخری تاریخ دکھاتا ہے۔'],
         ];
         $out = [];
         foreach (['en' => $en, 'ur' => $ur] as $locale => $set) {

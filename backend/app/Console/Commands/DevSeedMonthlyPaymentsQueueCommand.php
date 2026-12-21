@@ -89,7 +89,7 @@ class DevSeedMonthlyPaymentsQueueCommand extends Command
                     throw new \RuntimeException('No invoice was issued for '.$business->name.'.');
                 }
                 $path = tempnam(sys_get_temp_dir(), 'proof').'.png';
-                file_put_contents($path, base64_decode(self::PNG));
+                file_put_contents($path, base64_decode(self::PNG).\Illuminate\Support\Str::uuid());   // a distinct screenshot per payment (QA-BILL-1)
                 $reference = 'TRX-'.strtoupper(Str::random(8));
                 [$payment] = $payments->submit((string) $business->id, (string) $invoice->id, [
                     'amount_minor' => (int) $invoice->amount_minor, 'receiving_account_id' => $accountId, 'reference' => $reference,

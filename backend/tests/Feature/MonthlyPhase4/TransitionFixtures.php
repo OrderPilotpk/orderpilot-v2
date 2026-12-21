@@ -75,6 +75,18 @@ trait TransitionFixtures
         ]);
     }
 
+    /**
+     * A switch to monthly now issues the first invoice at once when it is due (QA-BILL-13), and an open invoice blocks the way back to PAYG
+     * (readiness). Tests that switch straight back first have SuperAdmin void it, as support would.
+     */
+    protected function voidOpenInvoices(string $businessId): void
+    {
+        $admin = (string) $this->admin()->id;
+        foreach (\App\Models\SubscriptionInvoice::query()->where('business_id', $businessId)->where('status', 'open')->pluck('id') as $id) {
+            app(\App\Domain\CommercialBilling\Subscriptions\Invoices\SubscriptionInvoiceService::class)->voidOpenInvoice((string) $id, $admin, 'Switched straight back to PAYG');
+        }
+    }
+
     /** @return array<string, mixed> */
     protected function codes(array $readiness): array
     {

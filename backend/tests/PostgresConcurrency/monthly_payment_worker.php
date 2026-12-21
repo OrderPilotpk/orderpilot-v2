@@ -30,7 +30,8 @@ $payload = json_decode(base64_decode((string) $encoded), true, 512, JSON_THROW_O
 config(['commercial_billing.prepaid_enabled' => true, 'commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
 
 $proofPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'pgpay-'.Str::uuid().'.png';
-file_put_contents($proofPath, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==', true).Str::random(8));
+// A job may ask for a fixed screenshot (`proof_salt`) so several workers upload the very same file (QA-BILL-1 race); otherwise each file is unique.
+file_put_contents($proofPath, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==', true).($payload['proof_salt'] ?? Str::random(8)));
 $proof = new UploadedFile($proofPath, 'proof.png', 'image/png', null, true);
 
 DB::table('payment_worker_barriers')->insert(['barrier' => $barrier, 'worker_id' => (string) Str::uuid(), 'created_at' => now()]);

@@ -63,7 +63,7 @@ final class SubscriptionReconciliationService
         if ($payment->status !== SubscriptionPayment::PENDING) {
             throw new PaymentRefusal('SUBSCRIPTION_PAYMENT_INVALID_TRANSITION', 'Only a payment waiting for verification can be moved to an exception.', 409);
         }
-        $payment->update(['status' => SubscriptionPayment::REJECTED, 'rejected_by_id' => null, 'rejected_at' => $at, 'reject_reason' => self::SYSTEM_REJECT_REASON]);
+        $payment->update(['status' => SubscriptionPayment::REJECTED, 'rejected_by_id' => null, 'rejected_at' => $at, 'reject_reason' => self::SYSTEM_REJECT_REASON, 'proof_key' => null]);
         $reason = "Money was claimed for a subscription that can no longer be activated ({$blocker}). It is held here for reconciliation: refund it (two administrators), apply it to an open invoice, or close it with a reason.";
         $exception = SubscriptionPaymentException::query()->create([
             'business_id' => $payment->business_id, 'kind' => self::KIND_NOT_ACTIVATABLE, 'amount_minor' => (int) $payment->amount_minor, 'reference_key' => $payment->reference_key,

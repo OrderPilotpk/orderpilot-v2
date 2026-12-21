@@ -80,10 +80,13 @@ trait PaymentFixtures
         return (string) \App\Models\CommercialReceivingAccount::query()->where('method', $method)->value('id');
     }
 
-    /** A real 1x1 PNG that passes the proof signature checks. */
-    protected function png(string $name = 'proof.png'): UploadedFile
+    /**
+     * A real 1x1 PNG that passes the proof signature checks. Each call is a DIFFERENT file (a unique trailer after the image) unless `$salt`
+     * is given, because one screenshot may back only one payment (QA-BILL-1); pass the same salt to upload the same file twice.
+     */
+    protected function png(string $name = 'proof.png', ?string $salt = null): UploadedFile
     {
-        return UploadedFile::fake()->createWithContent($name, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+        return UploadedFile::fake()->createWithContent($name, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==').($salt ?? Str::uuid()->toString()));
     }
 
     /** @return array<string, mixed> */

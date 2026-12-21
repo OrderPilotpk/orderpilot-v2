@@ -76,9 +76,9 @@ class PostgresMonthlyPaymentRaceTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function submitJob(Business $business, User $owner, SubscriptionInvoice $invoice, string $reference): array
+    private function submitJob(Business $business, User $owner, SubscriptionInvoice $invoice, string $reference, ?string $proofSalt = null): array
     {
-        return ['action' => 'submit', 'business_id' => $business->id, 'invoice_id' => $invoice->id, 'actor_id' => (string) $owner->id, 'in' => [
+        return ['proof_salt' => $proofSalt, 'action' => 'submit', 'business_id' => $business->id, 'invoice_id' => $invoice->id, 'actor_id' => (string) $owner->id, 'in' => [
             'amount_minor' => (int) $invoice->amount_minor, 'receiving_account_id' => (string) CommercialReceivingAccount::query()->where('method', 'bank_transfer')->where('is_active', true)->value('id'),
             'reference' => $reference, 'accepted_plan_version_id' => (string) $invoice->plan_version_id, 'accepted_amount_minor' => (int) $invoice->amount_minor,
             'idempotency_key' => 'k-'.Str::uuid(),
@@ -173,7 +173,10 @@ class PostgresMonthlyPaymentRaceTest extends TestCase
         foreach (range(1, 3) as $round) {
             [$business, $owner, $invoice] = $this->monthly();
             $payg = $this->business();
-            DB::table('business_billing_modes')->insert(['id' => (string) Str::uuid(), 'business_id' => $payg->id, 'mode' => 'prepaid', 'source' => 'switched', 'effective_from' => now()->subDays(30), 'reason' => 'pg', 'created_at' => now(), 'updated_at' => now()]);
+            // A genuinely new restaurant made prepaid the normal way: the top-up checks the commercial model, not a bare mode row.
+            config(['commercial_billing.prepaid_enabled' => true]);
+            $this->assertNotNull(app(\App\Domain\CommercialBilling\BillingModeService::class)->assignToNewBusiness($payg), 'The wallet-side restaurant must be prepaid.');
+            $this->assertTrue(app(\App\Domain\CommercialBilling\BillingModeService::class)->isPrepaid((string) $payg->id));
             $paygOwner = User::factory()->create();
             BusinessMember::create(['business_id' => $payg->id, 'user_id' => $paygOwner->id, 'role' => 'owner', 'is_active' => true]);
             $reference = 'XPATH-'.$round.'-'.random_int(100000, 999999);
@@ -190,7 +193,7 @@ class PostgresMonthlyPaymentRaceTest extends TestCase
             $subscription = SubscriptionPayment::query()->where('reference_key', $key)->where('status', '!=', 'rejected')->count();
             $wallet = WalletTopUp::withoutGlobalScopes()->where('reference_key', $key)->count();
             $this->assertSame(1, $subscription + $wallet, "round {$round}: exactly one path holds the reference: ".json_encode($results));
-            $this->assertCount(1, array_filter($results, fn ($r) => isset($r['refused'])), 'the other path was refused: '.json_encode($results));
+            $this->assertCount(1, array_filter($results, fn ($r) => in_array($r['refused'] ?? null, ['PAYMENT_REFERENCE_ALREADY_CLAIMED', 'WALLET_TOPUP_DUPLICATE'], true)), 'the other path was refused as a duplicate: '.json_encode($results));
         }
     }
 
@@ -207,6 +210,56 @@ class PostgresMonthlyPaymentRaceTest extends TestCase
         }
         $this->assertCount(1, array_filter($results, fn ($r) => isset($r['result']['payment_id'])), json_encode($results));
         $this->assertCount(1, array_filter($results, fn ($r) => ($r['refused'] ?? null) === 'PAYMENT_REFERENCE_ALREADY_CLAIMED'));
+    }
+
+    public function test_two_restaurants_racing_with_one_screenshot_and_different_references_have_one_winner(): void
+    {
+        // QA-BILL-1: the same file (same SHA-256) presented for two invoices at once: the proof lock and the unique proof_key let one win.
+        foreach (range(1, 3) as $round) {
+            [$ba, $oa, $ia] = $this->monthly();
+            [$bb, $ob, $ib] = $this->monthly();
+            $salt = 'shared-proof-'.Str::uuid();
+
+            $results = $this->workers([
+                $this->submitJob($ba, $oa, $ia, 'PROOF-A-'.$round.'-'.random_int(100000, 999999), $salt),
+                $this->submitJob($bb, $ob, $ib, 'PROOF-B-'.$round.'-'.random_int(100000, 999999), $salt),
+            ]);
+
+            foreach ($results as $r) {
+                $this->assertTrue($r['ok'], json_encode($r));
+            }
+            $this->assertCount(1, array_filter($results, fn ($r) => isset($r['result']['payment_id'])), "round {$round}: ".json_encode($results));
+            $this->assertCount(1, array_filter($results, fn ($r) => ($r['refused'] ?? null) === 'SUBSCRIPTION_PAYMENT_PROOF_ALREADY_USED'), json_encode($results));
+            $this->assertSame(1, SubscriptionPayment::query()->whereIn('subscription_invoice_id', [$ia->id, $ib->id])->count());
+        }
+    }
+
+    public function test_one_screenshot_used_at_once_on_the_subscription_and_wallet_paths_has_one_winner(): void
+    {
+        foreach (range(1, 3) as $round) {
+            [$business, $owner, $invoice] = $this->monthly();
+            $payg = $this->business();
+            // A genuinely new restaurant made prepaid the normal way: the top-up checks the commercial model, not a bare mode row.
+            config(['commercial_billing.prepaid_enabled' => true]);
+            $this->assertNotNull(app(\App\Domain\CommercialBilling\BillingModeService::class)->assignToNewBusiness($payg), 'The wallet-side restaurant must be prepaid.');
+            $this->assertTrue(app(\App\Domain\CommercialBilling\BillingModeService::class)->isPrepaid((string) $payg->id));
+            $paygOwner = User::factory()->create();
+            BusinessMember::create(['business_id' => $payg->id, 'user_id' => $paygOwner->id, 'role' => 'owner', 'is_active' => true]);
+            $salt = 'xpath-proof-'.Str::uuid();
+
+            $results = $this->workers([
+                $this->submitJob($business, $owner, $invoice, 'XPROOF-S-'.$round.'-'.random_int(100000, 999999), $salt),
+                ['action' => 'topup', 'business_id' => $payg->id, 'actor_id' => (string) $paygOwner->id, 'reference' => 'XPROOF-W-'.$round.'-'.random_int(100000, 999999), 'proof_salt' => $salt],
+            ]);
+
+            foreach ($results as $r) {
+                $this->assertTrue($r['ok'], json_encode($r));
+            }
+            $subscription = SubscriptionPayment::query()->where('subscription_invoice_id', $invoice->id)->count();
+            $wallet = WalletTopUp::withoutGlobalScopes()->where('business_id', $payg->id)->count();
+            $this->assertSame(1, $subscription + $wallet, "round {$round}: exactly one path holds the screenshot: ".json_encode($results));
+            $this->assertCount(1, array_filter($results, fn ($r) => in_array($r['refused'] ?? null, ['SUBSCRIPTION_PAYMENT_PROOF_ALREADY_USED', 'WALLET_TOPUP_DUPLICATE'], true)), json_encode($results));
+        }
     }
 
     public function test_the_database_refuses_self_verification_a_wrong_amount_and_a_second_live_payment_on_every_write_path(): void

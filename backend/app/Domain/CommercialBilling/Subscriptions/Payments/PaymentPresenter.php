@@ -9,6 +9,7 @@ use App\Models\SubscriptionPeriod;
 use App\Models\SubscriptionPaymentException;
 use App\Models\SubscriptionRefund;
 use App\Models\User;
+use App\Models\WalletTopUp;
 
 /**
  * The only place payments, exceptions and refunds are turned into API arrays. The proof's storage disk and path are never emitted;
@@ -44,6 +45,10 @@ final class PaymentPresenter
             if ($row['proof'] !== null) {
                 $row['proof']['sha256'] = $p->proof_sha256;
             }
+            // QA-BILL-1: how many OTHER subscription payments or wallet top-ups (any restaurant, any status, rejected included) carry the same
+            // screenshot, so the review can warn "seen before". SuperAdmin only.
+            $row['proof_reused_count'] = $this->proofReuses($p);
+            $row['proof_reused'] = $row['proof_reused_count'] > 0;
             $exception = $row['rejection_code'] === null ? null : SubscriptionPaymentException::query()->where('related_payment_id', $p->id)->where('kind', SubscriptionReconciliationService::KIND_NOT_ACTIVATABLE)->first();
             $row['exception'] = $exception === null ? null : ['id' => (string) $exception->id, 'status' => $exception->status, 'resolution' => $exception->resolution];
         }
@@ -85,6 +90,16 @@ final class PaymentPresenter
             'amount_minor' => (int) $r->amount_minor, 'currency' => $r->currency, 'bank_reference' => $r->bank_reference, 'reason' => $r->reason,
             'requested_by_id' => $r->requested_by_id, 'approved_by_id' => $r->approved_by_id, 'created_at' => $r->created_at?->toIso8601String(),
         ];
+    }
+
+    private function proofReuses(SubscriptionPayment $p): int
+    {
+        if ($p->proof_sha256 === null || $p->proof_sha256 === '') {
+            return 0;
+        }
+
+        return SubscriptionPayment::query()->where('proof_sha256', $p->proof_sha256)->whereKeyNot($p->id)->count()
+            + WalletTopUp::withoutGlobalScopes()->where('proof_sha256', $p->proof_sha256)->count();
     }
 
     private function name(?string $userId): ?string

@@ -44,6 +44,10 @@ class SubscriptionTransitionRecorder
         $everCovered = SubscriptionStatusTransition::query()->where('subscription_id', $subscription->id)->where('sequence', '<', $transition->sequence)
             ->whereIn('to_state', [SubscriptionState::TRIALING, SubscriptionState::ACTIVE])->exists();
         $kind = $everCovered || $cause !== 'subscription_started' ? $this->eventKind($from, $status->state, $everCovered) : null;
+        if ($kind === SubscriptionLifecycleEvent::CANCELLED && $cause === 'billing_model_transition') {
+            // QA-BILL-2: a subscription closed by a switch to PAYG was not "cancelled" by the customer; the switch raises its own notice.
+            $kind = null;
+        }
         if ($kind !== null) {
             $key = "{$kind}:{$subscription->id}:{$transition->sequence}";
             $facts = ['from_state' => $from, 'to_state' => $status->state, 'sequence' => $transition->sequence, 'cause' => $cause, 'grace_ends_at' => $status->graceEndsAt?->toIso8601String()];
