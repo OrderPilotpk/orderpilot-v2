@@ -146,6 +146,20 @@ return [
         'write_interval_ms'    => 750,
         // HTTP limit for the one Bedrock call, in seconds. Kept below the job timeout (170 s), which is below the queue's retry_after.
         'timeout'              => (float) env('MENU_IMAGE_IMPORT_TIMEOUT', 150),
+        // Phase 2, in the same job: text-only calls that suggest the "details for the assistant" (aliases, ingredients, spice...).
+        // A failure never fails the import; it finishes with a notice. It is not counted against the daily limit.
+        'enrich' => [
+            'enabled'           => (bool) env('MENU_IMAGE_IMPORT_ENRICH_ENABLED', true),
+            'batch_size'        => 40,
+            // Output cap per item of a batch (about 80-110 tokens are used) plus a fixed margin, never above max_output_tokens.
+            'tokens_per_item'   => 150,
+            'max_output_tokens' => 6500,
+            // Seconds from the job's start after which no new batch begins (the job stops at 170 s), and the least time a batch needs.
+            'budget_seconds'    => 150,
+            'min_batch_seconds' => 20,
+            // HTTP limit for one enrichment call, in seconds (lowered to the time left in the budget).
+            'timeout'           => 60,
+        ],
     ],
 
     /*

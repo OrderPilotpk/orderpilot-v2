@@ -377,6 +377,7 @@ export const catalogApi = {
         category_id: resolvedCatId || undefined,
         categoryName: catName,
         is_available: item.isAvailable ?? true,
+        is_addon: (item as any).is_addon,
         variants: (item as any).variants || item.aiDetails?.variants,
         add_ons: (item as any).add_ons || item.aiDetails?.addOns,
         aliases: (item as any).aliases || item.aiDetails?.aliases,

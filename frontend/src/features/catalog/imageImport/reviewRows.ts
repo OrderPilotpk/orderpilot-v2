@@ -1,5 +1,5 @@
 import type { MenuItem } from '../../../types';
-import type { MenuImageImportItem } from '../../../api/menuImageImport.api';
+import type { MenuImageImportDetails, MenuImageImportItem } from '../../../api/menuImageImport.api';
 
 /** Highest price the menu accepts (the bulk import's limit). */
 export const MAX_PRICE = 10_000_000;
@@ -9,6 +9,49 @@ export const UNUSUAL_PRICE = 50_000;
 export interface ReviewVariant {
   name: string;
   price: string;
+}
+
+/** The menu item form's options ("Details for the assistant"), same values and labels. */
+export const SPICE_OPTIONS = [
+  { value: 'none', label: 'None' },
+  { value: 'mild', label: 'Mild' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'hot', label: 'Hot' },
+] as const;
+export const DIETARY_OPTIONS = [
+  { value: 'halal', label: 'Halal' },
+  { value: 'vegetarian', label: 'Vegetarian' },
+  { value: 'non_vegetarian', label: 'Non-vegetarian' },
+  { value: 'vegan', label: 'Vegan' },
+  { value: 'other', label: 'Other' },
+] as const;
+
+/**
+ * A suggested add-on in the review. Linked ones carry a real price: `itemId` an item already on the menu (its menu price), `row` an
+ * item of this import (that row's price, as the owner edits it). An unlinked one has only the price the owner types: it starts
+ * unticked and is never sent without a price.
+ */
+export interface ReviewAddOn {
+  key: string;
+  name: string;
+  price: string;
+  selected: boolean;
+  itemId: string | null;
+  itemPrice: number | null;
+  row: string | null;
+  side: boolean;
+}
+
+/** The editable "details for the assistant" of one row, as the AI suggested them (text fields like the menu item form). */
+export interface ReviewDetails {
+  description: string;
+  aliases: string;
+  ingredients: string;
+  spiceLevel: string;
+  dietaryType: string;
+  servingSize: string;
+  prepTime: string;
+  addOns: ReviewAddOn[];
 }
 
 export interface ReviewRow {
@@ -23,6 +66,35 @@ export interface ReviewRow {
   note: string;
   /** Set when an item with this name already exists; holds that item's category. */
   existingCategory: string | null;
+  /** AI-suggested details, or null when none arrived for this item. */
+  details: ReviewDetails | null;
+}
+
+export function toReviewDetails(details: MenuImageImportDetails | null | undefined, rowKey: string): ReviewDetails | null {
+  if (!details) return null;
+  return {
+    description: details.description || '',
+    aliases: (details.aliases || []).join(', '),
+    ingredients: (details.ingredients || []).join(', '),
+    spiceLevel: details.spice_level || '',
+    dietaryType: details.dietary_type || '',
+    servingSize: details.serving_size || '',
+    prepTime: details.prep_time_minutes === null || details.prep_time_minutes === undefined ? '' : String(details.prep_time_minutes),
+    addOns: (details.add_ons || []).map((a, i) => {
+      const itemId = a.item_id ?? null;
+      const row = itemId ? null : a.row ?? null;
+      return {
+        key: `${rowKey}-a${i + 1}`,
+        name: a.name,
+        price: '',
+        selected: Boolean(itemId || row),
+        itemId,
+        itemPrice: itemId && typeof a.price === 'number' ? a.price : null,
+        row,
+        side: Boolean(a.side),
+      };
+    }),
+  };
 }
 
 export type RowIssue = 'missing_price' | 'zero_price' | 'invalid_price' | 'unusual_price' | 'low_confidence' | 'missing_name';
@@ -50,6 +122,7 @@ export function toReviewRows(items: MenuImageImportItem[], existing: Pick<MenuIt
       confidence: item.confidence === 'high' ? 'high' : 'low',
       note: item.note || '',
       existingCategory,
+      details: toReviewDetails(item.details, item.id),
     };
   });
 }
@@ -81,15 +154,96 @@ export function blocksAdding(row: ReviewRow): boolean {
   return rowIssues(row).some((i) => i === 'missing_name' || i === 'missing_price' || i === 'invalid_price');
 }
 
-/** The ticked rows in the bulk-import shape the CSV import also sends (categories are resolved or created by name). */
-export function toBulkItems(rows: ReviewRow[]) {
+/** The price a row is added at (its lowest variant when it has sizes), or null when it has none yet. */
+export function rowPrice(row: ReviewRow): number | null {
+  if (row.variants.length > 0) {
+    const prices = row.variants.map((v) => parsePrice(v.price));
+    return prices.some((p) => p === null) ? null : Math.min(...(prices as number[]));
+  }
+  return parsePrice(row.price);
+}
+
+export type AddOnState =
+  | { included: true; price: number; payload: Record<string, unknown> }
+  | { included: false; price: number | null; reason: 'unticked' | 'needs_price' | 'needs_name' | 'row_needs_price' };
+
+/**
+ * Whether a suggested add-on is sent, at which price. A linked add-on uses its item's price (the server applies the real one); an
+ * unlinked one, or one whose import row was deleted, only goes with a price the owner entered.
+ */
+export function addOnState(addOn: ReviewAddOn, rows: ReviewRow[]): AddOnState {
+  if (addOn.itemId && addOn.itemPrice !== null) {
+    return addOn.selected
+      ? { included: true, price: addOn.itemPrice, payload: { addon_item_id: addOn.itemId, name: addOn.name, price: addOn.itemPrice } }
+      : { included: false, price: addOn.itemPrice, reason: 'unticked' };
+  }
+  const target = addOn.row ? rows.find((r) => r.key === addOn.row) : undefined;
+  if (target) {
+    const price = rowPrice(target);
+    if (!addOn.selected) return { included: false, price, reason: 'unticked' };
+    if (price === null || target.name.trim() === '') return { included: false, price, reason: 'row_needs_price' };
+    return { included: true, price, payload: { name: target.name.trim(), price, link: true } };
+  }
+  const price = parsePrice(addOn.price);
+  if (!addOn.selected) return { included: false, price, reason: 'unticked' };
+  if (addOn.name.trim() === '') return { included: false, price, reason: 'needs_name' };
+  if (price === null || price > MAX_PRICE) return { included: false, price, reason: 'needs_price' };
+  return { included: true, price, payload: { name: addOn.name.trim(), price } };
+}
+
+/** Comma-separated text to a list, like the menu item form: trimmed, no blanks, no repeats. */
+function splitList(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of text.split(',')) {
+    const value = part.trim();
+    if (value === '' || seen.has(value.toLowerCase())) continue;
+    seen.add(value.toLowerCase());
+    out.push(value);
+  }
+  return out;
+}
+
+export interface BulkItem {
+  name: string;
+  categoryId: string;
+  categoryName: string;
+  price: number;
+  description: string;
+  isAvailable: boolean;
+  variants: Array<{ id: string; name: string; price: number; price_override: number; sort_order: number }>;
+  aliases: string[];
+  ingredients: string[];
+  spice_level?: string | null;
+  dietary_type?: string | null;
+  serving_size?: string | null;
+  prep_time_minutes?: number | null;
+  add_ons?: Array<Record<string, unknown>>;
+  is_addon?: boolean;
+  aiDetails: { aliases: string[]; ingredients: string[]; variants: BulkItem['variants']; addOns: Array<Record<string, unknown>> };
+}
+
+/**
+ * The ticked rows in the bulk-import shape the CSV import also sends (categories are resolved or created by name). With
+ * `includeAi` off, nothing the AI suggested is sent: only what was read from the menu.
+ */
+export function toBulkItems(rows: ReviewRow[], includeAi = false): BulkItem[] {
+  // A row named as a typical side (raita, naan, drinks) by an add-on the owner kept ticked becomes an add-on item too.
+  const sides = new Set<string>();
+  if (includeAi) {
+    for (const r of rows) {
+      if (!r.selected || !r.details) continue;
+      for (const a of r.details.addOns) if (a.row && a.side && addOnState(a, rows).included) sides.add(a.row);
+    }
+  }
   return rows.filter((r) => r.selected).map((r) => {
     const variants = r.variants.map((v, i) => {
       const price = parsePrice(v.price) ?? 0;
       return { id: `v_${i + 1}`, name: v.name.trim(), price, price_override: price, sort_order: i };
     });
     const price = variants.length > 0 ? Math.min(...variants.map((v) => v.price)) : parsePrice(r.price) ?? 0;
-    return {
+    const d = includeAi ? r.details : null;
+    const item: BulkItem = {
       name: r.name.trim(),
       categoryId: '',
       categoryName: r.category.trim() || 'General',
@@ -100,6 +254,25 @@ export function toBulkItems(rows: ReviewRow[]) {
       aliases: [],
       ingredients: [],
       aiDetails: { aliases: [], ingredients: [], variants, addOns: [] },
+    };
+    if (sides.has(r.key)) item.is_addon = true;
+    if (!d) return item;
+
+    const aliases = splitList(d.aliases);
+    const ingredients = splitList(d.ingredients);
+    const addOns = d.addOns.map((a) => addOnState(a, rows)).flatMap((s) => (s.included ? [s.payload] : []));
+    const prep = /^\d{1,4}$/.test(d.prepTime.trim()) ? Number(d.prepTime.trim()) : null;
+    return {
+      ...item,
+      description: item.description || d.description.trim(),
+      aliases,
+      ingredients,
+      spice_level: d.spiceLevel || null,
+      dietary_type: d.dietaryType || null,
+      serving_size: d.servingSize.trim().slice(0, 100) || null,
+      prep_time_minutes: prep,
+      add_ons: addOns,
+      aiDetails: { aliases, ingredients, variants, addOns },
     };
   });
 }

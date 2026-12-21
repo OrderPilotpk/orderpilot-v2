@@ -60,8 +60,25 @@ PROMPT;
     public function extract(string $businessId, array $images, callable $onText): array
     {
         $model = (string) Config::get('ai.menu_image_import.model');
-        $params = $this->params($model, $images);
         $context = new AiProviderCallContext($businessId, providerMode: BusinessAiSetting::PROVIDER_MODE_MANAGED, requestedModel: $model, inputModality: 'image');
+
+        return $this->call($this->params($model, $images), $context, 'menu_image_import', $onText);
+    }
+
+    /**
+     * One metered Bedrock call: ConverseStream, then one Converse when streaming is refused or failed before any text (see the class).
+     * Also used by the text-only enrichment, with its own feature tag.
+     *
+     * @param  array<string, mixed>  $params
+     * @param  callable(string): void  $onText
+     * @return array{mode: string, stop_reason: ?string}
+     *
+     * @throws MenuImageReadInterrupted when the stream broke after some text had arrived
+     * @throws \RuntimeException when no call produced an answer
+     */
+    public function call(array $params, AiProviderCallContext $context, string $feature, callable $onText): array
+    {
+        $model = (string) $params['modelId'];
         $recorder = $this->recorder ??= app(BedrockProviderCallRecorder::class);
 
         // 1. ConverseStream.
@@ -83,19 +100,19 @@ PROMPT;
                 }
             }
             $recorder->finalize($call, AiProviderCall::STATUS_SUCCESS, 200, $this->ms($started), Carbon::now(), $usage,
-                ['stop_reason' => $stopReason, 'feature' => 'menu_image_import', 'mode' => self::MODE_STREAM], $model);
+                ['stop_reason' => $stopReason, 'feature' => $feature, 'mode' => self::MODE_STREAM], $model);
 
             return ['mode' => self::MODE_STREAM, 'stop_reason' => $stopReason];
         } catch (MenuImageReadInterrupted $e) {
             throw $e;
         } catch (Throwable $e) {
-            $this->finalizeFailed($recorder, $call, $started, $e, self::MODE_STREAM);
+            $this->finalizeFailed($recorder, $call, $started, $e, self::MODE_STREAM, $feature);
             if ($receivedText) {
-                Log::warning('Menu image import: the stream broke after items arrived; keeping the partial result.', ['error_code' => $this->errorCode($e)]);
+                Log::warning('Menu image import: the stream broke after text arrived; keeping the partial result.', ['feature' => $feature, 'error_code' => $this->errorCode($e)]);
 
                 throw new MenuImageReadInterrupted('The menu stream ended early.', 0, $e);
             }
-            Log::warning('Menu image import: ConverseStream unavailable, falling back to Converse.', ['error_code' => $this->errorCode($e)]);
+            Log::warning('Menu image import: ConverseStream unavailable, falling back to Converse.', ['feature' => $feature, 'error_code' => $this->errorCode($e)]);
         }
 
         // 2. Fallback: one Converse call, the whole answer at once.
@@ -104,8 +121,8 @@ PROMPT;
         try {
             $result = $this->client()->converse($params);
         } catch (Throwable $e) {
-            $this->finalizeFailed($recorder, $call, $started, $e, self::MODE_CONVERSE);
-            Log::error('Menu image import: Converse failed.', ['error_code' => $this->errorCode($e)]);
+            $this->finalizeFailed($recorder, $call, $started, $e, self::MODE_CONVERSE, $feature);
+            Log::error('Menu image import: Converse failed.', ['feature' => $feature, 'error_code' => $this->errorCode($e)]);
 
             throw new \RuntimeException('The menu could not be read.', 0, $e);
         }
@@ -114,7 +131,7 @@ PROMPT;
         $stopReason = isset($output['stopReason']) ? (string) $output['stopReason'] : null;
         $recorder->finalize($call, AiProviderCall::STATUS_SUCCESS, (int) ($output['@metadata']['statusCode'] ?? 200), $this->ms($started), Carbon::now(),
             is_array($output['usage'] ?? null) ? $output['usage'] : null,
-            ['stop_reason' => $stopReason, 'feature' => 'menu_image_import', 'mode' => self::MODE_CONVERSE], $model);
+            ['stop_reason' => $stopReason, 'feature' => $feature, 'mode' => self::MODE_CONVERSE], $model);
 
         $text = '';
         foreach ($output['output']['message']['content'] ?? [] as $block) {
@@ -165,10 +182,10 @@ PROMPT;
         return $this->client = new BedrockRuntimeClient($options);
     }
 
-    private function finalizeFailed(BedrockProviderCallRecorder $recorder, AiProviderCall $call, float $started, Throwable $e, string $mode): void
+    private function finalizeFailed(BedrockProviderCallRecorder $recorder, AiProviderCall $call, float $started, Throwable $e, string $mode, string $feature): void
     {
         $recorder->finalize($call, AiProviderCall::STATUS_FAILED, $e instanceof AwsException ? (int) $e->getStatusCode() : 500, $this->ms($started), Carbon::now(),
-            null, ['feature' => 'menu_image_import', 'mode' => $mode], null, null, $this->errorCode($e), SensitiveDataRedactor::redact(mb_substr($e->getMessage(), 0, 300)));
+            null, ['feature' => $feature, 'mode' => $mode], null, null, $this->errorCode($e), SensitiveDataRedactor::redact(mb_substr($e->getMessage(), 0, 300)));
     }
 
     private function errorCode(Throwable $e): string
