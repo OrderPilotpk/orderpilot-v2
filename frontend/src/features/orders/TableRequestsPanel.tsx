@@ -9,6 +9,7 @@ import {
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { useUIStore } from '../../store/ui.store';
+import { useWorkspaceStore } from '../../store/workspace.store';
 import { TableBillDialog } from './TableBillDialog';
 
 const tableServiceLabel = (request: TableServiceRequest) =>
@@ -61,6 +62,10 @@ function RequestMeta({ table, order, at }: { table?: string | null; order?: stri
   );
 }
 
+/** The panel's two lists, per restaurant. The Orders page reads the same queries to wait for their first answer before drawing the board. */
+export const tableRequestsQuery = (businessId: string | undefined) => ({ queryKey: ['table-service-requests', businessId], queryFn: tableRequestsApi.list });
+export const orderChangeRequestsQuery = (businessId: string | undefined) => ({ queryKey: ['order-change-requests', businessId], queryFn: orderChangeRequestsApi.list });
+
 /**
  * What diners at a table are asking for right now: a waiter, the bill, a change to an order or a cancellation. A ruled list, one row
  * per request, with ONE filled button for the next step and quieter buttons for the rest. The list polls every 5 seconds.
@@ -74,17 +79,10 @@ export function TableRequestsPanel() {
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [billSessionId, setBillSessionId] = useState<string | null>(null);
 
-  const tableRequestsQuery = useQuery({
-    queryKey: ['table-service-requests'],
-    queryFn: tableRequestsApi.list,
-    refetchInterval: 5000,
-  });
-
-  const orderRequestsQuery = useQuery({
-    queryKey: ['order-change-requests'],
-    queryFn: orderChangeRequestsApi.list,
-    refetchInterval: 5000,
-  });
+  // The restaurant's id is in every key: after a workspace switch the previous restaurant's requests are never shown.
+  const businessId = useWorkspaceStore((s) => s.currentWorkspace?.id);
+  const tableRequestsList = useQuery({ ...tableRequestsQuery(businessId), refetchInterval: 5000 });
+  const orderRequestsQuery = useQuery({ ...orderChangeRequestsQuery(businessId), refetchInterval: 5000 });
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['table-service-requests'] });
@@ -112,7 +110,7 @@ export function TableRequestsPanel() {
     },
   });
 
-  const tableRequests = tableRequestsQuery.data ?? [];
+  const tableRequests = tableRequestsList.data ?? [];
   const orderRequests = orderRequestsQuery.data ?? [];
   const totalCount = tableRequests.length + orderRequests.length;
 

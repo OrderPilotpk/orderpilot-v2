@@ -74,7 +74,9 @@ export function OrderAlertCenter() {
   // only its one-line count and the sound controls there (no second list of the same things). Alerting, sound and dismissal are unchanged.
   const summaryOnly = pathname === '/dashboard' && vertical === 'restaurant';
   const openOrderDetail = useUIStore((s) => s.openOrderDetail);
-  const { orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync } = useOrders({ limit: 100, pollingInterval: 5000, pollInBackground: true });
+  // The one poll of the shared orders list (the bell, the order drawer and Home read the same cache without their own interval):
+  // every 3 s on screen and every 5 s in a background tab, the fastest each of them used to poll on its own.
+  const { orders, confirmOrderAsync, cancelOrderAsync, verifyPaymentAsync, rejectPaymentAsync } = useOrders({ limit: 100, pollingInterval: 3000, backgroundPollingInterval: 5000, pollInBackground: true });
   const { conversations } = useInbox({ polling: true, perPage: 50, pollInBackground: true });
 
   const dismissedChats = useDismissedChats();
