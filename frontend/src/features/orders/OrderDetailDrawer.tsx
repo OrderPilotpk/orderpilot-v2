@@ -59,13 +59,14 @@ export function isNewer(a?: string | null, b?: string | null): boolean {
 
 /**
  * The order to show: the full copy fetched for the drawer, unless the board's own list has a later one (then the later one, until the
- * fetch catches up). Two copies with the same time: the full one.
+ * fetch catches up). Two copies with the same time: the full one. The list carries no status history (only the order's own fetch
+ * does), so a later listed copy keeps the history already fetched.
  */
-export function newestOrder<T extends { updatedAt?: string | null }>(fetched: T | undefined, listed: T | undefined): T | undefined {
+export function newestOrder<T extends { updatedAt?: string | null; statusEvents?: unknown }>(fetched: T | undefined, listed: T | undefined): T | undefined {
   if (!fetched) return listed;
   if (!listed) return fetched;
 
-  return isNewer(listed.updatedAt, fetched.updatedAt) ? listed : fetched;
+  return isNewer(listed.updatedAt, fetched.updatedAt) ? { ...listed, statusEvents: listed.statusEvents ?? fetched.statusEvents } : fetched;
 }
 
 export function OrderDetailDrawer() {
@@ -90,7 +91,8 @@ export function OrderDetailDrawer() {
     isSettlingCash,
     rejectPaymentAsync,
     isRejectingPayment,
-  } = useOrders();
+    // Reads the shared list without its own interval: the alert center polls it, and the open drawer polls its own order below.
+  } = useOrders({ pollingInterval: false });
 
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rejectModalOpen, setRejectModalOpen] = useState(false);

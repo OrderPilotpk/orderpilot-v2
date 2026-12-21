@@ -27,17 +27,21 @@ interface UseGoLiveOptions {
   dineInEnabled: boolean;
   /** Orders already loaded by the Home screen: null while they are still loading or failed. */
   orderCount: number | null;
+  /** True while those orders are still loading (a failure is not loading). */
+  ordersLoading?: boolean;
 }
 
 export interface GoLiveState {
   summary: GoLiveSummary;
   /** True when the card should be on screen: set up is not finished, the numbers are known and the owner has not hidden it. */
   visible: boolean;
+  /** True while the card may still appear (its numbers are being fetched for the first time). */
+  pending: boolean;
   hide: () => void;
 }
 
 /** Works out the get-live checklist and remembers, per restaurant and per browser, that the owner hid it. */
-export function useGoLive({ businessId, enabled, whatsappConnected, whatsappInPlan = true, storefrontInPlan = true, dineInEnabled, orderCount }: UseGoLiveOptions): GoLiveState {
+export function useGoLive({ businessId, enabled, whatsappConnected, whatsappInPlan = true, storefrontInPlan = true, dineInEnabled, orderCount, ordersLoading = false }: UseGoLiveOptions): GoLiveState {
   const [hidden, setHidden] = useState(() => (businessId ? readHidden(businessId) : false));
   const active = Boolean(enabled && businessId && !hidden);
 
@@ -85,5 +89,7 @@ export function useGoLive({ businessId, enabled, whatsappConnected, whatsappInPl
     setHidden(true);
   }, [businessId]);
 
-  return { summary, visible: active && summary.ready && !summary.complete, hide };
+  const pending = active && !summary.ready && (menu.isLoading || tables.isLoading || ordersLoading);
+
+  return { summary, visible: active && summary.ready && !summary.complete, pending, hide };
 }

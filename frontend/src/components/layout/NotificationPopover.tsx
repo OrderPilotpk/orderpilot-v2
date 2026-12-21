@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
@@ -8,8 +8,19 @@ import { Bell, ShoppingBag, CheckCheck, MessageSquare, ShieldCheck, ArrowRight, 
 import { useNotificationStore, AppNotification } from '../../store/notification.store';
 import { useUIStore } from '../../store/ui.store';
 import { useOrders } from '../../hooks/useOrders';
+import type { Order } from '../../types';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { timeAgo, formatPKR, cn } from '../../lib/utils';
+
+/**
+ * The orders list as a smaller `limit` poll would return it, cut from the shared list: every open order plus the newest `limit`
+ * finished ones (the server sends the list newest first). Lets the bell read the one shared poll instead of polling a second list.
+ */
+export function withinOrdersLimit(orders: Order[], limit: number): Order[] {
+  let finished = 0;
+
+  return orders.filter((o) => (o.status !== 'completed' && o.status !== 'cancelled') || finished++ < limit);
+}
 
 export function NotificationPopover() {
   const navigate = useNavigate();
@@ -34,7 +45,9 @@ export function NotificationPopover() {
     else if (billing.data) syncBillingNotices(billing.data);
   }, [billing.data, monthly, syncBillingNotices]);
   const { openOrderDetail } = useUIStore();
-  const { orders } = useOrders({ limit: 20 });
+  // Reads the shared orders list polled by the alert center (no second poll), cut to what the bell always showed.
+  const { orders: sharedOrders } = useOrders({ pollingInterval: false });
+  const orders = useMemo(() => (sharedOrders ? withinOrdersLimit(sharedOrders, 20) : sharedOrders), [sharedOrders]);
   const { resetFilter } = useDateFilterStore();
 
   const [isOpen, setIsOpen] = useState(false);

@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { tableBillsApi, type OpenTableSession } from '../../api/tableRequests.api';
 import { Button } from '../../components/ui/button';
+import { useWorkspaceStore } from '../../store/workspace.store';
 import { TableBillDialog, blockerCopy } from './TableBillDialog';
 
 const money = (value: number) => `Rs. ${Math.round(value).toLocaleString('en-PK')}`;
@@ -57,6 +58,9 @@ function TableCard({ session, onBill }: { session: OpenTableSession; onBill: () 
   );
 }
 
+/** The open tables, per restaurant. The Orders page reads the same query to wait for its first answer before drawing the board. */
+export const openTablesQuery = (businessId: string | undefined) => ({ queryKey: ['open-table-sessions', businessId], queryFn: tableBillsApi.listOpen });
+
 /**
  * Every table that is open right now, so staff can collect payment and close a table at any time, whether or not the guest pressed
  * Request Bill. Compact cards in a grid (not one tall row per table), scrolls inside itself when many tables are open, and can be
@@ -71,7 +75,8 @@ export function OpenTablesPanel() {
       return false;
     }
   });
-  const query = useQuery({ queryKey: ['open-table-sessions'], queryFn: tableBillsApi.listOpen, refetchInterval: 5000 });
+  const businessId = useWorkspaceStore((s) => s.currentWorkspace?.id);
+  const query = useQuery({ ...openTablesQuery(businessId), refetchInterval: 5000 });
   const sessions = query.data ?? [];
   const readyCount = sessions.filter((session) => session.canSettleAndClose && session.blockers.length === 0).length;
 

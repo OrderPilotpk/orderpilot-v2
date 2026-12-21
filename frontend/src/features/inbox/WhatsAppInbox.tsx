@@ -232,10 +232,12 @@ export function WhatsAppInbox() {
     clearChat,
     bulkDeleteMessages,
   } = useInbox({
-    polling: true,
+    // The first page of "All" is the very query the sidebar and alert center already poll every 5 s (same page size, 50): the
+    // inbox reads it without a second interval. Any other filter, page or search is its own list and polls itself.
+    polling: !(currentFilter === 'all' && currentPage === 1 && !debouncedSearch.trim()),
     filter: currentFilter,
     page: currentPage,
-    perPage: 20,
+    perPage: 50,
     search: debouncedSearch,
   });
 

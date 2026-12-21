@@ -299,7 +299,8 @@ describe('alerts say which table a dine-in order is for', () => {
       mount();
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
-      expect(alertData.ordersOptions.at(-1)).toMatchObject({ pollingInterval: 5000, pollInBackground: true });
+      // The one owner of the shared orders poll: every 3 s on screen, every 5 s in a background tab (no slower than before).
+      expect(alertData.ordersOptions.at(-1)).toMatchObject({ limit: 100, pollingInterval: 3000, backgroundPollingInterval: 5000, pollInBackground: true });
       expect(alertData.inboxOptions.at(-1)).toMatchObject({ polling: true, pollInBackground: true });
     });
 

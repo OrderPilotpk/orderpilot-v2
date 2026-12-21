@@ -19,7 +19,8 @@ export function NotificationsModal() {
     clearAll,
   } = useNotificationStore();
   const { openOrderDetail } = useUIStore();
-  const { orders } = useOrders({ limit: 20 });
+  // Reads the shared orders list polled by the alert center (no second poll); only used to find the clicked order.
+  const { orders } = useOrders({ pollingInterval: false });
   const { resetFilter } = useDateFilterStore();
 
   const [activeTab, setActiveTab] = useState<'all' | 'unread'>('all');
