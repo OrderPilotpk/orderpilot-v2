@@ -72,7 +72,7 @@ class StorefrontPublicRateLimitTest extends TestCase
 
         Log::shouldHaveReceived('warning')->withArgs(function ($message, $context) use ($business) {
             return $message === 'storefront.rate_limited'
-                && $context['business_id'] === $business->id
+                && $context['restaurant_slug'] === $business->slug
                 && $context['limiter'] === 'storefront-order'
                 && ! in_array(self::IP, $context, true);
         })->once();

@@ -144,14 +144,15 @@ class AppServiceProvider extends ServiceProvider
         // Public storefront menu reads, delivery quotes and order submission. Customers on one mobile network (CGNAT) or one
         // restaurant wifi share an address, and unnamed `throttle:N,1` limits share ONE counter per address, so menu browsing used
         // up the order budget and real orders were refused. Each of these has its own counter, per restaurant AND address, so one
-        // restaurant's traffic never uses another's budget. A refusal is logged with the restaurant id only (no personal data).
+        // restaurant's traffic never uses another's budget. A refusal is logged with the restaurant slug only (no personal data, no database lookup).
         $storefrontKey = static fn (\Illuminate\Http\Request $request, string $scope): string => $scope.':'
             .sha1(strtolower((string) $request->route('slug'))).'|'.$request->ip();
         $storefrontRefusal = static fn (string $scope): \Closure => static function (\Illuminate\Http\Request $request, array $headers) use ($scope) {
             $slug = strtolower((string) $request->route('slug'));
             \Illuminate\Support\Facades\Log::warning('storefront.rate_limited', [
                 'limiter' => $scope,
-                'business_id' => $slug !== '' ? \App\Models\Business::where('slug', $slug)->value('id') : null,
+                // The slug, not a database lookup: a flood of refused requests must not cost a query each.
+                'restaurant_slug' => $slug !== '' ? $slug : null,
                 'route' => $request->route()?->uri(),
             ]);
 
