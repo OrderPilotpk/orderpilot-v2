@@ -9,7 +9,7 @@ import { ApiError } from '../../../api/http';
 import { useAccessStatus } from '../../../hooks/useAccessStatus';
 import { formatInZone } from '../../../lib/billingDisplay';
 import { formatPrice } from '../../superadmin/finance/plans/planLogic';
-import { subscriptionBillingApi, type OwnerPaygTerms, type RecommendedPlan } from './subscriptionBillingApi';
+import { subscriptionBillingApi, type OwnerModelTransitionState, type OwnerPaygTerms, type RecommendedPlan } from './subscriptionBillingApi';
 
 function newKey(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `mt_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
@@ -31,6 +31,19 @@ const TERMS_CHANGED = new Set(['PAYG_TERMS_CHANGED', 'PRICING_TERMS_CHANGED', 'S
  * Orders, wallet, commissions and billing history are kept either way. Shown only while the server says it is available (or one is
  * already pending). Owner only (the parent decides).
  */
+/** The first-invoice sentence of the PAYG -> monthly consent, from the dates Laravel reports (QA-BILL-13: never "nothing is charged"). */
+function firstInvoiceText(fi: OwnerModelTransitionState['first_invoice'], price: string, timezone: string): string {
+  if (fi?.due_now) {
+    const graceEnd = formatInZone(fi.grace_ends_at, timezone);
+    return graceEnd
+      ? `Your first invoice of ${price} is issued now. Please pay it by ${graceEnd}; if it is not paid by then, new orders and the AI assistant stop until it is.`
+      : `Your first invoice of ${price} is issued now and is due straight away.`;
+  }
+  const due = formatInZone(fi?.due_at ?? null, timezone);
+  if (due) return `Your free trial continues. Your first invoice of ${price} is due on ${due}.`;
+  return `You will receive an invoice of ${price} for your first month on your billing page, and you pay it there.`;
+}
+
 export function ModelTransitionCard({ workspaceId, timezone }: { workspaceId: string | null; timezone: string }) {
   const queryClient = useQueryClient();
   const { refresh: refreshAccess } = useAccessStatus();
@@ -159,7 +172,7 @@ export function ModelTransitionCard({ workspaceId, timezone }: { workspaceId: st
             <>
               <DialogHeader>
                 <DialogTitle>Move to {chosen.name}?</DialogTitle>
-                <DialogDescription>Your monthly plan starts now and pay-as-you-go ends. Nothing is charged by this window: if you are still in your free trial it continues, and any invoice is shown to you before you pay it.</DialogDescription>
+                <DialogDescription data-testid="model-transition-first-invoice">Your monthly plan starts now and pay-as-you-go ends. {firstInvoiceText(data.first_invoice, formatPrice(chosen.price.amount_minor), timezone)}</DialogDescription>
               </DialogHeader>
               <div className="rounded-xl border border-line bg-counter p-3 text-sm text-ink" data-testid="model-transition-terms">
                 <p className="font-medium">You are accepting</p>
@@ -168,7 +181,7 @@ export function ModelTransitionCard({ workspaceId, timezone }: { workspaceId: st
               </div>
               <label className="flex items-start gap-2 text-sm text-ink">
                 <input type="checkbox" className="mt-1 h-4 w-4" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-testid="model-transition-consent" />
-                <span>I agree to move to {chosen.name} at {formatPrice(chosen.price.amount_minor)} per month, starting now.</span>
+                <span>I agree to move to {chosen.name} at {formatPrice(chosen.price.amount_minor)} per month, starting now, and to pay the first invoice when it is due.</span>
               </label>
             </>
           ) : (

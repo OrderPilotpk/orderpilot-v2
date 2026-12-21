@@ -668,3 +668,86 @@ describe('owner billing-model transition: pay-as-you-go to a monthly plan', () =
     await waitFor(() => expect(api.getModelTransition.mock.calls.length).toBeGreaterThan(1));
   });
 });
+
+describe('compact billing page: one truthful summary (QA-BILL-4, 13, 14)', () => {
+  it('puts the invoice to pay and one Pay button with its amount in the summary card', async () => {
+    load(overview({ flags: { invoice_open: true, payment_pending: false, cancel_at_period_end: false, in_grace: false, access_inactive: false } }), [invoice()]);
+    mount();
+    const card = await screen.findByTestId('subscription-status-card');
+    expect(within(card).getByTestId('open-invoice-amount').textContent).toBe('Rs. 15,000.00');
+    expect((await within(card).findByTestId('pay-invoice')).textContent).toBe('Pay Rs. 15,000.00');
+    expect(screen.getAllByTestId('pay-invoice')).toHaveLength(1);
+  });
+
+  it('shows one deadline while overdue: the pay-by date, never "Paid until"', async () => {
+    load(overview({ state: 'grace', grace_ends_at: '2026-12-24T19:00:00+00:00' }), [invoice()]);
+    mount();
+    expect((await screen.findByTestId('grace-ends')).textContent).toMatch(/^25 Dec 2026, 12:00 am/);
+    expect(screen.queryByTestId('covered-until')).toBeNull();
+    expect(screen.getByTestId('subscription-status-card').textContent).not.toMatch(/Paid until/);
+  });
+
+  it('never says "Paid until" for a period that was never paid (a carried-over trial)', async () => {
+    load(overview({ paid_until: null }));
+    mount();
+    const card = await screen.findByTestId('subscription-status-card');
+    expect(card.textContent).not.toMatch(/paid until/i);
+    expect(card.textContent).toMatch(/Active until/);
+    expect(card.textContent).toMatch(/active until 1 Jan 2027/);
+  });
+
+  it('says "Paid until" from paid_until when the server reports a paid period', async () => {
+    load(overview({ paid_until: '2026-12-31T19:00:00+00:00' }));
+    mount();
+    expect((await screen.findByTestId('covered-until')).textContent).toMatch(/^1 Jan 2027, 12:00 am/);
+    expect(screen.getByTestId('subscription-status-card').textContent).toMatch(/Paid until/);
+  });
+
+  it('does not call the features of a stopped plan "not in your plan"', async () => {
+    useWorkspaceStore.setState((st: any) => ({ currentWorkspace: { ...st.currentWorkspace, features: { ai_bot: false, analytics: false }, entitlements: { ai_bot: false, analytics: false } } }));
+    load(overview({ state: 'expired' }));
+    mount();
+    expect(await screen.findByTestId('plan-features-stopped')).toBeTruthy();
+    expect(screen.getByTestId('plan-features-card').textContent).not.toMatch(/not in your plan/);
+  });
+
+  it('shows a wallet balance kept from pay-as-you-go, and nothing when there is none', async () => {
+    load(overview());
+    wallet.getOverview.mockResolvedValue({ wallet: { currency: 'PKR', balance_minor: 500000, reserved_minor: 0, available_minor: 500000 } } as any);
+    mount();
+    expect((await screen.findByTestId('kept-wallet-balance')).textContent).toMatch(/Rs\. 5,000\.00 from pay-as-you-go/);
+    cleanup();
+    wallet.getOverview.mockResolvedValue({ wallet: { currency: 'PKR', balance_minor: 0, reserved_minor: 0, available_minor: 0 } } as any);
+    mount();
+    await screen.findByTestId('subscription-status-card');
+    await waitFor(() => expect(wallet.getOverview).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('kept-wallet-balance')).toBeNull();
+  });
+
+  it('keeps features, AI use, cancel, switch and e-mail language under one "Plan details and settings" section', async () => {
+    load(overview());
+    mount();
+    const details = await screen.findByTestId('plan-details');
+    expect(details.tagName).toBe('DETAILS');
+    expect(details.textContent).toMatch(/Plan details and settings/);
+  });
+});
+
+describe('PAYG to monthly consent states the first invoice (QA-BILL-13)', () => {
+  const growth: any = { slug: 'growth', name: 'Growth', description: null, plan_id: 'p1', plan_version_id: 'v1', is_current: false, price: { amount_minor: 1500000, currency: 'PKR', interval: 'month' }, features: [] };
+  const state = { current_model: 'payg', to_model: 'monthly_subscription' as const, payg_terms_version: 'tv1', payg_terms: null, plans: [growth], pricing_terms_version: 'mp-1', enabled: true, effective_at: null, readiness: { eligible: true, blockers: [], advisories: [] }, pending: null };
+  beforeEach(() => { open('owner', 'prepaid'); });
+
+  it.each([
+    [{ due_at: '2026-12-21T07:00:00+00:00', due_now: true, grace_ends_at: '2026-12-24T07:00:00+00:00' }, /first invoice of Rs\. 15,000 is issued now\. Please pay it by 24 Dec 2026/],
+    [{ due_at: '2026-12-30T19:00:00+00:00', due_now: false, grace_ends_at: null }, /free trial continues\. Your first invoice of Rs\. 15,000 is due on 31 Dec 2026/],
+    [undefined, /invoice of Rs\. 15,000 for your first month/],
+  ])('first_invoice %j', async (fi, text) => {
+    api.getModelTransition.mockResolvedValue({ ...state, first_invoice: fi } as any);
+    mount(<BillingModeSwitch />);
+    await userEvent.click(await screen.findByTestId('model-transition-choose-growth'));
+    const copy = (await screen.findByTestId('model-transition-first-invoice')).textContent ?? '';
+    expect(copy).toMatch(text);
+    expect(screen.getByTestId('model-transition-dialog').textContent).not.toMatch(/Nothing is charged/);
+  });
+});

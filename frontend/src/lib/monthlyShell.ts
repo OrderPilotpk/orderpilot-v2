@@ -50,6 +50,8 @@ export function monthlyBannerView(sub: OwnerSubscription | null | undefined, tim
   if (!sub) return null;
   const covered = dayInZone(sub.covered_until, timezone);
   const graceEnd = dayInZone(sub.grace_ends_at, timezone);
+  // "Paid until" only for a paid period; an older server without paid_until keeps the covered date (QA-BILL-13).
+  const paid = sub.paid_until === undefined ? covered : dayInZone(sub.paid_until, timezone);
   const trialEnd = dayInZone(sub.trial_ends_at ?? sub.covered_until, timezone);
   switch (sub.state) {
     case 'trialing':
@@ -72,7 +74,7 @@ export function monthlyBannerView(sub: OwnerSubscription | null | undefined, tim
       if (sub.flags.invoice_open) {
         return {
           key: 'renewal_due', tone: 'info',
-          headline: covered ? `Your renewal invoice is ready. Your plan is paid until ${covered}.` : 'Your renewal invoice is ready.',
+          headline: paid ? `Your renewal invoice is ready. Your plan is paid until ${paid}.` : 'Your renewal invoice is ready.',
           detail: sub.flags.payment_pending
             ? 'Your payment was submitted and is waiting to be verified. Your plan does not extend until it is.'
             : 'Pay it before your plan ends so new orders and the AI assistant keep working.',
@@ -128,7 +130,10 @@ export function monthlyChipView(sub: OwnerSubscription | null | undefined, timez
         const end = dayInZone(sub.cancel_effective_at ?? sub.covered_until, timezone);
         return { text: end ? `Ends ${end}` : 'Ending', label: `${end ? `Ends ${end}` : 'Ending'}. The subscription will not renew. Open billing.`, tone: 'warning' };
       }
-      return covered ? { text: `Paid until ${covered}`, label: `Paid until ${covered}. Open billing.`, tone: 'info' } : { text: 'Active', label: 'Plan active. Open billing.', tone: 'info' };
+      // "Paid until" only for a period that was paid; an older server without paid_until keeps the covered date (QA-BILL-13).
+      const paid = sub.paid_until === undefined ? covered : dayInZone(sub.paid_until, timezone);
+      if (paid) return { text: `Paid until ${paid}`, label: `Paid until ${paid}. Open billing.`, tone: 'info' };
+      return covered ? { text: `Active until ${covered}`, label: `Active until ${covered}. Open billing.`, tone: 'info' } : { text: 'Active', label: 'Plan active. Open billing.', tone: 'info' };
     }
     case 'grace': {
       const end = dayInZone(sub.grace_ends_at, timezone);

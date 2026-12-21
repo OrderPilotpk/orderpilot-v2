@@ -13,6 +13,8 @@ export interface OwnerSubscription {
   started_at: string | null;
   trial_ends_at: string | null;
   covered_until: string | null;
+  /** End of the latest paid or complimentary period; null when nothing was ever paid (a trial is not paid). Absent on an older server. */
+  paid_until?: string | null;
   grace_ends_at: string | null;
   cancel_at_period_end: boolean;
   cancel_effective_at: string | null;
@@ -127,6 +129,8 @@ export interface OwnerModelTransitionState {
   effective_at: string | null;
   readiness: { eligible: boolean; blockers: ModelTransitionNote[]; advisories: ModelTransitionNote[] } | null;
   pending: OwnerModelTransition | null;
+  /** PAYG -> monthly: when the first invoice falls due (now, or at the end of a running trial) and the grace end. Absent on an older server. */
+  first_invoice?: { due_at: string | null; due_now: boolean; grace_ends_at: string | null } | null;
 }
 
 export const subscriptionBillingApi = {

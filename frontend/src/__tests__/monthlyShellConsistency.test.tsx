@@ -289,3 +289,11 @@ describe('AI usage indicator', () => {
     expect(aiUsageSummary(null, TZ)).toBeNull();
   });
 });
+
+describe('top-bar chip never says "Paid until" for an unpaid period (QA-BILL-13)', () => {
+  it('uses paid_until when the server sends it, and "Active until" when nothing was paid', () => {
+    const base = { id: 's', state: 'active', started_at: null, trial_ends_at: null, covered_until: '2027-01-09T19:00:00+00:00', grace_ends_at: null, cancel_at_period_end: false, cancel_effective_at: null, plan: null, covering_period: null, scheduled_change: null, flags: { invoice_open: false, payment_pending: false, cancel_at_period_end: false, in_grace: false, access_inactive: false } } as any;
+    expect(monthlyChipView({ ...base, paid_until: null }, 'Asia/Karachi')!.text).toBe('Active until 10 Jan 2027');
+    expect(monthlyChipView({ ...base, paid_until: '2027-01-09T19:00:00+00:00' }, 'Asia/Karachi')!.text).toBe('Paid until 10 Jan 2027');
+  });
+});
