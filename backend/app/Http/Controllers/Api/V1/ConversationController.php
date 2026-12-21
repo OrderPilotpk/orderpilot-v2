@@ -32,9 +32,10 @@ class ConversationController extends Controller
         $customerId = $request->input('customer_id');
         $phone = $request->input('phone');
 
-        // If explicitly requested without pagination parameters, return collection of summaries
+        // Without pagination parameters: the legacy full list (with messages), bounded by the same 50 maximum as a page, newest
+        // first by the filter's ordering. It used to return every conversation (2 MB, 1 s on a busy restaurant).
         if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search') && ! $request->has('customer_id') && ! $request->has('phone')) {
-            $conversations = $this->conversationService->getConversations($filter);
+            $conversations = $this->conversationService->getConversations($filter, 50);
             $formatted = $conversations->map(fn (Conversation $c) => $this->conversationService->formatForFrontend($c));
 
             return ApiResponse::success($formatted);

@@ -23,7 +23,7 @@ use App\Support\PhoneNormalizer;
 
 class ConversationService
 {
-    public function getConversations(string $filter = 'all'): Collection
+    public function getConversations(string $filter = 'all', ?int $limit = null): Collection
     {
         $business = CurrentBusinessResolver::get();
 
@@ -33,7 +33,7 @@ class ConversationService
         $this->applyConversationFilter($query, $filter);
         $this->applyConversationOrdering($query, $filter);
 
-        return $query->get();
+        return $query->when($limit !== null, fn ($q) => $q->limit($limit))->get();
     }
 
     public function getConversationSummaries(
