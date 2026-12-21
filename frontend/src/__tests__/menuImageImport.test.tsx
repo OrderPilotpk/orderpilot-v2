@@ -4,11 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 
-import { MenuImageImportDialog, liveLine } from '../features/catalog/MenuImageImportDialog';
+import { MenuImageImportDialog, enrichLine, liveLine } from '../features/catalog/MenuImageImportDialog';
 import { menuImageImportApi, type MenuImageImportItem, type MenuImageImportRun } from '../api/menuImageImport.api';
 import { catalogApi } from '../api/catalog.api';
 import { useWorkspaceStore } from '../store/workspace.store';
-import { toReviewRows, rowIssues, toBulkItems, idempotencyKeyFor } from '../features/catalog/imageImport/reviewRows';
+import { toReviewRows, rowIssues, toBulkItems, idempotencyKeyFor, addOnState } from '../features/catalog/imageImport/reviewRows';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../api/menuImageImport.api', async (orig) => ({
@@ -268,5 +268,154 @@ describe('plan lock', () => {
     expect(screen.getByTestId('menu-image-import-locked')).toBeTruthy();
     expect(screen.queryByTestId('menu-image-input')).toBeNull();
     expect(menuImageImportApi.start).not.toHaveBeenCalled();
+  });
+});
+
+// ---- Phase 2: details for the assistant -----------------------------------------------------------------------------------------------
+
+const DETAILS = {
+  description: 'Rice layered with spiced chicken.',
+  aliases: ['biryani', 'chicken biryani rice', 'biryaani'],
+  ingredients: ['rice', 'chicken', 'yogurt'],
+  spice_level: 'medium',
+  dietary_type: 'non_vegetarian',
+  serving_size: '1 person',
+  prep_time_minutes: 25,
+  add_ons: [{ name: 'Raita', row: 'r6', side: true }, { name: 'Salad' }, { name: 'Sweet Lassi', item_id: 'm9', price: 180 }],
+};
+const D_ITEMS: MenuImageImportItem[] = [
+  { id: 'r5', category: 'Rice', name: 'Chicken Biryani', description: '', price: 450, variants: [], confidence: 'high', note: '', details: DETAILS },
+  { id: 'r6', category: 'Sides', name: 'Raita', description: '', price: 80, variants: [], confidence: 'high', note: '', details: null },
+];
+
+describe('details for the assistant', () => {
+  it('shows the second stage with real progress, marks rows as their details arrive, then opens the review', async () => {
+    const half = [{ ...D_ITEMS[0] }, { ...D_ITEMS[1] }];
+    (menuImageImportApi.start as any).mockResolvedValue({ run: run('reading', []), reused: false });
+    (menuImageImportApi.get as any)
+      .mockResolvedValueOnce(run('enriching', [{ ...D_ITEMS[0], details: null }, D_ITEMS[1]], { enrich_total: 2, enriched_count: 0 }))
+      .mockResolvedValueOnce(run('enriching', half, { enrich_total: 2, enriched_count: 1 }))
+      .mockResolvedValue(run('done', half, { enrich_total: 2, enriched_count: 1, enrich_error_code: 'enrich_partial', enrich_message: 'Details could not be added to every item; you can add the rest later.' }));
+    renderDialog();
+    await pickAndRead();
+
+    expect((await screen.findByTestId('menu-import-enrich-live', {}, { timeout: 3000 })).textContent).toContain('Adding details for the assistant… 0 of 2');
+    expect(screen.getByTestId('menu-import-live').textContent).toBe('Found 2 items in 2 categories');
+    expect(screen.queryByTestId('menu-import-scan')).toBeNull();
+    expect(screen.queryByTestId('details-added-r5')).toBeNull();
+
+    await waitFor(() => expect(screen.getByTestId('menu-import-enrich-live').textContent).toContain('1 of 2'), { timeout: 3000 });
+    expect(screen.getByTestId('details-added-r5').textContent).toContain('Details added');
+    expect(screen.queryByTestId('details-added-r6')).toBeNull();
+
+    await screen.findByTestId('menu-review-summary', {}, { timeout: 3000 });
+    expect(screen.getByText('Details could not be added to every item; you can add the rest later.')).toBeTruthy();
+    expect(menuImageImportApi.get).toHaveBeenCalledTimes(3);
+  }, 12_000);
+
+  async function openReview() {
+    (menuImageImportApi.start as any).mockResolvedValue({ run: run('done', D_ITEMS, { enrich_total: 2, enriched_count: 1 }), reused: true });
+    (catalogApi.bulkImportItems as any).mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
+    renderDialog();
+    await pickAndRead();
+    await screen.findByTestId('menu-review-summary');
+  }
+
+  it('edits every detail with the form options, and says the ingredients are a guess', async () => {
+    await openReview();
+    expect(screen.getByText(/AI suggested, please check/)).toBeTruthy();
+    expect(within(screen.getByTestId('review-row-r6')).queryByRole('button', { name: /Details for the assistant/ })).toBeNull();
+
+    fireEvent.click(within(screen.getByTestId('review-row-r5')).getByRole('button', { name: /Details for the assistant/ }));
+    const editor = screen.getByTestId('details-editor-r5');
+    expect((within(editor).getByLabelText('Other names customers use') as HTMLInputElement).value).toBe('biryani, chicken biryani rice, biryaani');
+    expect(within(editor).getByText(/Typical ingredients, guessed by AI/)).toBeTruthy();
+    const spice = within(editor).getByLabelText('Spice') as HTMLSelectElement;
+    expect(spice.value).toBe('medium');
+    expect(Array.from(spice.options).map((o) => o.value)).toEqual(['', 'none', 'mild', 'medium', 'hot']);
+    const diet = within(editor).getByLabelText('Dietary type') as HTMLSelectElement;
+    expect(Array.from(diet.options).map((o) => o.value)).toEqual(['', 'halal', 'vegetarian', 'non_vegetarian', 'vegan', 'other']);
+
+    fireEvent.change(within(editor).getByLabelText('Other names customers use'), { target: { value: 'biryani, biryani , briyani' } });
+    fireEvent.change(within(editor).getByLabelText('Ingredients'), { target: { value: 'basmati rice, chicken' } });
+    fireEvent.change(spice, { target: { value: 'hot' } });
+    fireEvent.change(diet, { target: { value: 'halal' } });
+    fireEvent.change(within(editor).getByLabelText('Serves'), { target: { value: '2 people' } });
+    fireEvent.change(within(editor).getByLabelText('Prep time (minutes)'), { target: { value: '30' } });
+    fireEvent.change(within(editor).getByLabelText('Description'), { target: { value: 'Chicken biryani.' } });
+
+    fireEvent.click(screen.getByTestId('menu-review-add'));
+    await screen.findByTestId('menu-import-done');
+    const [items] = (catalogApi.bulkImportItems as any).mock.calls[0];
+    expect(items[0]).toMatchObject({
+      name: 'Chicken Biryani', description: 'Chicken biryani.', aliases: ['biryani', 'briyani'], ingredients: ['basmati rice', 'chicken'],
+      spice_level: 'hot', dietary_type: 'halal', serving_size: '2 people', prep_time_minutes: 30,
+    });
+  });
+
+  it('keeps an add-on without a price out until the owner enters one; linked ones use the real price', async () => {
+    await openReview();
+    fireEvent.click(within(screen.getByTestId('review-row-r5')).getByRole('button', { name: /Details for the assistant/ }));
+    const salad = screen.getByTestId('addon-r5-a2');
+    expect((within(salad).getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+    expect(salad.getAttribute('data-included')).toBe('false');
+    expect(within(screen.getByTestId('addon-r5-a3')).getByText(/on your menu/)).toBeTruthy();
+    expect(within(screen.getByTestId('addon-r5-a1')).getByText(/from this import/)).toBeTruthy();
+
+    // Ticked but unpriced: still out, and says why.
+    fireEvent.click(within(salad).getByRole('checkbox'));
+    expect(salad.getAttribute('data-included')).toBe('false');
+    expect(within(salad).getByText('Add a price to include it.')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('menu-review-add'));
+    await screen.findByTestId('menu-import-done');
+    let [items] = (catalogApi.bulkImportItems as any).mock.calls[0];
+    expect(items[0].add_ons).toEqual([{ name: 'Raita', price: 80, link: true }, { addon_item_id: 'm9', name: 'Sweet Lassi', price: 180 }]);
+    expect(items[1]).toMatchObject({ name: 'Raita', is_addon: true });
+
+    cleanup();
+    vi.clearAllMocks();
+    await openReview();
+    fireEvent.click(within(screen.getByTestId('review-row-r5')).getByRole('button', { name: /Details for the assistant/ }));
+    fireEvent.change(within(screen.getByTestId('addon-r5-a2')).getByLabelText('Salad price'), { target: { value: '120' } });
+    expect(screen.getByTestId('addon-r5-a2').getAttribute('data-included')).toBe('true');
+    fireEvent.click(screen.getByTestId('menu-review-add'));
+    await screen.findByTestId('menu-import-done');
+    [items] = (catalogApi.bulkImportItems as any).mock.calls[0];
+    expect(items[0].add_ons).toContainEqual({ name: 'Salad', price: 120 });
+  });
+
+  it('sends no AI details when "Include AI details" is off', async () => {
+    await openReview();
+    fireEvent.click(screen.getByTestId('menu-import-include-ai'));
+    expect(within(screen.getByTestId('review-row-r5')).queryByRole('button', { name: /Details for the assistant/ })).toBeNull();
+
+    fireEvent.click(screen.getByTestId('menu-review-add'));
+    await screen.findByTestId('menu-import-done');
+    const [items] = (catalogApi.bulkImportItems as any).mock.calls[0];
+    expect(items[0]).toMatchObject({ description: '', aliases: [], ingredients: [], aiDetails: { aliases: [], ingredients: [], addOns: [] } });
+    for (const key of ['spice_level', 'dietary_type', 'serving_size', 'prep_time_minutes', 'add_ons', 'is_addon']) {
+      expect(items[0]).not.toHaveProperty(key);
+      expect(items[1]).not.toHaveProperty(key);
+    }
+  });
+
+  it('payload shape: an add-on to a deleted or unpriced row needs its own price; the wording of the stage', () => {
+    const rows = toReviewRows(D_ITEMS, []);
+    const raita = rows[0].details!.addOns[0];
+    expect(addOnState(raita, [rows[0], { ...rows[1], price: '' }])).toMatchObject({ included: false, reason: 'row_needs_price' });
+    expect(addOnState(raita, [rows[0]])).toMatchObject({ included: false, reason: 'needs_price' });
+    expect(addOnState({ ...raita, price: '75' }, [rows[0]])).toMatchObject({ included: true, payload: { name: 'Raita', price: 75 } });
+
+    const [biryani] = toBulkItems(rows, true);
+    expect(Object.keys(biryani).sort()).toEqual(
+      ['add_ons', 'aiDetails', 'aliases', 'categoryId', 'categoryName', 'description', 'dietary_type', 'ingredients', 'isAvailable', 'name', 'prep_time_minutes', 'price', 'serving_size', 'spice_level', 'variants'].sort(),
+    );
+    expect(biryani.description).toBe('Rice layered with spiced chicken.');
+    expect(biryani.aiDetails.addOns).toEqual(biryani.add_ons);
+
+    expect(enrichLine(run('enriching', D_ITEMS, { enrich_total: 42, enriched_count: 18 }))).toBe('Adding details for the assistant… 18 of 42');
+    expect(enrichLine(run('done', D_ITEMS))).toBeNull();
+    expect(liveLine(run('enriching', D_ITEMS), false)).toBe('Found 2 items in 2 categories');
   });
 });

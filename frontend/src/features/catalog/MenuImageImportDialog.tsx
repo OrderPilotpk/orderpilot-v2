@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, ImagePlus, Loader2, Lock, Trash2, X } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, ChevronDown, ImagePlus, Loader2, Lock, Trash2, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
+import { Switch } from '../../components/ui/switch';
 import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { useFeatureAvailable } from '../../hooks/useFeatureLock';
 import { useCatalog } from '../../hooks/useCatalog';
@@ -12,7 +13,8 @@ import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.st
 import { isMonthlyAccess } from '../../lib/monthlyShell';
 import { cn, formatPKR } from '../../lib/utils';
 import { ACCEPTED_TYPES, downscaleImage } from './imageImport/downscaleImage';
-import { blocksAdding, idempotencyKeyFor, rowIssues, toBulkItems, toReviewRows, type ReviewRow } from './imageImport/reviewRows';
+import { blocksAdding, idempotencyKeyFor, rowIssues, toBulkItems, toReviewRows, type ReviewDetails, type ReviewRow } from './imageImport/reviewRows';
+import { DetailsEditor } from './imageImport/DetailsEditor';
 
 const MAX_IMAGES = 5;
 const POLL_MS = 1000;
@@ -48,8 +50,15 @@ export function liveLine(run: MenuImageImportRun | undefined, uploading: boolean
       ? `Reading your menu… found ${plural(run.categories_count, 'category', 'categories')}, ${plural(run.items_count, 'item', 'items')}`
       : 'Reading your menu…';
   }
-  if (run.status === 'done') return `Found ${plural(run.items_count, 'item', 'items')} in ${plural(run.categories_count, 'category', 'categories')}`;
+  if (run.status === 'done' || run.status === 'enriching') return `Found ${plural(run.items_count, 'item', 'items')} in ${plural(run.categories_count, 'category', 'categories')}`;
   return run.message || "We couldn't read this menu.";
+}
+
+/** The second stage: real progress from the run (items with details so far, of those sent to the AI). */
+export function enrichLine(run: MenuImageImportRun | undefined): string | null {
+  if (!run || run.status !== 'enriching') return null;
+  const total = run.enrich_total ?? 0;
+  return total > 0 ? `Adding details for the assistant… ${Math.min(run.enriched_count ?? 0, total)} of ${total}` : 'Adding details for the assistant…';
 }
 
 function groupByCategory(items: MenuImageImportItem[]): Array<[string, MenuImageImportItem[]]> {
@@ -85,6 +94,8 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState<{ added: number; skipped: number } | null>(null);
+  const [includeAi, setIncludeAi] = useState(true);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
@@ -162,6 +173,15 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
   };
 
   const updateRow = (key: string, patch: Partial<ReviewRow>) => setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const updateDetails = (key: string, patch: Partial<ReviewDetails>) =>
+    setRows((prev) => prev.map((r) => (r.key === key && r.details ? { ...r, details: { ...r.details, ...patch } } : r)));
+  const toggleExpanded = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const updateVariant = (key: string, index: number, price: string) =>
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, variants: r.variants.map((v, i) => (i === index ? { ...v, price } : v)) } : r)));
 
@@ -169,13 +189,14 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
   const blocked = selected.filter(blocksAdding);
   const duplicates = rows.filter((r) => r.existingCategory !== null).length;
   const toCheck = rows.filter((r) => rowIssues(r).length > 0).length;
+  const withDetails = rows.some((r) => r.details !== null);
 
   const addToMenu = async () => {
     if (!importId || selected.length === 0 || blocked.length > 0) return;
     setError(null);
     setAdding(true);
     try {
-      const items = toBulkItems(rows);
+      const items = toBulkItems(rows, includeAi);
       const created = await catalogApi.bulkImportItems(items as any, idempotencyKeyFor(importId, items));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['menu-items'] }),
@@ -196,6 +217,8 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
     setFirstRun(undefined);
     setRows([]);
     setError(null);
+    setExpanded(new Set());
+    setIncludeAi(true);
   };
 
   const close = () => {
@@ -209,6 +232,8 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
   // Polling that keeps failing (network, or the plan changed meanwhile) ends the wait with the server's message.
   const pollError = step === 'reading' && runQuery.isError ? (runQuery.error instanceof Error ? runQuery.error.message : "We couldn't check on your menu.") : null;
   const running = step === 'reading' && !pollError && (uploading || isImportRunning(run?.status));
+  const enriching = running && run?.status === 'enriching';
+  const scanning = running && !enriching;
   const failed = step === 'reading' && !uploading && (run?.status === 'failed' || pollError !== null);
   const grouped = useMemo(() => groupByCategory(run?.items ?? []), [run?.items]);
 
@@ -316,17 +341,24 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
                   {picked.map((p, i) => (
                     <li key={p.id} className="relative overflow-hidden rounded-lg border border-line bg-counter aspect-[3/4]">
                       {p.url && <img src={p.url} alt={`Menu photo ${i + 1}`} className={cn('h-full w-full object-cover', running && 'opacity-90')} />}
-                      {running && !reducedMotion && <span className="menu-import-scan" aria-hidden="true" data-testid="menu-import-scan" />}
+                      {scanning && !reducedMotion && <span className="menu-import-scan" aria-hidden="true" data-testid="menu-import-scan" />}
                     </li>
                   ))}
                 </ul>
 
                 <div className="min-w-0 space-y-3">
                   <p role="status" aria-live="polite" className={cn('flex items-center gap-2 text-sm font-medium', failed ? 'text-danger' : 'text-ink')} data-testid="menu-import-live">
-                    {running && <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-ink-muted" aria-hidden="true" />}
+                    {scanning && <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-ink-muted" aria-hidden="true" />}
+                    {enriching && <Check className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />}
                     {failed && <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />}
                     {pollError ?? liveLine(run, uploading)}
                   </p>
+                  {enriching && (
+                    <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm font-medium text-ink" data-testid="menu-import-enrich-live">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-ink-muted" aria-hidden="true" />
+                      {enrichLine(run)}
+                    </p>
+                  )}
 
                   {grouped.length > 0 && (
                     <div className="max-h-80 space-y-3 overflow-y-auto rounded-xl border border-line bg-paper p-3" data-testid="menu-import-found">
@@ -337,6 +369,11 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
                             {items.map((item) => (
                               <li key={item.id} className={cn('flex items-baseline justify-between gap-3 py-1.5 text-sm', !reducedMotion && 'menu-import-item-in')}>
                                 <span className="min-w-0 truncate text-ink">{item.name}</span>
+                                {item.details && (
+                                  <span className={cn('ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-ink-muted', !reducedMotion && 'menu-import-item-in')} data-testid={`details-added-${item.id}`}>
+                                    <Check className="h-3 w-3 text-accent" aria-hidden="true" /> Details added
+                                  </span>
+                                )}
                                 <span className="shrink-0 tabular-nums text-ink-muted">
                                   {item.variants.length > 0 ? item.variants.map((v) => `${v.name} ${v.price}`).join(' · ') : item.price !== null ? formatPKR(item.price) : 'No price'}
                                 </span>
@@ -361,11 +398,20 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
 
             {step === 'review' && (
               <div className="space-y-3">
-                {run?.message && (
-                  <p className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-ink">
+                {[run?.message, run?.enrich_message].filter(Boolean).map((notice) => (
+                  <p key={notice as string} className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning-soft p-3 text-sm text-ink" data-testid="menu-review-notice">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-                    {run.message}
+                    {notice}
                   </p>
+                ))}
+                {withDetails && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-counter px-3 py-2">
+                    <div className="min-w-0">
+                      <label htmlFor="menu-import-include-ai" className="text-sm font-medium text-ink">Include AI details</label>
+                      <p className="text-xs text-ink-muted">Other names, typical ingredients, spice, serving and prep time for the assistant. AI suggested, please check.</p>
+                    </div>
+                    <Switch id="menu-import-include-ai" checked={includeAi} onCheckedChange={setIncludeAi} data-testid="menu-import-include-ai" />
+                  </div>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <p className="text-ink-muted" data-testid="menu-review-summary">
@@ -398,8 +444,10 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
                         const issues = rowIssues(row);
                         const priceProblem = issues.includes('missing_price') || issues.includes('invalid_price') || issues.includes('zero_price');
                         const flagged = issues.length > 0;
+                        const open = includeAi && row.details !== null && expanded.has(row.key);
                         return (
-                          <tr key={row.key} data-testid={`review-row-${row.key}`} data-flagged={flagged ? 'true' : 'false'}
+                          <Fragment key={row.key}>
+                          <tr data-testid={`review-row-${row.key}`} data-flagged={flagged ? 'true' : 'false'}
                             className={cn('align-top', flagged && 'bg-warning-soft/40', !row.selected && 'text-ink-muted')}>
                             <td className={cn('px-3 py-2.5', flagged && 'border-l-2 border-warning')}>
                               <input type="checkbox" checked={row.selected} onChange={(e) => updateRow(row.key, { selected: e.target.checked })}
@@ -420,6 +468,13 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
                                 {issues.includes('unusual_price') && <span className="rounded-md border border-warning/30 bg-warning-soft px-1.5 py-0.5 text-warning">Unusual price</span>}
                                 {row.note && <span className="text-ink-muted">{row.note}</span>}
                               </div>
+                              {includeAi && row.details && (
+                                <button type="button" onClick={() => toggleExpanded(row.key)} aria-expanded={open} aria-controls={`details-${row.key}`} data-compact
+                                  className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-accent-strong hover:underline">
+                                  <ChevronDown className={cn('h-3.5 w-3.5 motion-safe:transition-transform', open && 'rotate-180')} aria-hidden="true" />
+                                  Details for the assistant
+                                </button>
+                              )}
                             </td>
                             <td className="hidden px-2 py-2 sm:table-cell">
                               <input value={row.category} onChange={(e) => updateRow(row.key, { category: e.target.value })} aria-label="Category" dir="auto"
@@ -450,6 +505,15 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
                               </button>
                             </td>
                           </tr>
+                          {open && (
+                            <tr id={`details-${row.key}`} className={cn(!row.selected && 'text-ink-muted')}>
+                              <td className="px-3 pb-3 pt-0" />
+                              <td colSpan={4} className="px-2 pb-3 pt-0">
+                                <DetailsEditor row={row} rows={rows} onChange={(patch) => updateDetails(row.key, patch)} />
+                              </td>
+                            </tr>
+                          )}
+                          </Fragment>
                         );
                       })}
                     </tbody>

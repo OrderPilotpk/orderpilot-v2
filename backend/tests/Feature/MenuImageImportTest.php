@@ -69,6 +69,13 @@ class MenuImageImportTest extends TestCase
         return $this->actingAs($user)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/restaurant/menu-image-imports/'.$id);
     }
 
+    /** The metered calls of one feature (the read, or the enrichment), in attempt order. */
+    private function calls(Business $business, string $feature)
+    {
+        return AiProviderCall::query()->where('business_id', $business->id)->orderBy('created_at')->orderBy('attempt_index')->get()
+            ->filter(fn (AiProviderCall $c) => ($c->raw_response_metadata['feature'] ?? null) === $feature)->values();
+    }
+
     private const LINES = [
         '{"c":"BBQ","n":"Chicken Tikka","d":"","p":450,"v":[{"n":"Half","p":450},{"n":"Full","p":850}],"k":"h","x":""}',
         '{"c":"BBQ","n":"Seekh Kabab","d":"4 pcs","p":600,"v":[],"k":"h","x":""}',
@@ -249,7 +256,7 @@ class MenuImageImportTest extends TestCase
         // Split mid-line to prove partial lines are joined.
         $this->bedrock->chunks = str_split($text, 37);
         $this->bedrock->onEvent = function () use (&$seen) {
-            usleep(20_000);
+            usleep(120_000);   // longer than the 100 ms write interval, so the throttled writes happen on any machine speed
             $seen[] = (int) MenuImageImport::withoutGlobalScopes()->value('items_count');
         };
 
@@ -299,7 +306,7 @@ class MenuImageImportTest extends TestCase
 
         $this->assertCount(1, $this->bedrock->converseCalls);
         $this->assertSame('converse', MenuImageImport::withoutGlobalScopes()->find($id)->read_mode);
-        $calls = AiProviderCall::query()->where('business_id', $business->id)->orderBy('attempt_index')->get();
+        $calls = $this->calls($business, 'menu_image_import');
         $this->assertSame([AiProviderCall::STATUS_FAILED, AiProviderCall::STATUS_SUCCESS], $calls->pluck('status')->all());
         $this->assertSame('AccessDeniedException', $calls[0]->provider_error_code);
     }
@@ -387,7 +394,7 @@ class MenuImageImportTest extends TestCase
 
         $this->upload($user, $business, [self::png()])->assertStatus(202);
 
-        $call = AiProviderCall::query()->where('business_id', $business->id)->sole();
+        $call = $this->calls($business, 'menu_image_import')->sole();
         $this->assertSame(AiProviderCall::STATUS_SUCCESS, $call->status);
         $this->assertSame('global.anthropic.claude-haiku-5-5', $call->requested_model);
         $this->assertSame(1600, $call->input_tokens);

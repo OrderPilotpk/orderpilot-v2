@@ -22,6 +22,7 @@ class RestaurantMenuController extends Controller
         'items.*.variants.*.price_override.max' => 'A variant price cannot be more than Rs. 10,000,000.',
         'items.*.variants.*.price.max' => 'A variant price cannot be more than Rs. 10,000,000.',
         'items.*.add_ons.*.price.max' => 'An add-on price cannot be more than Rs. 10,000,000.',
+        'items.*.add_ons.*.price.required_without' => 'Each add-on needs a price.',
     ];
 
     public function __construct(
@@ -333,9 +334,12 @@ class RestaurantMenuController extends Controller
             'items.*.add_ons' => 'nullable|array',
             'items.*.add_ons.*.id' => 'nullable|string',
             'items.*.add_ons.*.addon_item_id' => 'nullable|string',
-            'items.*.add_ons.*.name' => 'required_with:items.*.add_ons|string',
-            'items.*.add_ons.*.price' => 'nullable|numeric|min:0|max:10000000',
+            'items.*.add_ons.*.name' => 'required_with:items.*.add_ons|string|max:255',
+            // An add-on that is not an existing menu item needs the price the owner saw: none is ever saved at 0 by default.
+            'items.*.add_ons.*.price' => 'nullable|numeric|min:0|max:10000000|required_without:items.*.add_ons.*.addon_item_id',
             'items.*.add_ons.*.is_available' => 'nullable|boolean',
+            // Link to the menu item of this name, also one created by this same import (its real price is used).
+            'items.*.add_ons.*.link' => 'nullable|boolean',
             'items.*.aliases' => 'nullable|array',
             'items.*.aliases.*' => 'string|max:255',
             'items.*.ingredients' => 'nullable|array',

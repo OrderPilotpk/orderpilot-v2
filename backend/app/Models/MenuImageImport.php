@@ -15,14 +15,18 @@ class MenuImageImport extends Model
 
     public const STATUS_READING = 'reading';
 
+    /** The items are read; the AI is adding their "details for the assistant". The items no longer change, only their details. */
+    public const STATUS_ENRICHING = 'enriching';
+
     public const STATUS_DONE = 'done';
 
     public const STATUS_FAILED = 'failed';
 
-    public const RUNNING = [self::STATUS_QUEUED, self::STATUS_READING];
+    public const RUNNING = [self::STATUS_QUEUED, self::STATUS_READING, self::STATUS_ENRICHING];
 
     protected $fillable = [
         'business_id', 'created_by', 'status', 'items', 'items_count', 'categories_count', 'error_code',
+        'enrich_total', 'enriched_count', 'enrich_error_code',
         'images_key', 'image_hashes', 'image_paths', 'image_count', 'read_mode', 'started_at', 'finished_at',
     ];
 
@@ -35,6 +39,8 @@ class MenuImageImport extends Model
             'items_count' => 'integer',
             'categories_count' => 'integer',
             'image_count' => 'integer',
+            'enrich_total' => 'integer',
+            'enriched_count' => 'integer',
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
         ];

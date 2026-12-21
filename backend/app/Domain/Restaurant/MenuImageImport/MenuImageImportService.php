@@ -6,6 +6,7 @@ use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Jobs\ProcessMenuImageImport;
 use App\Models\Business;
 use App\Models\MenuImageImport;
+use App\Models\MenuItem;
 use App\Models\User;
 use App\Services\SensitiveDataRedactor;
 use App\Support\SafeUploadExtension;
@@ -23,6 +24,10 @@ use Throwable;
  *
  * Every query filters by business_id. Only the job writes items, and every write is conditional on the run still being in progress, so a
  * run marked failed (timeout) is never overwritten by a late job.
+ *
+ * The job has two phases: reading (the pictures, streamed item by item) and enriching (text-only calls that suggest each item's
+ * "details for the assistant"). Enriching can only add details: when it fails or runs out of time the run still ends done, with its
+ * items and a notice in enrich_error_code. It makes no new run, so it never counts against the daily limit.
  */
 class MenuImageImportService
 {
@@ -37,6 +42,8 @@ class MenuImageImportService
         'images_missing' => 'The uploaded pictures are no longer available. Please upload them again.',
         'partial_result' => 'Only part of the menu could be read. Check for missing items before adding them.',
         'item_limit' => 'This menu has more items than one import can read. The first ones are below; add the rest with a second photo.',
+        'enrich_failed' => 'Details could not be added; you can add them later.',
+        'enrich_partial' => 'Details could not be added to every item; you can add the rest later.',
     ];
 
     private const STORAGE_ROOT = 'menu-image-imports';
@@ -44,6 +51,7 @@ class MenuImageImportService
     public function __construct(
         private readonly MenuImageExtractor $extractor,
         private readonly BusinessAccessPolicy $access,
+        private readonly MenuItemEnricher $enricher,
     ) {}
 
     /**
@@ -69,7 +77,7 @@ class MenuImageImportService
                 ->where('business_id', $business->id)
                 ->where('images_key', $imagesKey)
                 ->where('created_at', '>=', now()->subHours(max(1, (int) Config::get('ai.menu_image_import.dedupe_hours', 24))))
-                ->where(fn ($q) => $q->whereIn('status', [MenuImageImport::STATUS_QUEUED, MenuImageImport::STATUS_READING, MenuImageImport::STATUS_DONE])
+                ->where(fn ($q) => $q->whereIn('status', [...MenuImageImport::RUNNING, MenuImageImport::STATUS_DONE])
                     ->orWhere(fn ($q) => $q->where('status', MenuImageImport::STATUS_FAILED)->where('error_code', 'no_menu_items')))
                 ->latest()
                 ->first();
@@ -126,6 +134,7 @@ class MenuImageImportService
     /** The queued job: reads the pictures with the AI and keeps the items as they arrive. */
     public function run(string $importId): void
     {
+        $jobStarted = microtime(true);
         $import = MenuImageImport::withoutGlobalScopes()->find($importId);
         if ($import === null || $import->status !== MenuImageImport::STATUS_QUEUED) {
             return;
@@ -173,6 +182,7 @@ class MenuImageImportService
         };
 
         $mode = null;
+        $plan = null;
         try {
             $images = $this->loadImages($import);
             if ($images === null) {
@@ -189,10 +199,10 @@ class MenuImageImportService
             $mode = $result['mode'];
 
             $notice = $parser->capped() ? 'item_limit' : (in_array($result['stop_reason'], ['max_tokens', 'model_context_window_exceeded'], true) ? 'partial_result' : null);
-            $this->finishWith($import, $parser, $notice, $mode);
+            $plan = $this->finishWith($import, $parser, $notice, $mode);
         } catch (MenuImageReadInterrupted) {
             $parser->finish();
-            $this->finishWith($import, $parser, 'partial_result', MenuImageExtractor::MODE_STREAM, 'ai_failed');
+            $plan = $this->finishWith($import, $parser, 'partial_result', MenuImageExtractor::MODE_STREAM, 'ai_failed');
         } catch (Throwable $e) {
             Log::error('Menu image import failed.', ['import_id' => $import->id, 'business_id' => $import->business_id, 'error' => class_basename($e), 'message' => SensitiveDataRedactor::redact(mb_substr($e->getMessage(), 0, 200))]);
             $this->close($import, MenuImageImport::STATUS_FAILED, [], 0, 'ai_failed', $mode);
@@ -203,13 +213,20 @@ class MenuImageImportService
         if ($parser->invalidCount() > 0) {
             Log::info('Menu image import: lines dropped by validation.', ['import_id' => $import->id, 'dropped' => $parser->invalidCount()]);
         }
+
+        if ($plan !== null) {
+            $this->enrich($import, $plan, $jobStarted);
+        }
     }
 
     /** The job itself failed (killed, timed out): the run fails and its pictures go. */
     public function markFailed(string $importId, string $code = 'ai_failed'): void
     {
         $import = MenuImageImport::withoutGlobalScopes()->find($importId);
-        if ($import !== null) {
+        if ($import !== null && $import->status === MenuImageImport::STATUS_ENRICHING) {
+            // The items were read: only their details are missing.
+            $this->finishEnrichment($import, null, null, $import->enriched_count > 0 ? 'enrich_partial' : 'enrich_failed');
+        } elseif ($import !== null) {
             $this->close($import, MenuImageImport::STATUS_FAILED, null, null, $code, null);
             $this->deleteImages($import);
         }
@@ -218,6 +235,11 @@ class MenuImageImportService
     /** A run still queued or reading after the stale window is marked failed (timeout). Returns the run as it is now. */
     public function expireIfStale(MenuImageImport $import): MenuImageImport
     {
+        if ($import->status === MenuImageImport::STATUS_ENRICHING && $import->created_at !== null && $import->created_at->lt($this->staleBefore())) {
+            $this->finishEnrichment($import, null, null, $import->enriched_count > 0 ? 'enrich_partial' : 'enrich_failed');
+
+            return $import->fresh() ?? $import;
+        }
         if ($import->isRunning() && $import->created_at !== null && $import->created_at->lt($this->staleBefore())) {
             $this->close($import, MenuImageImport::STATUS_FAILED, null, null, 'timeout', null);
             $this->deleteImages($import);
@@ -269,6 +291,7 @@ class MenuImageImportService
     public function present(MenuImageImport $import): array
     {
         $code = $import->error_code;
+        $enrichCode = $import->enrich_error_code;
 
         return [
             'id' => (string) $import->id,
@@ -279,26 +302,201 @@ class MenuImageImportService
             'image_count' => (int) $import->image_count,
             'error_code' => $code,
             'message' => $code !== null ? (self::MESSAGES[$code] ?? self::MESSAGES['ai_failed']) : null,
+            // Phase 2: how many of the items given to the AI have their details so far, and a notice when not all got them.
+            'enrich_total' => (int) $import->enrich_total,
+            'enriched_count' => (int) $import->enriched_count,
+            'enrich_error_code' => $enrichCode,
+            'enrich_message' => $enrichCode !== null ? (self::MESSAGES[$enrichCode] ?? self::MESSAGES['enrich_failed']) : null,
             'created_at' => $import->created_at?->toIso8601String(),
             'finished_at' => $import->finished_at?->toIso8601String(),
         ];
     }
 
-    private function finishWith(MenuImageImport $import, MenuItemLineParser $parser, ?string $notice, ?string $mode, string $emptyCode = 'no_menu_items'): void
+    /**
+     * Ends the read. With items to enrich the run moves to enriching and the plan for it is returned; otherwise the run ends here.
+     *
+     * @return array{items: list<array<string, mixed>>, candidates: list<int>, menu: \Illuminate\Support\Collection<int, MenuItem>}|null
+     */
+    private function finishWith(MenuImageImport $import, MenuItemLineParser $parser, ?string $notice, ?string $mode, string $emptyCode = 'no_menu_items'): ?array
     {
         $items = $parser->items();
         if ($items === []) {
             $this->close($import, MenuImageImport::STATUS_FAILED, [], 0, $emptyCode, $mode);
 
-            return;
+            return null;
         }
-        $this->close($import, MenuImageImport::STATUS_DONE, $items, $parser->categoriesCount(), $notice, $mode);
+        $plan = $this->enrichmentPlan($import, $this->withIds($items));
+        $this->close($import, $plan === null ? MenuImageImport::STATUS_DONE : MenuImageImport::STATUS_ENRICHING, $items, $parser->categoriesCount(), $notice, $mode,
+            $plan === null ? 0 : count($plan['candidates']));
+
+        return $plan;
+    }
+
+    /**
+     * Which items the AI is asked about: not those already on the menu (the bulk import never adds a second item of the same name, so
+     * their details would be paid for and thrown away), and not those that already have details.
+     *
+     * @param  list<array<string, mixed>>  $items
+     * @return array{items: list<array<string, mixed>>, candidates: list<int>, menu: \Illuminate\Support\Collection<int, MenuItem>}|null
+     */
+    private function enrichmentPlan(MenuImageImport $import, array $items): ?array
+    {
+        if (! Config::get('ai.menu_image_import.enrich.enabled', true)) {
+            return null;
+        }
+        $menu = MenuItem::withoutGlobalScopes()->where('business_id', $import->business_id)->get(['id', 'name', 'price', 'aliases']);
+        $onMenu = $menu->mapWithKeys(fn (MenuItem $m) => [mb_strtolower(trim((string) $m->name)) => true])->all();
+        $candidates = [];
+        foreach ($items as $index => $item) {
+            if (! isset($onMenu[mb_strtolower(trim($item['name']))]) && empty($item['details'])) {
+                $candidates[] = $index;
+            }
+        }
+
+        return $candidates === [] ? null : ['items' => $items, 'candidates' => $candidates, 'menu' => $menu];
+    }
+
+    /**
+     * Phase 2: the candidates in batches, one text-only call each, details written as they arrive (throttled, only while the run is
+     * still enriching). A batch whose stream breaks keeps what arrived; a batch with no answer at all stops the phase. No batch starts
+     * when the job's time budget is nearly used. Whatever happens, the run ends done with its items.
+     *
+     * @param  array{items: list<array<string, mixed>>, candidates: list<int>, menu: \Illuminate\Support\Collection<int, MenuItem>}  $plan
+     */
+    private function enrich(MenuImageImport $import, array $plan, float $jobStarted): void
+    {
+        $items = $plan['items'];
+        $candidates = $plan['candidates'];
+        $names = array_values(array_unique(array_map(fn (array $i) => mb_strtolower(trim($i['name'])), $items)));
+        $rows = [];
+        foreach ($items as $item) {
+            $rows[mb_strtolower(trim($item['name']))] ??= $item['id'];
+        }
+        $menu = [];
+        foreach ($plan['menu'] as $m) {
+            foreach (array_merge([(string) $m->name], is_array($m->aliases) ? $m->aliases : []) as $name) {
+                $menu[mb_strtolower(trim((string) $name))] ??= ['item_id' => (string) $m->id, 'name' => (string) $m->name, 'price' => (float) $m->price];
+            }
+        }
+
+        $size = max(1, (int) Config::get('ai.menu_image_import.enrich.batch_size', 40));
+        $budget = (float) Config::get('ai.menu_image_import.enrich.budget_seconds', 150);
+        $minBatch = (float) Config::get('ai.menu_image_import.enrich.min_batch_seconds', 20);
+        $timeout = (float) Config::get('ai.menu_image_import.enrich.timeout', 60);
+        $interval = max(0.1, (int) Config::get('ai.menu_image_import.write_interval_ms', 750) / 1000);
+        $enriched = 0;
+        $written = 0;
+        $lastWrite = microtime(true);
+        $write = function () use ($import, &$items, &$enriched, &$written, &$lastWrite, $interval): void {
+            if ($enriched === $written || microtime(true) - $lastWrite < $interval) {
+                return;
+            }
+            MenuImageImport::withoutGlobalScopes()->whereKey($import->id)->where('business_id', $import->business_id)
+                ->where('status', MenuImageImport::STATUS_ENRICHING)
+                ->update(['items' => json_encode($items, JSON_UNESCAPED_UNICODE), 'enriched_count' => $enriched, 'updated_at' => now()]);
+            $written = $enriched;
+            $lastWrite = microtime(true);
+        };
+
+        $dropped = 0;
+        try {
+            foreach (array_chunk($candidates, $size) as $chunk) {
+                $remaining = $budget - (microtime(true) - $jobStarted);
+                if ($remaining < $minBatch) {
+                    break;
+                }
+                $batch = [];
+                foreach ($chunk as $k => $index) {
+                    $batch[$k + 1] = $items[$index];
+                }
+                $parser = new MenuItemDetailsParser($batch, $names);
+                $apply = function (array $numbers) use ($parser, $chunk, &$items, &$enriched, $rows, $menu): void {
+                    foreach ($numbers as $n) {
+                        $index = $chunk[$n - 1];
+                        $items[$index]['details'] = $this->withAddOnMatches($parser->details()[$n], $items[$index]['id'], $rows, $menu);
+                        $enriched++;
+                    }
+                };
+                try {
+                    $this->enricher->enrich((string) $import->business_id, $batch, min($timeout, $remaining), function (string $text) use ($parser, $apply, $write): void {
+                        $apply($parser->feed($text));
+                        $write();
+                    });
+                    $apply($parser->finish());
+                } catch (MenuImageReadInterrupted) {
+                    $apply($parser->finish());
+                } finally {
+                    $dropped += $parser->invalidCount();
+                }
+                $write();
+            }
+        } catch (Throwable $e) {
+            Log::warning('Menu image import: adding details failed; the items are kept.', ['import_id' => $import->id, 'error' => class_basename($e)]);
+        }
+        if ($dropped > 0) {
+            Log::info('Menu image import: detail lines dropped by validation.', ['import_id' => $import->id, 'dropped' => $dropped]);
+        }
+
+        $code = $enriched === 0 ? 'enrich_failed' : ($enriched < count($candidates) ? 'enrich_partial' : null);
+        $this->finishEnrichment($import, $items, $enriched, $code);
+    }
+
+    /**
+     * Suggested add-ons are names only: the AI never gives a price. A name that is an item on the menu (by name or alias) links to it
+     * and shows its real price; one that is an item of this import links to that row (its price is the one the owner reviews). Any
+     * other stays a bare suggestion the owner must price. "side" marks a typical side (raita, naan, drinks), which the dashboard may
+     * offer to mark as an add-on item.
+     *
+     * @param  array<string, mixed>  $details
+     * @param  array<string, string>  $rows  lower-case name => row id
+     * @param  array<string, array{item_id: string, name: string, price: float}>  $menu  lower-case name or alias => item
+     * @return array<string, mixed>
+     */
+    private function withAddOnMatches(array $details, string $selfId, array $rows, array $menu): array
+    {
+        $details['add_ons'] = array_values(array_map(function (string $name) use ($selfId, $rows, $menu): array {
+            $lower = mb_strtolower(trim($name));
+            if (isset($menu[$lower])) {
+                return ['name' => $menu[$lower]['name'], 'item_id' => $menu[$lower]['item_id'], 'price' => $menu[$lower]['price']];
+            }
+            if (isset($rows[$lower]) && $rows[$lower] !== $selfId) {
+                return ['name' => $name, 'row' => $rows[$lower], 'side' => self::isTypicalSide($lower)];
+            }
+
+            return ['name' => $name];
+        }, $details['add_ons']));
+
+        return $details;
+    }
+
+    /** Raita, naan, roti, salad, fries, dips and drinks: short names of things ordered alongside a dish. */
+    public static function isTypicalSide(string $name): bool
+    {
+        return str_word_count($name) <= 3 && preg_match('/\b(raita|naan|nan|roti|chapatt?i|paratha|kulcha|puri|salad|fries|chips|coleslaw|chutney|sauce|dip|mayo|ketchup|drinks?|cola|coke|pepsi|sprite|7 ?up|fanta|mirinda|dew|water|lassi|juice|soda)\b/iu', $name) === 1;
+    }
+
+    /** Ends the enriching phase as done, only if the run is still enriching. Null items leave the stored ones (and count) unchanged. */
+    private function finishEnrichment(MenuImageImport $import, ?array $items, ?int $enriched, ?string $code): void
+    {
+        $values = ['status' => MenuImageImport::STATUS_DONE, 'enrich_error_code' => $code, 'finished_at' => now(), 'updated_at' => now()];
+        if ($items !== null) {
+            $values['items'] = json_encode($items, JSON_UNESCAPED_UNICODE);
+            $values['enriched_count'] = (int) $enriched;
+        }
+        MenuImageImport::withoutGlobalScopes()->whereKey($import->id)->where('business_id', $import->business_id)
+            ->where('status', MenuImageImport::STATUS_ENRICHING)
+            ->update($values);
     }
 
     /** Ends a run, only if it is still in progress. Null items/categories leave the stored ones unchanged. */
-    private function close(MenuImageImport $import, string $status, ?array $items, ?int $categories, ?string $code, ?string $mode): void
+    private function close(MenuImageImport $import, string $status, ?array $items, ?int $categories, ?string $code, ?string $mode, int $enrichTotal = 0): void
     {
-        $values = ['status' => $status, 'error_code' => $code, 'finished_at' => now(), 'updated_at' => now()];
+        $values = ['status' => $status, 'error_code' => $code, 'updated_at' => now()];
+        if ($status === MenuImageImport::STATUS_ENRICHING) {
+            $values['enrich_total'] = $enrichTotal;
+        } else {
+            $values['finished_at'] = now();
+        }
         if ($items !== null) {
             $values['items'] = json_encode($this->withIds($items), JSON_UNESCAPED_UNICODE);
             $values['items_count'] = count($items);
