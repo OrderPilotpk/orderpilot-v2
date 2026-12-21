@@ -32,13 +32,13 @@ Middleware legend:
 | GET `v1/media/menu-items/{id}`, GET `v1/media/menu-deals/{id}` | throttle 1200/min; public by design (UUID) | `withoutGlobalScopes()->find($id)`: any dish picture by id | NOTE (intended; nosniff set) |
 | GET `v1/media/business-logos/{id}` | throttle 1200/min; public by design | CSP `sandbox`, nosniff | OK |
 | GET `v1/storefront/resolve` | throttle 120/min | host -> business, only approved/active | OK |
-| GET `v1/storefront/{slug}/menu` | throttle 240/min + trial-active middleware | slug/host resolver; public menu incl. bank details of enabled methods (intended) | OK |
+| GET `v1/storefront/{slug}/menu` | named limiter `storefront-menu` 240/min per normalised slug + IP (Dec 2026) + trial-active middleware | slug/host resolver; public menu incl. bank details of enabled methods (intended) | OK |
 | GET `v1/storefront/{slug}/table/validate` | 60/min + trial | table token HMAC (reviewed earlier) | OK |
 | POST `v1/storefront/{slug}/table/session/resolve` | 30/min + trial | session token binding (reviewed earlier) | OK |
 | GET `v1/storefront/{slug}/table/session` | 60/min + trial | session token | OK |
 | POST `v1/storefront/{slug}/table/session/requests`, `.../order-requests` | 20/min + trial | session token | OK |
-| POST `v1/storefront/{slug}/orders`, `.../web-orders` | size guard + 30/min + trial; server-side pricing | reviewed earlier | OK |
-| POST `v1/storefront/{slug}/delivery-quote` | 30/min + trial | n/a | OK |
+| POST `v1/storefront/{slug}/orders`, `.../web-orders` | size guard + `storefront-order`: 120/min per normalised slug + IP, 30/min per table-session token, 300/min per IP across all restaurants (Dec 2026) + trial; server-side pricing | reviewed earlier | OK |
+| POST `v1/storefront/{slug}/delivery-quote` | `storefront-quote` 120/min per normalised slug + IP + trial | n/a | OK |
 | GET `v1/storefront/orders/{orderId}/status` | `ThrottlePublicOrderTracking`; tracking token | reviewed earlier | OK |
 | POST `v1/storefront/orders/{orderId}/payment-receipt` | `payment-receipt` (10/min per order+IP) + `payment-receipt-ip` (60/min) | tracking token, magic bytes, private storage (reviewed earlier) | OK |
 | POST `internal/v1/whatsapp/events` | throttle 1200/min; `X-Gateway-Secret` `hash_equals`, fail-closed | session_id -> tenant | NOTE SEC-018 (network exposure) |
@@ -97,7 +97,7 @@ All inherit T+M. SuperAdmin passes every role/capability check (see SEC-003).
 |---|---|---|
 | GET table-ordering/settings, GET table-ordering/domain | members | OK |
 | PUT table-ordering/domain, POST table-ordering/domain/verify | owner,manager | NOTE SEC-007 |
-| PUT table-ordering/settings, POST table-ordering/tables/{tableNumber}/rotate-token | owner,manager; table ids `^[A-Za-z0-9_-]{1,16}$` | OK |
+| PUT table-ordering/settings, POST table-ordering/tables/{tableNumber}/rotate-token | owner,manager; table ids `^[A-Za-z0-9_-]{1,16}$`; removing saved tables needs `confirm_table_removal=true`, else 409 `TABLE_REMOVAL_NOT_CONFIRMED` listing only the caller's tables | OK |
 
 ### WhatsApp connection
 
