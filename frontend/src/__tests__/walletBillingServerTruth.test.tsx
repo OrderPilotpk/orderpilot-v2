@@ -189,6 +189,9 @@ describe('wallet activity separates money that moved from money that did not', (
 });
 
 describe('WhatsApp usage: never an invented allowance, never zero for unknown', () => {
+  // Meta's allowance, charges and payment card belong to a Meta Cloud connection; these tests describe that case.
+  beforeEach(() => { connectionState.value = { status: 'connected', transport: 'meta_cloud', metaPhoneNumberId: 'pn-1' }; });
+
   it('capture off or evidence missing: no figure at all, on the report and on the dashboard', async () => {
     open();
     usageApi.get.mockResolvedValue(usage({ evidence_coverage: { status: 'capture_disabled', complete: false, note: 'Meta billing capture is off, so usage cannot be complete.' } }));
@@ -318,6 +321,8 @@ describe('WhatsApp usage: never an invented allowance, never zero for unknown', 
 });
 
 describe('what each coverage state allows the usage screens to show', () => {
+  beforeEach(() => { connectionState.value = { status: 'connected', transport: 'meta_cloud', metaPhoneNumberId: 'pn-1' }; });
+
   const cov = (status: string, complete = false, note: string | null = null) => ({ status, complete, note });
   it.each([
     ['before_first_retained_evidence'],
