@@ -614,6 +614,9 @@ describe('Transactions', () => {
 });
 
 describe('WhatsApp usage', () => {
+  // Meta's allowance, charges and payment card belong to a Meta Cloud connection; these tests describe that case.
+  beforeEach(() => { connectionState.value = { status: 'connected', transport: 'meta_cloud', metaPhoneNumberId: 'pn-1' }; });
+
   const open = async () => {
     openRestaurant('a', 'owner', access());
     summaryApi.get.mockResolvedValue(summary());
