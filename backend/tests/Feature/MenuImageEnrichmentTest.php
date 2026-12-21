@@ -244,7 +244,7 @@ class MenuImageEnrichmentTest extends TestCase
         $this->bedrock->enrichChunks = [str_split($enrich, 40)];
         $seen = [];
         $this->bedrock->onEvent = function () use (&$seen) {
-            usleep(15_000);
+            usleep(120_000);   // longer than the 100 ms write interval, so the throttled writes happen on any machine speed
             $row = MenuImageImport::withoutGlobalScopes()->first(['status', 'enriched_count']);
             $seen[] = $row->status.':'.$row->enriched_count;
         };
