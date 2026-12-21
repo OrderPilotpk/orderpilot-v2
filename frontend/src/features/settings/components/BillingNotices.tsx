@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
-import { Bell, Loader2 } from 'lucide-react';
-import { useWorkspaceStore } from '../../../store/workspace.store';
+import { Bell } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { formatInZone } from '../../../lib/billingDisplay';
-import { paygNotificationsApi, paygNotificationsKey, type PaygNotice } from '../api/paygNotificationsApi';
+import { type PaygNotice } from '../api/paygNotificationsApi';
+import { useBillingNotices } from '../useBillingNotices';
 
 const KIND_LABEL: Record<string, string> = {
   payg_trial_d4: 'Trial ending reminder',
@@ -31,15 +30,11 @@ const WALLET_BADGE: Record<string, { text: string; tone: string } | undefined> =
  * never derives a notice, a date or a wallet state of its own.
  */
 export function BillingNotices() {
-  const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
-  const role = String(useWorkspaceStore((s) => s.currentUser.role) || '').toLowerCase();
-  const allowed = role === 'owner' || role === 'manager';
-  const notices = useQuery({ queryKey: paygNotificationsKey(workspaceId), queryFn: paygNotificationsApi.list, enabled: Boolean(workspaceId) && allowed, staleTime: 60_000 });
+  const { allowed, query: notices, active, earlier } = useBillingNotices();
 
   if (!allowed) return null;
-  // An empty list is not shown at all; loading, a failure to load and active notices are.
+  // An empty list is not shown at all; while loading nothing is shown (no placeholder card pushing the dashboard down).
   if (notices.isSuccess && notices.data.length === 0) return null;
-  // While loading nothing is shown (no placeholder card pushing the dashboard down); a failure to load, and active notices, are.
   if (notices.isLoading) return null;
 
   return (
@@ -48,19 +43,23 @@ export function BillingNotices() {
         <Bell className="w-4 h-4 text-ink-muted" aria-hidden />
         <h3 className="text-sm font-semibold text-ink">Billing notices</h3>
       </div>
-      {notices.isLoading && (
-        <div className="flex items-center gap-2 text-xs text-ink-muted" role="status"><Loader2 className="w-4 h-4 animate-spin" aria-hidden /> Loading notices…</div>
-      )}
       {notices.isError && (
         <div className="space-y-2" role="alert">
           <p className="text-xs text-ink">Your notices could not be loaded.</p>
           <Button variant="outline" size="sm" onClick={() => notices.refetch()}>Try again</Button>
         </div>
       )}
-      {notices.isSuccess && notices.data.length > 0 && (
-        <ul className="space-y-3">
-          {notices.data.map((n) => <NoticeItem key={n.id} notice={n} />)}
-        </ul>
+      {notices.isSuccess && (
+        <div className="space-y-3">
+          {/* Every notice that still applies stays open; only stale ones wait behind one link. */}
+          {active.length > 0 && <ul className="space-y-3">{active.map((n) => <NoticeItem key={n.id} notice={n} />)}</ul>}
+          {earlier.length > 0 && (
+            <details className="group" data-testid="billing-notices-earlier">
+              <summary className="cursor-pointer text-xs font-medium text-ink-muted hover:text-ink">Earlier notices ({earlier.length})</summary>
+              <ul className="mt-3 space-y-3">{earlier.map((n) => <NoticeItem key={n.id} notice={n} />)}</ul>
+            </details>
+          )}
+        </div>
       )}
     </Card>
   );

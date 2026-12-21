@@ -16,6 +16,7 @@ import { buildHomeActions, changeNote } from './homeModel';
 import { dismissChatKeys, useDismissedChats } from '../alerts/dismissedChats';
 import { GoLiveChecklist } from './GoLiveChecklist';
 import { StoreLinkCard } from './StoreLinkCard';
+import { BillingNoticeBanner } from './BillingNoticeBanner';
 import { useGoLive } from './useGoLive';
 import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { useFeatureAvailable, useWhatsAppInPlan } from '../../hooks/useFeatureLock';
@@ -158,6 +159,9 @@ export function RestaurantDashboard() {
           <p className="mt-1 text-sm text-ink-muted">{currentWorkspace?.name ? `${currentWorkspace.name} · ` : ''}{today}</p>
         </header>
       )}
+
+      {/* The billing notice that applies right now (owners and managers); earlier ones live on Wallet & Billing and in the bell. */}
+      {isOwnerOrManager && <BillingNoticeBanner />}
 
       {/* 0. A new restaurant's set-up steps, until they are done or the owner hides them. */}
       {goLive.visible && <GoLiveChecklist summary={goLive.summary} onHide={goLive.hide} />}
