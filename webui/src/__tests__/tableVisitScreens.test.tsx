@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest"
-import { render, screen, cleanup, fireEvent } from "@testing-library/react"
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react"
 import { TableVisitMessage } from "../components/table-visit-message"
 import { CustomerTableHubPage } from "../features/storefront/customer-table-hub-page"
 
@@ -34,6 +34,7 @@ const order = (id: string, status: string) => ({
   total: 500,
   placedAt: "2026-10-05T12:30:00Z",
   items: [{ name: "Burger", quantity: 1, addOns: [] }],
+  cancellationReason: null as string | null,
 })
 const session = { id: "s1", tableNumber: "05", status: "active" }
 const renderHub = (orders: ReturnType<typeof order>[], bill?: { tableTotal: number; amountPaid: number; amountDue: number }) =>
@@ -62,6 +63,13 @@ describe("table hub order progress", () => {
     const served = card("OP-5")
     expect(served.textContent).toContain("Enjoy your meal")
     expect(served.textContent).not.toMatch(/Completed|Unpaid|Delivered|Ready for delivery/)
+  })
+
+  it("a rejected order says why, or that the restaurant could not accept it", () => {
+    renderHub([{ ...order("7", "cancelled"), cancellationReason: "Item not available" }, order("8", "cancelled"), order("9", "preparing")])
+    expect(within(card("OP-7")).getByTestId("order-cancellation-reason").textContent).toBe("Reason: Item not available")
+    expect(within(card("OP-8")).getByTestId("order-cancellation-reason").textContent).toBe("The restaurant could not accept this order.")
+    expect(within(card("OP-9")).queryByTestId("order-cancellation-reason")).toBeNull()
   })
 
   it("a cancelled order has no progress", () => {

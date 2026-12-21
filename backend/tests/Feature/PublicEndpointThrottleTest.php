@@ -32,8 +32,12 @@ class PublicEndpointThrottleTest extends TestCase
     public function test_the_public_and_webhook_routes_have_their_limits(): void
     {
         $expected = [
-            ['GET', 'api/v1/storefront/resolve', 'throttle:120,1'],
-            ['GET', 'api/v1/storefront/{slug}/menu', 'throttle:240,1'],
+            ['GET', 'api/v1/storefront/resolve', 'throttle:120,1,storefront-resolve'],
+            // Menu reads, quotes and orders: named limiters counted per restaurant and address (StorefrontPublicRateLimitTest).
+            ['GET', 'api/v1/storefront/{slug}/menu', 'throttle:storefront-menu'],
+            ['POST', 'api/v1/storefront/{slug}/orders', 'throttle:storefront-order'],
+            ['POST', 'api/v1/storefront/{slug}/web-orders', 'throttle:storefront-order'],
+            ['POST', 'api/v1/storefront/{slug}/delivery-quote', 'throttle:storefront-quote'],
             ['GET', 'api/v1/whatsapp/meta-webhook', 'throttle:60,1'],
             ['POST', 'api/v1/whatsapp/meta-webhook', 'throttle:1200,1'],
             ['POST', 'api/internal/v1/whatsapp/events', 'throttle:1200,1'],

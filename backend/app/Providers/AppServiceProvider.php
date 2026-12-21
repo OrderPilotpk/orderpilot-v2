@@ -141,6 +141,39 @@ class AppServiceProvider extends ServiceProvider
                 : \Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by('table-hub-ip:'.$request->ip());
         });
 
+        // Public storefront menu reads, delivery quotes and order submission. Customers on one mobile network (CGNAT) or one
+        // restaurant wifi share an address, and unnamed `throttle:N,1` limits share ONE counter per address, so menu browsing used
+        // up the order budget and real orders were refused. Each of these has its own counter, per restaurant AND address, so one
+        // restaurant's traffic never uses another's budget. A refusal is logged with the restaurant id only (no personal data).
+        $storefrontKey = static fn (\Illuminate\Http\Request $request, string $scope): string => $scope.':'
+            .sha1(strtolower((string) $request->route('slug'))).'|'.$request->ip();
+        $storefrontRefusal = static fn (string $scope): \Closure => static function (\Illuminate\Http\Request $request, array $headers) use ($scope) {
+            $slug = strtolower((string) $request->route('slug'));
+            \Illuminate\Support\Facades\Log::warning('storefront.rate_limited', [
+                'limiter' => $scope,
+                'business_id' => $slug !== '' ? \App\Models\Business::where('slug', $slug)->value('id') : null,
+                'route' => $request->route()?->uri(),
+            ]);
+
+            throw new \Illuminate\Http\Exceptions\ThrottleRequestsException('Too Many Attempts.', null, $headers);
+        };
+        \Illuminate\Support\Facades\RateLimiter::for('storefront-menu', fn (\Illuminate\Http\Request $request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(240)
+            ->by($storefrontKey($request, 'sf-menu'))->response($storefrontRefusal('storefront-menu')));
+        \Illuminate\Support\Facades\RateLimiter::for('storefront-quote', fn (\Illuminate\Http\Request $request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(120)
+            ->by($storefrontKey($request, 'sf-quote'))->response($storefrontRefusal('storefront-quote')));
+        // Orders (table QR and web): 120 a minute per restaurant and address (was 30, shared with menu loads); a table visit that
+        // presents its session token is also held to 30 a minute of its own, so one visit cannot use up the address's budget.
+        \Illuminate\Support\Facades\RateLimiter::for('storefront-order', function (\Illuminate\Http\Request $request) use ($storefrontKey, $storefrontRefusal) {
+            $limits = [\Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by($storefrontKey($request, 'sf-order'))->response($storefrontRefusal('storefront-order'))];
+            $session = (string) $request->header('X-Table-Session-Token', '');
+            if ($session !== '') {
+                $limits[] = \Illuminate\Cache\RateLimiting\Limit::perMinute(30)
+                    ->by($storefrontKey($request, 'sf-order-session').'|'.sha1($session))->response($storefrontRefusal('storefront-order-session'));
+            }
+
+            return $limits;
+        });
+
         // Payment screenshot uploads on the public storefront. Customers on one restaurant wifi share an IP address, so the main limit
         // counts per order AND address (10 a minute: enough for retries of one screenshot), with a higher per-address ceiling
         // (60 a minute) that still stops a script spraying many order ids.

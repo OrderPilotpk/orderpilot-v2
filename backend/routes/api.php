@@ -101,23 +101,24 @@ Route::prefix('v1')->group(function () {
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
-        // Public pages: generous (phones on one mobile network share an address), but a flood is stopped.
-        Route::get('resolve', [StorefrontController::class, 'resolveHost'])->middleware('throttle:120,1');
+        // Public pages: generous (phones on one mobile network share an address), but a flood is stopped. Menu reads, quotes and
+        // orders use named limiters counted per restaurant and address (AppServiceProvider), so browsing never uses the order budget.
+        Route::get('resolve', [StorefrontController::class, 'resolveHost'])->middleware('throttle:120,1,storefront-resolve');
 
         // The web menu and table QR ordering stop working once the restaurant's free trial has ended.
         Route::middleware(EnsureStorefrontTrialActive::class)->group(function () {
-            Route::get('{slug}/menu', [StorefrontController::class, 'menu'])->middleware('throttle:240,1');
+            Route::get('{slug}/menu', [StorefrontController::class, 'menu'])->middleware('throttle:storefront-menu');
             Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
             Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
             Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:table-session-hub');
             Route::post('{slug}/table/session/requests', [StorefrontController::class, 'createTableServiceRequest'])->middleware('throttle:20,1');
             Route::post('{slug}/table/session/order-requests', [StorefrontController::class, 'createOrderChangeRequest'])->middleware('throttle:20,1');
             Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
-                ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+                ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:storefront-order']);
             Route::post('{slug}/web-orders', [StorefrontController::class, 'placeWebOrder'])
-                ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+                ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:storefront-order']);
             Route::post('{slug}/delivery-quote', [StorefrontController::class, 'deliveryQuote'])
-                ->middleware('throttle:30,1');
+                ->middleware('throttle:storefront-quote');
         });
         Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])
             ->middleware(ThrottlePublicOrderTracking::class);

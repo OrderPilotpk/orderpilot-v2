@@ -199,6 +199,60 @@ class RestaurantTableSessionTest extends TestCase
             ->assertStatus(403)->assertJsonPath('error.code', 'TABLE_SESSION_INVALID');
     }
 
+    public function test_a_visit_whose_only_order_was_rejected_no_longer_blocks_the_table(): void
+    {
+        $first = $this->placeOrder(['idempotency_key' => 'party-a'])->assertCreated();
+        $oldSessionId = $first->json('data.tableSession.id');
+        $oldToken = $first->json('data.tableSession.token');
+        app(\App\Domain\Restaurant\Services\RestaurantOrderActionService::class)
+            ->cancel(RestaurantOrder::findOrFail($first->json('data.id')), 'Item not available');
+
+        // The next party sees a free table and orders; the empty visit is closed and its old credential stops working.
+        $this->resolve('07')->assertOk()->assertJsonPath('data.state', 'available');
+        $second = $this->placeOrder(['idempotency_key' => 'party-b'])->assertCreated();
+        $this->assertNotSame($oldSessionId, $second->json('data.tableSession.id'));
+
+        $old = RestaurantTableSession::findOrFail($oldSessionId);
+        $this->assertSame('closed', $old->status);
+        $this->assertNull($old->active_slot);
+        $this->assertNotNull($old->closed_at);
+        $this->assertFalse(app(RestaurantTableSessionService::class)->validateCredential($old, $oldToken, $this->business->id, '07'));
+        $this->assertSame('cancelled', RestaurantOrder::findOrFail($first->json('data.id'))->status);
+    }
+
+    public function test_a_visit_with_any_live_order_still_blocks_the_table(): void
+    {
+        $first = $this->placeOrder(['idempotency_key' => 'live-a'])->assertCreated();
+        $token = $first->json('data.tableSession.token');
+        $this->placeOrder(['idempotency_key' => 'live-a2'], ['X-Table-Session-Token' => $token])->assertCreated();
+        app(\App\Domain\Restaurant\Services\RestaurantOrderActionService::class)
+            ->cancel(RestaurantOrder::findOrFail($first->json('data.id')), 'Item not available');
+
+        $this->resolve('07', ['X-Table-Session-Token' => ''])->assertOk()->assertJsonPath('data.state', 'active_requires_recovery');
+        $this->placeOrder(['idempotency_key' => 'live-b'])->assertStatus(409)
+            ->assertJsonPath('error.code', 'TABLE_SESSION_ACTIVE_REQUIRES_RESUME');
+        $this->assertSame('active', RestaurantTableSession::findOrFail($first->json('data.tableSession.id'))->status);
+    }
+
+    public function test_the_guest_sees_the_preset_reject_reason_but_never_a_free_text_staff_note(): void
+    {
+        $actions = app(\App\Domain\Restaurant\Services\RestaurantOrderActionService::class);
+        $first = $this->placeOrder(['idempotency_key' => 'reason-a'])->assertCreated();
+        $token = $first->json('data.tableSession.token');
+        $second = $this->placeOrder(['idempotency_key' => 'reason-b'], ['X-Table-Session-Token' => $token])->assertCreated();
+        $actions->cancel(RestaurantOrder::findOrFail($first->json('data.id')), 'too busy right now');
+        $actions->cancel(RestaurantOrder::findOrFail($second->json('data.id')), 'Guest 0300-1234567 was rude');
+
+        $status = fn ($order) => $this->withHeaders(['X-Order-Tracking-Token' => $order->json('data.trackingToken')])
+            ->getJson('/api/v1/storefront/orders/'.$order->json('data.id').'/status')->assertOk();
+        $status($first)->assertJsonPath('data.status', 'cancelled')->assertJsonPath('data.cancellationReason', 'Too busy right now');
+        $status($second)->assertJsonPath('data.status', 'cancelled')->assertJsonPath('data.cancellationReason', null);
+
+        $hub = collect($this->hub('07', ['X-Table-Session-Token' => $token])->assertOk()->json('data.orders'))->keyBy('id');
+        $this->assertSame('Too busy right now', $hub[$first->json('data.id')]['cancellationReason']);
+        $this->assertNull($hub[$second->json('data.id')]['cancellationReason']);
+    }
+
     private function placeOrder(array $overrides = [], array $headers = [])
     {
         $payload = array_merge([

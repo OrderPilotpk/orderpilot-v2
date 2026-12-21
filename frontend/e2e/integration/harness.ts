@@ -153,7 +153,9 @@ export const signInOwner = (browser: Browser, scenario: string, who: 'owner' | '
 /** Calls the tenant API with the signed-in browser's session (cookie) and business header, exactly as the app's own client does. */
 export async function ownerApi(page: Page, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, options: { data?: unknown; multipart?: Record<string, unknown> } = {}) {
   const businessId = await page.evaluate(() => localStorage.getItem('orderpilot_business_id'));
-  const headers: Record<string, string> = { Accept: 'application/json', ...(businessId ? { 'X-Business-Id': businessId } : {}) };
+  // X-Requested-With as the app's own client sends it: without it SetTokenFromCookie refuses every cookie-authenticated write with 401
+  // (CSRF defence), and a spec would pass on that 401 instead of on the business rule it means to test.
+  const headers: Record<string, string> = { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', ...(businessId ? { 'X-Business-Id': businessId } : {}) };
   const res = await page.request.fetch(url, { method, headers, data: options.data as never, multipart: options.multipart as never });
   let body: any = null;
   try { body = await res.json(); } catch { /* not json */ }

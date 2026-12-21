@@ -77,10 +77,11 @@ test.describe.serial('expired restaurant', () => {
     j.pass('manual-order-ui', 'Place order is refused with the toast "The subscription is not active, so new orders cannot be created. Existing orders can still be completed."');
 
     const manual = await ownerApi(page, 'POST', '/api/v1/restaurant/orders', {
-      data: { customer_name: 'Walk In', customer_phone: '+923001112222', fulfillment_type: 'pickup', payment_method: 'cod', items: [{ menu_item_id: '00000000-0000-0000-0000-000000000000', quantity: 1 }] },
+      data: { customer_name: 'Walk In', customer_phone: '+923001112222', fulfillment_type: 'pickup', payment_method: 'cod', items: [{ name: 'Walk-in item', price: 100, quantity: 1, is_custom_manual_item: true }] },
     });
     j.pass('manual-order-api', `POST dashboard order -> HTTP ${manual.status} ${manual.code ?? ''}`);
-    expect([401, 403, 404, 422]).toContain(manual.status);
+    expect(manual.status).toBe(403);
+    expect(manual.code).toBe('SUBSCRIPTION_INACTIVE');
 
     await page.goto('/tables');
     await expect(page.getByTestId('table-ordering-locked')).toBeVisible({ timeout: 30_000 });

@@ -141,3 +141,9 @@ export function tableProgressReached(status: string): number {
       return 0
   }
 }
+
+/** The line a guest sees under a cancelled (rejected) order: the restaurant's reason when it gave a customer-safe one. */
+export function cancellationReasonLine(reason: string | null | undefined): string {
+  const text = reason?.trim()
+  return text ? `Reason: ${text}` : "The restaurant could not accept this order."
+}

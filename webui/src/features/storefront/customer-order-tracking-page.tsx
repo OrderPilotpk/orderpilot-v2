@@ -23,7 +23,7 @@ import { isOnlineMethod, methodPaymentLine } from "@/lib/paymentMethods"
 import { cn } from "@/lib/utils"
 import { PaymentAccountDetails } from "./payment-account-details"
 import { PaymentReceiptUpload } from "./payment-receipt-upload"
-import { nextStepLine, paymentWaitCopy, trackingHeading, trackingMessage, trackingStepsFor } from "./trackingCopy"
+import { cancellationReasonLine, nextStepLine, paymentWaitCopy, trackingHeading, trackingMessage, trackingStepsFor } from "./trackingCopy"
 
 type OrderTrackingStatus =
   | "pending_confirmation"
@@ -58,6 +58,8 @@ type CustomerOrderTrackingPageProps = {
   tableNumber?: string | null
   paymentStatus?: string | null
   paymentMethod?: string | null
+  /** Why the restaurant could not accept a cancelled order (null when it gave no customer-safe reason). */
+  cancellationReason?: string | null
   /** Online payments: why the restaurant could not confirm it, and where to send the money (null once verified). */
   paymentRejectionReason?: string | null
   paymentInstructions?: PaymentInstructions | null
@@ -176,6 +178,7 @@ export function CustomerOrderTrackingPage({
   tableNumber,
   paymentStatus,
   paymentMethod,
+  cancellationReason,
   paymentRejectionReason,
   paymentInstructions,
   onUploadReceipt,
@@ -291,6 +294,11 @@ export function CustomerOrderTrackingPage({
                 {displayTitle}
               </h1>
               <p className="mt-2 text-base text-ink-muted">{displayMessage}</p>
+              {isCancelled ? (
+                <p className="mt-1 text-base font-medium text-ink" data-testid="cancellation-reason">
+                  {cancellationReasonLine(cancellationReason)}
+                </p>
+              ) : null}
               {nextStep ? (
                 <p className={cn("mt-5 border-t border-line pt-5 text-base font-semibold", isCancelled ? "text-danger" : "text-ink")} data-testid="next-step" role="status">
                   {nextStep}
