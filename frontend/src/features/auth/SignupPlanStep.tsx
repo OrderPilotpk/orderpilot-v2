@@ -45,7 +45,7 @@ function SelectedBadge() {
 export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConsent, notice, payg, paygSelected = false, onSelectPayg }: Props) {
   const selected = paygSelected ? null : plans.find((p) => p.slug === selectedSlug) ?? null;
   return (
-    <fieldset className="space-y-4" data-testid="signup-plan-step">
+    <fieldset className="space-y-4 [&>legend+*]:!mt-0" data-testid="signup-plan-step">
       <legend className="sr-only">Choose your plan</legend>
       <div>
         <h3 className="text-base font-semibold text-ink" aria-hidden="true">Choose your plan</h3>

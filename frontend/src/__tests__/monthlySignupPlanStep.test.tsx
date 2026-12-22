@@ -31,6 +31,7 @@ function fillValidForm(container: HTMLElement) {
   fireEvent.change(container.querySelector('#address')!, { target: { value: 'House 12, Latifabad Unit 7, Hyderabad' } });
   fireEvent.change(container.querySelector('#name')!, { target: { value: 'Ali Raza' } });
   fireEvent.change(container.querySelector('#password')!, { target: { value: 'Password123!' } });
+  fireEvent.change(container.querySelector('#confirmPassword')!, { target: { value: 'Password123!' } });
   fireEvent.click(container.querySelector('#terms')!);
 }
 
