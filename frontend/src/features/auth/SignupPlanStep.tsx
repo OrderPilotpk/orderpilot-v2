@@ -53,7 +53,7 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
       </div>
       {notice && <p role="alert" className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning" data-testid="signup-plan-notice">{notice}</p>}
 
-      <div role="radiogroup" aria-label="Plans" className="grid gap-3 sm:grid-cols-2">
+      <div role="radiogroup" aria-label="Plans" className={`grid gap-3 pt-2 ${plans.length + (payg && onSelectPayg ? 1 : 0) >= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
         {plans.map((plan) => {
           const checked = plan.slug === selectedSlug;
           const id = `plan-${plan.slug}`;
@@ -66,6 +66,7 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
               data-selected={checked || undefined}
             >
               {checked && <SelectedBadge />}
+              {plan.is_recommended ? <span className="absolute -top-2.5 left-4 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white">Recommended</span> : null}
               <span className="flex items-start gap-3">
                 <input
                   id={id}
@@ -77,10 +78,10 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
                   className="mt-1 h-5 w-5 shrink-0 accent-accent"
                 />
                 <span className="min-w-0">
-                  <span className="block pr-7 text-base font-semibold text-ink">{plan.name}{plan.is_recommended ? <span className="ml-2 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent-strong">Recommended</span> : null}</span>
-                  <span className="block text-ink" data-testid={`plan-price-${plan.slug}`}><span className="text-2xl font-bold tracking-tight tabular-nums">{formatPrice(plan.price.amount_minor)}</span> <span className="whitespace-nowrap text-sm text-ink-muted">per month</span></span>
+                  <span className="block pr-7 text-base font-semibold text-ink">{plan.name}</span>
                 </span>
               </span>
+              <span className="block text-ink" data-testid={`plan-price-${plan.slug}`}><span className="text-2xl font-bold tracking-tight tabular-nums">{formatPrice(plan.price.amount_minor)}</span>{' '}<span className="block text-sm text-ink-muted">per month</span></span>
               {plan.description && <span className="text-sm text-ink-muted">{plan.description}</span>}
               {plan.features.length > 0 && (
                 <ul className="space-y-1.5 border-t border-line pt-3 text-sm text-ink">
@@ -102,9 +103,14 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
               <input id="plan-payg" type="radio" name="plan" value="payg" checked={paygSelected} onChange={onSelectPayg} className="mt-1 h-5 w-5 shrink-0 accent-accent" />
               <span className="min-w-0">
                 <span className="block pr-7 text-base font-semibold text-ink">Pay as you go</span>
-                <span className="block text-sm text-ink-muted" data-testid="payg-terms">{paygTermsText(payg)}</span>
               </span>
             </span>
+            <span className="block text-ink" data-testid="payg-terms">
+              <span className="text-2xl font-bold tracking-tight tabular-nums">{payg.commission_percent}%</span>{' '}
+              <span className="block text-sm text-ink-muted">per eligible order</span>
+              <span className="sr-only">: {paygTermsText(payg)}</span>
+            </span>
+            <span className="text-sm text-ink-muted">{payg.max_fee_minor !== null ? `Up to ${formatPrice(payg.max_fee_minor)} per order · ` : ''}Prepaid wallet</span>
           </label>
         )}
       </div>

@@ -1,8 +1,8 @@
-import { useState, useMemo, useEffect, useRef, type FormEvent } from 'react';
+import { useState, useMemo, useEffect, useRef, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Loader2, Eye, EyeOff, Check, X, ArrowLeft, ArrowRight, Pencil } from 'lucide-react';
+import { Loader2, Eye, EyeOff, ArrowLeft, ArrowRight, Pencil, User, Mail, Lock, KeyRound, Store, Building2, MapPin, Phone, Home, type LucideIcon } from 'lucide-react';
 import { signupSchema, SignupFormData, normalizePakistaniPhone } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -17,12 +17,25 @@ import { BrandLogo } from '../../components/shared/BrandLogo';
 // ─── Password Strength Helpers ────────────────────────────────────────────────
 
 const PASSWORD_CRITERIA = [
-  { id: 'length',    label: 'At least 8 characters',        test: (p: string) => p.length >= 8 },
-  { id: 'uppercase', label: 'One uppercase letter (A-Z)',    test: (p: string) => /[A-Z]/.test(p) },
-  { id: 'lowercase', label: 'One lowercase letter (a-z)',    test: (p: string) => /[a-z]/.test(p) },
-  { id: 'number',    label: 'One number (0-9)',              test: (p: string) => /[0-9]/.test(p) },
-  { id: 'special',   label: 'One special character (!@#…)',  test: (p: string) => /[^A-Za-z0-9]/.test(p) },
+  { id: 'length',    short: '8 or more characters', test: (p: string) => p.length >= 8 },
+  { id: 'uppercase', short: 'a capital letter',     test: (p: string) => /[A-Z]/.test(p) },
+  { id: 'lowercase', short: 'a small letter',       test: (p: string) => /[a-z]/.test(p) },
+  { id: 'number',    short: 'a number',             test: (p: string) => /[0-9]/.test(p) },
+  { id: 'special',   short: 'a symbol (!@#…)',      test: (p: string) => /[^A-Za-z0-9]/.test(p) },
 ];
+
+// Inputs with a small icon on their left: a little taller, the text moved past the icon.
+const ICON_CLASS = 'pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle';
+const ICON_INPUT = 'h-12 pl-10 sm:h-12';
+
+function WithIcon({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <div className="relative">
+      <Icon className={ICON_CLASS} aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
 
 type StrengthLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
@@ -545,9 +558,9 @@ export function SignupPage() {
   }
 
   const STEPS: SignupStepInfo[] = [
-    { title: 'Your account', hint: '' },
-    { title: 'Your restaurant', hint: '' },
-    { title: onboarding.enabled ? 'Plan and confirm' : 'Check and confirm', hint: '' },
+    { title: 'Your account', short: 'Account' },
+    { title: 'Your restaurant', short: 'Restaurant' },
+    { title: onboarding.enabled ? 'Plan and confirm' : 'Check and confirm', short: onboarding.enabled ? 'Plan' : 'Confirm' },
   ];
 
   const summary: Array<{ step: number; label: string; rows: Array<[string, string]> }> = [
@@ -577,7 +590,7 @@ export function SignupPage() {
           <SignupProgress steps={STEPS} current={step} furthest={furthest} onOpen={openStep} />
         </header>
 
-        <section className="mt-6 rounded-xl border border-line bg-paper p-6 shadow-sm sm:p-8" aria-labelledby="signup-step-title">
+        <section className="mt-6 rounded-xl border border-line border-t-4 border-t-accent bg-paper p-6 shadow-sm sm:p-8" aria-labelledby="signup-step-title">
           {/* The step name is already shown above the card; this heading is only for screen readers and keyboard focus. */}
           <h2 id="signup-step-title" ref={headingRef} tabIndex={-1} className="sr-only" data-testid="signup-step-title">
             {STEPS[step - 1].title}
@@ -592,13 +605,17 @@ export function SignupPage() {
 
               <AuthField id="name" label="Your full name" required error={errors.name?.message}>
                 {(describedBy, invalid) => (
-                  <Input id="name" type="text" autoComplete="name" placeholder="Ali Raza" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('name')} />
+                  <WithIcon icon={User}>
+                    <Input id="name" type="text" autoComplete="name" placeholder="Ali Raza" className={ICON_INPUT} aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('name')} />
+                  </WithIcon>
                 )}
               </AuthField>
 
               <AuthField id="email" label="Email" required error={errors.email?.message}>
                 {(describedBy, invalid) => (
-                  <Input id="email" type="email" inputMode="email" autoComplete="email" placeholder="hello@urbanbites.pk" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('email')} />
+                  <WithIcon icon={Mail}>
+                    <Input id="email" type="email" inputMode="email" autoComplete="email" placeholder="hello@urbanbites.pk" className={ICON_INPUT} aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('email')} />
+                  </WithIcon>
                 )}
               </AuthField>
 
@@ -625,12 +642,13 @@ export function SignupPage() {
               >
                 {(describedBy, invalid) => (
                   <div className="relative">
+                    <Lock className={ICON_CLASS} aria-hidden="true" />
                     <Input
                       id="password"
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="new-password"
                       placeholder="At least 8 characters"
-                      className="pr-11"
+                      className={`${ICON_INPUT} pr-11`}
                       aria-describedby={[describedBy, passwordValue.length > 0 ? 'password-strength' : null].filter(Boolean).join(' ') || undefined}
                       aria-invalid={invalid || undefined}
                       {...register('password')}
@@ -656,27 +674,24 @@ export function SignupPage() {
                     ))}
                     <span className={`ml-1 min-w-[52px] text-right text-sm font-medium ${strengthMeta.color}`}>{strengthMeta.label}</span>
                   </div>
-                  <ul className="grid grid-cols-1 gap-y-1 sm:grid-cols-2 sm:gap-x-3">
-                    {PASSWORD_CRITERIA.map((c) => {
-                      const ok = passed.includes(c.id);
-                      return (
-                        <li key={c.id} className={`flex items-center gap-1.5 text-sm ${ok ? 'text-success' : 'text-ink-muted'}`}>
-                          {ok ? <Check className="h-4 w-4 shrink-0" aria-hidden="true" /> : <X className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />}
-                          <span>{c.label}<span className="sr-only">{ok ? ' (done)' : ' (not yet)'}</span></span>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  {/* Only what is still missing, in one line; nothing once the password meets every rule. */}
+                  {passed.length < PASSWORD_CRITERIA.length && (
+                    <p className="text-sm text-ink-muted" data-testid="password-missing">
+                      Still needed: {PASSWORD_CRITERIA.filter((c) => !passed.includes(c.id)).map((c) => c.short).join(', ')}
+                    </p>
+                  )}
                 </div>
               )}
 
               <AuthField id="confirmPassword" label="Confirm password" required error={confirmError}>
                 {(describedBy, invalid) => (
+                  <WithIcon icon={KeyRound}>
                   <Input
                     id="confirmPassword"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
                     placeholder="Type the password again"
+                    className={ICON_INPUT}
                     value={confirmPassword}
                     onChange={(e) => {
                       setConfirmPassword(e.target.value);
@@ -686,6 +701,7 @@ export function SignupPage() {
                     aria-invalid={invalid || undefined}
                     required
                   />
+                  </WithIcon>
                 )}
               </AuthField>
             </fieldset>
@@ -696,34 +712,39 @@ export function SignupPage() {
 
               <AuthField id="businessName" label="Restaurant name" required error={businessNameError}>
                 {(describedBy, invalid) => (
-                  <Input
-                    id="businessName"
-                    type="text"
-                    autoComplete="organization"
-                    placeholder="Urban Bites Hyderabad"
-                    value={businessNameInput}
-                    onChange={(e) => handleBusinessNameChange(e.target.value)}
-                    aria-describedby={describedBy}
-                    aria-invalid={invalid || undefined}
-                    required
-                  />
+                  <WithIcon icon={Store}>
+                    <Input
+                      id="businessName"
+                      type="text"
+                      autoComplete="organization"
+                      placeholder="Urban Bites Hyderabad"
+                      className={ICON_INPUT}
+                      value={businessNameInput}
+                      onChange={(e) => handleBusinessNameChange(e.target.value)}
+                      aria-describedby={describedBy}
+                      aria-invalid={invalid || undefined}
+                      required
+                    />
+                  </WithIcon>
                 )}
               </AuthField>
 
               <div className="grid gap-5 sm:grid-cols-2">
                 <AuthField id="city" label="City">
                   {(describedBy) => (
-                    <>
-                      <Input id="city" type="text" list="signup-cities" autoComplete="address-level2" placeholder="Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} aria-describedby={describedBy} />
+                    <WithIcon icon={Building2}>
+                      <Input id="city" type="text" list="signup-cities" autoComplete="address-level2" placeholder="Hyderabad" className={ICON_INPUT} value={city} onChange={(e) => setCity(e.target.value)} aria-describedby={describedBy} />
                       <datalist id="signup-cities">
                         {PAKISTAN_CITIES.map((c) => <option key={c} value={c} />)}
                       </datalist>
-                    </>
+                    </WithIcon>
                   )}
                 </AuthField>
                 <AuthField id="area" label="Area">
                   {(describedBy) => (
-                    <Input id="area" type="text" autoComplete="address-level3" placeholder="Latifabad Unit 7" value={area} onChange={(e) => setArea(e.target.value)} aria-describedby={describedBy} />
+                    <WithIcon icon={MapPin}>
+                      <Input id="area" type="text" autoComplete="address-level3" placeholder="Latifabad Unit 7" className={ICON_INPUT} value={area} onChange={(e) => setArea(e.target.value)} aria-describedby={describedBy} />
+                    </WithIcon>
                   )}
                 </AuthField>
               </div>
@@ -736,13 +757,14 @@ export function SignupPage() {
               >
                 {(describedBy, invalid) => (
                   <div className="relative flex items-center">
-                    <span className="pointer-events-none absolute left-3.5 select-none text-base text-ink-muted" aria-hidden="true">+92</span>
+                    <Phone className={ICON_CLASS} aria-hidden="true" />
+                    <span className="pointer-events-none absolute left-10 select-none text-base text-ink-muted sm:text-sm" aria-hidden="true">+92</span>
                     <Input
                       id="phone"
                       type="tel"
                       inputMode="tel"
                       autoComplete="tel-national"
-                      className="pl-14"
+                      className={`${ICON_INPUT} !pl-[4.5rem]`}
                       placeholder="312 3456789"
                       aria-describedby={describedBy}
                       aria-invalid={invalid || undefined}
@@ -754,17 +776,20 @@ export function SignupPage() {
 
               <AuthField id="address" label="Full address" required error={addressError}>
                 {(describedBy, invalid) => (
-                  <Input
-                    id="address"
-                    type="text"
-                    autoComplete="street-address"
-                    placeholder="House 12, Latifabad Unit 7, Hyderabad"
-                    value={address}
-                    onChange={(e) => handleAddressChange(e.target.value)}
-                    aria-describedby={describedBy}
-                    aria-invalid={invalid || undefined}
-                    required
-                  />
+                  <WithIcon icon={Home}>
+                    <Input
+                      id="address"
+                      type="text"
+                      autoComplete="street-address"
+                      placeholder="House 12, Latifabad Unit 7, Hyderabad"
+                      className={ICON_INPUT}
+                      value={address}
+                      onChange={(e) => handleAddressChange(e.target.value)}
+                      aria-describedby={describedBy}
+                      aria-invalid={invalid || undefined}
+                      required
+                    />
+                  </WithIcon>
                 )}
               </AuthField>
             </fieldset>
@@ -785,23 +810,22 @@ export function SignupPage() {
                 />
               )}
 
-              <section aria-label="Your details" className="divide-y divide-line rounded-xl border border-line" data-testid="signup-summary">
+              <section aria-label="Your details" className="grid divide-y divide-line rounded-xl border border-line bg-counter/40 sm:grid-cols-2 sm:divide-x sm:divide-y-0" data-testid="signup-summary">
                 {summary.map((block) => (
-                  <div key={block.step} className="flex items-start gap-3 p-4">
-                    <dl className="min-w-0 flex-1 space-y-1">
+                  <dl key={block.step} className="min-w-0 space-y-1 p-4">
+                    <div className="flex items-center justify-between gap-2">
                       <dt className="text-sm font-semibold text-ink">{block.label}</dt>
-                      {block.rows.filter(([, v]) => v).map(([k, v]) => (
-                        <dd key={k} className="flex gap-2 text-sm">
-                          <span className="w-20 shrink-0 text-ink-muted">{k}</span>
-                          <span className="min-w-0 break-words text-ink">{v}</span>
-                        </dd>
-                      ))}
-                    </dl>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => openStep(block.step)} aria-label={`Edit ${block.label.toLowerCase()}`}>
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      Edit
-                    </Button>
-                  </div>
+                      <button type="button" onClick={() => openStep(block.step)} aria-label={`Edit ${block.label.toLowerCase()}`} className={authLinkClass + ' inline-flex min-h-[32px] items-center gap-1 text-sm'}>
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        Edit
+                      </button>
+                    </div>
+                    {block.rows.filter(([, v]) => v).map(([k, v]) => (
+                      <dd key={k} className="min-w-0 break-words text-sm text-ink">
+                        <span className="sr-only">{k}: </span>{v}
+                      </dd>
+                    ))}
+                  </dl>
                 ))}
               </section>
 
