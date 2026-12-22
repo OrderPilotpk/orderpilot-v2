@@ -16,6 +16,7 @@ vi.mock('../api/onboarding.api', () => ({
 }));
 
 import { SignupPage } from '../features/auth/SignupPage';
+import { continueToStep, clearSignupDraft } from './signupTestSteps';
 import { useWorkspaceStore } from '../store/workspace.store';
 
 const PLAN = {
@@ -33,6 +34,12 @@ function fillValidForm(container: HTMLElement) {
   fireEvent.change(container.querySelector('#password')!, { target: { value: 'Password123!' } });
   fireEvent.click(container.querySelector('#terms')!);
 }
+/** Fills steps 1 to 3 and opens step 4, where the plans are. */
+async function openPlanStep() {
+  await screen.findByTestId('signup-plan-step');
+  fillValidForm(document.body);
+  await continueToStep();
+}
 const submit = () => fireEvent.click(screen.getByRole('button', { name: /Start free trial/i }));
 const arrive = (query: string) => window.history.replaceState({}, '', '/signup' + query);
 const checkedRadio = () => (screen.getAllByRole('radio') as HTMLInputElement[]).find((r) => r.checked);
@@ -44,18 +51,18 @@ describe('Sign-up PAYG option and ?model=payg preselection', () => {
     getPublicPlans.mockReset().mockResolvedValue([PLAN]);
     getPublicPayg.mockReset().mockResolvedValue(PAYG);
     useWorkspaceStore.setState({ currentUser: undefined, currentWorkspace: undefined });
+    clearSignupDraft();
   });
   afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
 
   it('lists PAYG with the backend terms and preselects it for ?model=payg without ticking consent', async () => {
     arrive('?model=payg');
     const { container } = render(<MemoryRouter><SignupPage /></MemoryRouter>);
-    await screen.findByTestId('signup-plan-step');
+    await openPlanStep();
     expect(checkedRadio()?.value).toBe('payg');
     expect(screen.getByTestId('payg-terms').textContent).toContain('5% commission');
     expect((container.querySelector('#plan-consent') as HTMLInputElement).checked).toBe(false);
 
-    fillValidForm(container);
     submit();
     expect((await screen.findByTestId('signup-plan-notice')).textContent).toMatch(/Accept the pay-as-you-go terms/);
     expect(signup).not.toHaveBeenCalled();
@@ -71,30 +78,31 @@ describe('Sign-up PAYG option and ?model=payg preselection', () => {
     getPublicPayg.mockResolvedValue(null);
     arrive('?model=payg');
     render(<MemoryRouter><SignupPage /></MemoryRouter>);
-    await screen.findByTestId('signup-plan-step');
+    await openPlanStep();
     expect(screen.queryByTestId('plan-option-payg')).toBeNull();
     expect(checkedRadio()).toBeUndefined();
     cleanup();
+    clearSignupDraft();
 
     getPublicPayg.mockResolvedValue(PAYG);
     arrive('?plan=starter&model=payg');
     render(<MemoryRouter><SignupPage /></MemoryRouter>);
-    await screen.findByTestId('signup-plan-step');
+    await openPlanStep();
     expect(checkedRadio()?.value).toBe('starter');
   });
 
   it('still shows the monthly plans when the PAYG read fails, and asks again when the PAYG terms changed', async () => {
     getPublicPayg.mockRejectedValue(new Error('offline'));
     render(<MemoryRouter><SignupPage /></MemoryRouter>);
-    await screen.findByTestId('signup-plan-step');
+    await openPlanStep();
     expect(screen.getAllByRole('radio')).toHaveLength(1);
     cleanup();
+    clearSignupDraft();
 
     getPublicPayg.mockReset().mockResolvedValue(PAYG);
     arrive('?model=payg');
     const { container } = render(<MemoryRouter><SignupPage /></MemoryRouter>);
-    await screen.findByTestId('signup-plan-step');
-    fillValidForm(container);
+    await openPlanStep();
     fireEvent.click(container.querySelector('#plan-consent')!);
     signup.mockRejectedValueOnce(Object.assign(new Error('changed'), { code: 'PAYG_TERMS_CHANGED' }));
     getPublicPayg.mockResolvedValue({ ...PAYG, commission_percent: '6', terms_version: 'def456' });

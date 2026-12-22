@@ -15,6 +15,7 @@ vi.mock('../api/onboarding.api', () => ({
 }));
 
 import { SignupPage } from '../features/auth/SignupPage';
+import { continueToStep, clearSignupDraft } from './signupTestSteps';
 import { useWorkspaceStore } from '../store/workspace.store';
 
 const PLAN = {
@@ -33,7 +34,10 @@ function fillValidForm(container: HTMLElement) {
   fireEvent.click(container.querySelector('#terms')!);
 }
 
-const submit = () => fireEvent.click(screen.getByRole('button', { name: /Start free trial/i }));
+const submit = async () => {
+  await continueToStep();
+  fireEvent.click(screen.getByRole('button', { name: /Start free trial/i }));
+};
 const renderSignup = () => render(<MemoryRouter><SignupPage /></MemoryRouter>);
 
 describe('Sign-up plan step (monthly onboarding)', () => {
@@ -42,6 +46,7 @@ describe('Sign-up plan step (monthly onboarding)', () => {
     getConfig.mockReset();
     getPublicPlans.mockReset();
     useWorkspaceStore.setState({ currentUser: undefined, currentWorkspace: undefined });
+    clearSignupDraft();
   });
   afterEach(() => cleanup());
 
@@ -50,12 +55,13 @@ describe('Sign-up plan step (monthly onboarding)', () => {
     const { container } = renderSignup();
     await waitFor(() => expect(getConfig).toHaveBeenCalled());
     fillValidForm(container);
-    submit();
+    await submit();
 
     await waitFor(() => expect(signup).toHaveBeenCalled());
     expect(screen.queryByTestId('signup-plan-step')).toBeNull();
     expect(getPublicPlans).not.toHaveBeenCalled();
-    expect(Object.keys(signup.mock.calls[0][0]).sort()).toEqual(['address', 'business_name', 'business_type', 'city', 'email', 'name', 'password', 'phone']);
+    // The sign-up's own fields (now with how the restaurant serves, step 3), and nothing about plans.
+    expect(Object.keys(signup.mock.calls[0][0]).sort()).toEqual(['address', 'business_name', 'business_type', 'city', 'delivery', 'dine_in', 'email', 'name', 'password', 'phone', 'prep_time', 'takeaway']);
   });
 
   it('falls back to the plain sign-up when the config cannot be read', async () => {
@@ -63,7 +69,7 @@ describe('Sign-up plan step (monthly onboarding)', () => {
     const { container } = renderSignup();
     await waitFor(() => expect(getConfig).toHaveBeenCalled());
     fillValidForm(container);
-    submit();
+    await submit();
     await waitFor(() => expect(signup).toHaveBeenCalled());
     expect(screen.queryByTestId('signup-plan-step')).toBeNull();
   });
@@ -75,8 +81,10 @@ describe('Sign-up plan step (monthly onboarding)', () => {
     });
 
     it('lists the public plans as radios and names plan, version and price in the consent', async () => {
-      renderSignup();
+      const { container } = renderSignup();
       expect(await screen.findByTestId('signup-plan-step')).toBeTruthy();
+      fillValidForm(container);
+      await continueToStep();
       expect(screen.getAllByRole('radio')).toHaveLength(2);
       expect(screen.getByTestId('plan-price-starter').textContent).toBe('Rs. 5,000 per month');
       expect(screen.getByText('WhatsApp AI assistant')).toBeTruthy();
@@ -92,11 +100,12 @@ describe('Sign-up plan step (monthly onboarding)', () => {
       const { container } = renderSignup();
       await screen.findByTestId('signup-plan-step');
       fillValidForm(container);
+      await continueToStep();
 
-      submit();
+      await submit();
       expect((await screen.findByTestId('signup-plan-notice')).textContent).toMatch(/Choose a plan/);
       fireEvent.click(screen.getAllByRole('radio')[0]);
-      submit();
+      await submit();
       await waitFor(() => expect(screen.getByTestId('signup-plan-notice').textContent).toMatch(/Accept the plan/));
       expect(signup).not.toHaveBeenCalled();
     });
@@ -105,9 +114,10 @@ describe('Sign-up plan step (monthly onboarding)', () => {
       const { container } = renderSignup();
       await screen.findByTestId('signup-plan-step');
       fillValidForm(container);
+      await continueToStep();
       fireEvent.click(screen.getAllByRole('radio')[0]);
       fireEvent.click(container.querySelector('#plan-consent')!);
-      submit();
+      await submit();
 
       await waitFor(() => expect(signup).toHaveBeenCalled());
       expect(signup.mock.calls[0][0]).toMatchObject({
@@ -119,11 +129,12 @@ describe('Sign-up plan step (monthly onboarding)', () => {
       const { container } = renderSignup();
       await screen.findByTestId('signup-plan-step');
       fillValidForm(container);
+      await continueToStep();
       fireEvent.click(screen.getAllByRole('radio')[0]);
       fireEvent.click(container.querySelector('#plan-consent')!);
       signup.mockRejectedValueOnce(Object.assign(new Error('changed'), { code: 'PLAN_TERMS_CHANGED' }));
       getPublicPlans.mockResolvedValue([{ ...PLAN, version: 4, price: { amount_minor: 600000, currency: 'PKR', interval: 'month' } }, OTHER]);
-      submit();
+      await submit();
 
       expect((await screen.findByTestId('signup-plan-notice')).textContent).toMatch(/price or terms .* changed/i);
       await waitFor(() => expect(screen.getByTestId('plan-price-starter').textContent).toBe('Rs. 6,000 per month'));
@@ -134,6 +145,8 @@ describe('Sign-up plan step (monthly onboarding)', () => {
     it('is keyboard operable: radios and the consent box are native, labelled inputs reachable in order', async () => {
       const { container } = renderSignup();
       await screen.findByTestId('signup-plan-step');
+      fillValidForm(container);
+      await continueToStep();
       const radios = screen.getAllByRole('radio') as HTMLInputElement[];
       radios.forEach((r) => expect(r.tabIndex).toBeGreaterThanOrEqual(0));
       expect(radios.every((r) => r.name === 'plan')).toBe(true);
@@ -151,29 +164,36 @@ describe('Sign-up plan step (monthly onboarding)', () => {
         arrive('?plan=growth');
         const { container } = renderSignup();
         await screen.findByTestId('signup-plan-step');
+        fillValidForm(container);
+        await continueToStep();
         const radios = screen.getAllByRole('radio') as HTMLInputElement[];
         expect(radios.find((r) => r.checked)?.closest('label')?.textContent).toContain('Growth');
         expect((document.getElementById('plan-consent') as HTMLInputElement).checked).toBe(false);
 
-        fillValidForm(container);
-        submit();
+      await continueToStep();
+        await submit();
         expect((await screen.findByTestId('signup-plan-notice')).textContent).toMatch(/Accept the plan/);
         expect(signup).not.toHaveBeenCalled();
         fireEvent.click(document.getElementById('plan-consent')!);
-        submit();
+        await submit();
         await waitFor(() => expect(signup).toHaveBeenCalled());
         expect(signup.mock.calls[0][0]).toMatchObject({ plan_slug: 'growth', plan_version: 1 });
       });
 
       it('ignores an unknown or malformed plan in the link', async () => {
         arrive('?plan=does-not-exist');
-        renderSignup();
+        const first = renderSignup();
         await screen.findByTestId('signup-plan-step');
+        fillValidForm(first.container);
+        await continueToStep();
         expect((screen.getAllByRole('radio') as HTMLInputElement[]).some((r) => r.checked)).toBe(false);
         cleanup();
         arrive('?plan=%3Cscript%3E');
-        renderSignup();
+        clearSignupDraft();
+        const second = renderSignup();
         await screen.findByTestId('signup-plan-step');
+        fillValidForm(second.container);
+        await continueToStep();
         expect((screen.getAllByRole('radio') as HTMLInputElement[]).some((r) => r.checked)).toBe(false);
       });
     });
