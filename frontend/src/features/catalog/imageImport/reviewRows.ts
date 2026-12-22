@@ -66,6 +66,8 @@ export interface ReviewRow {
   note: string;
   /** Set when an item with this name already exists; holds that item's category. */
   existingCategory: string | null;
+  /** The item with this name exists as an add-on item (it is not listed among the dishes). */
+  existingAddon: boolean;
   /** AI-suggested details, or null when none arrived for this item. */
   details: ReviewDetails | null;
 }
@@ -105,9 +107,13 @@ const norm = (s: string) => s.trim().toLowerCase();
  * The AI's items as editable rows. An item whose name is already on the menu starts unticked: the bulk import never creates a second item
  * with the same name, in any category, so ticking it would do nothing.
  */
-export function toReviewRows(items: MenuImageImportItem[], existing: Pick<MenuItem, 'name' | 'categoryName'>[]): ReviewRow[] {
+export function toReviewRows(items: MenuImageImportItem[], existing: Pick<MenuItem, 'name' | 'categoryName' | 'is_addon'>[]): ReviewRow[] {
   const byName = new Map<string, string>();
-  for (const item of existing) byName.set(norm(item.name), item.categoryName || '');
+  const addonNames = new Set<string>();
+  for (const item of existing) {
+    byName.set(norm(item.name), item.categoryName || '');
+    if (item.is_addon) addonNames.add(norm(item.name));
+  }
 
   return items.map((item) => {
     const existingCategory = byName.has(norm(item.name)) ? byName.get(norm(item.name)) ?? '' : null;
@@ -122,6 +128,7 @@ export function toReviewRows(items: MenuImageImportItem[], existing: Pick<MenuIt
       confidence: item.confidence === 'high' ? 'high' : 'low',
       note: item.note || '',
       existingCategory,
+      existingAddon: existingCategory !== null && addonNames.has(norm(item.name)),
       details: toReviewDetails(item.details, item.id),
     };
   });
@@ -255,7 +262,8 @@ export function toBulkItems(rows: ReviewRow[], includeAi = false): BulkItem[] {
       ingredients: [],
       aiDetails: { aliases: [], ingredients: [], variants, addOns: [] },
     };
-    if (sides.has(r.key)) item.is_addon = true;
+    // A side (raita, naan...) stays a normal dish the owner can see and delete; only the link to the main item is made. (It used to become a
+    // hidden add-on item, which "Delete all" did not remove and which later showed up as "already in your menu".)
     if (!d) return item;
 
     const aliases = splitList(d.aliases);

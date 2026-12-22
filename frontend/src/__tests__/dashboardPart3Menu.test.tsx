@@ -105,6 +105,25 @@ describe('the menu header', () => {
     expect(labels).toEqual(['Categories', 'Add-ons', 'Import from photos', 'Import from CSV', 'Upload a menu flyer']);
   });
 
+  it('offers to remove categories that hold no item, and removes exactly those', async () => {
+    const bulkDeleteCategories = vi.fn().mockResolvedValue(undefined);
+    mockCatalog({ categories: [...CATEGORIES, { id: 'c9', name: 'Pizza', itemCount: 0, sortOrder: 3 }, { id: 'c8', name: 'Rolls', itemCount: 0, sortOrder: 4 }], bulkDeleteCategories });
+    renderPage();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'More menu tools' }), { key: 'Enter' });
+    const entry = await screen.findByTestId('menu-remove-empty-categories');
+    expect(entry.textContent).toContain('Remove 2 empty categories');
+    fireEvent.click(entry);
+    await waitFor(() => expect(bulkDeleteCategories).toHaveBeenCalledWith(['c9', 'c8']));
+  });
+
+  it('does not offer it when every category has items', async () => {
+    mockCatalog({ bulkDeleteCategories: vi.fn() });
+    renderPage();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'More menu tools' }), { key: 'Enter' });
+    await screen.findByTestId('menu-more-list');
+    expect(screen.queryByTestId('menu-remove-empty-categories')).toBeNull();
+  });
+
   it('summarises the menu in one line from real counts', () => {
     mockCatalog();
     renderPage();

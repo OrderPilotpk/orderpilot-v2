@@ -33,6 +33,9 @@ class MenuImageImportService
 {
     public const FEATURE = 'menu_image_import';
 
+    /** Part of the dedupe key: bump it whenever a run's result changes, so older cached runs are not replayed. */
+    public const RESULT_VERSION = 3;
+
     /** Shown to the owner for a run that failed, or that finished with a notice. */
     public const MESSAGES = [
         'no_menu_items' => "We couldn't find menu items in this image. Try a sharper, well-lit photo of the menu.",
@@ -70,7 +73,8 @@ class MenuImageImportService
         $hashes = array_column($images, 'hash');
         $sorted = $hashes;
         sort($sorted);
-        $imagesKey = hash('sha256', implode(',', $sorted));
+        // The version changes whenever what a run returns changes (prompt, details), so a run made by an older version is never replayed.
+        $imagesKey = hash('sha256', self::RESULT_VERSION.':'.implode(',', $sorted));
 
         [$import, $reused] = Cache::lock('menu-image-import:'.$business->id, 15)->block(10, function () use ($business, $user, $images, $hashes, $imagesKey) {
             $previous = MenuImageImport::withoutGlobalScopes()
