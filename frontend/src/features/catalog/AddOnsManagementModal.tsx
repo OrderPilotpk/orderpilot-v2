@@ -25,7 +25,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { formatPKR, cn } from '../../lib/utils';
-import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { MenuItem } from '../../types';
 
 interface AddOnsManagementModalProps {
@@ -42,6 +42,8 @@ interface DisplayAddOn {
   categoryId?: string;
   isAvailable: boolean;
   isRelational: boolean;
+  /** The add-on is its own add-on item (not a dish of the menu): deleting it deletes the item. */
+  isAddonItem?: boolean;
   relationshipId?: string;
   parentItemId?: string;
   parentItemName?: string;
@@ -57,6 +59,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   const [searchQuery, setSearchQuery] = useState('');
   const [dishSearch, setDishSearch] = useState('');
   const [hiddenAddOnKeys, setHiddenAddOnKeys] = useState<Set<string>>(new Set());
+  const [pendingDelete, setPendingDelete] = useState<DisplayAddOn | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Form State (Shared between Create and Edit modes)
   const [editingAddon, setEditingAddon] = useState<DisplayAddOn | null>(null);
@@ -105,6 +109,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
           categoryId: item.categoryId,
           isAvailable: item.isAvailable,
           isRelational: true,
+          isAddonItem: true,
           attachedParentDishIds: [],
           attachedItemNames: [],
         });
@@ -142,6 +147,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
               categoryId: resolvedCatId,
               isAvailable: resolvedAvail,
               isRelational: true,
+              isAddonItem: Boolean(catalogItem?.is_addon),
               attachedParentDishIds: [dish.id],
               attachedItemNames: [dish.name],
             });
@@ -220,46 +226,37 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
     }
   };
 
-  const handleDeleteAddOn = (addon: DisplayAddOn) => {
-    const key = addon.key;
+  // Asks first, then deletes at once. It used to wait ten seconds for an undo (a refresh in those seconds cancelled it), and it only
+  // unlinked the add-on from dishes, so an add-on item stayed and came back on the next load.
+  const handleDeleteAddOn = (addon: DisplayAddOn) => setPendingDelete(addon);
 
-    // 1. Optimistic removal from UI
-    setHiddenAddOnKeys((prev) => new Set(prev).add(key));
-    if (editingAddon?.key === key) {
-      resetForm();
+  const confirmDeleteAddOn = async () => {
+    const addon = pendingDelete;
+    if (!addon) return;
+    setIsDeleting(true);
+    try {
+      if (addon.isAddonItem && addon.addonItemId) {
+        // Deleting the add-on item also removes its links to dishes.
+        await catalogApi.deleteMenuItem(addon.addonItemId);
+      } else if (addon.isRelational && (addon.id || addon.addonItemId)) {
+        // A dish of the menu used as an add-on: only the links go, the dish stays on the menu.
+        await catalogApi.detachAddOn(addon.id || addon.addonItemId!);
+      } else if (addon.relationshipId) {
+        await catalogApi.detachAddOn(addon.relationshipId, addon.parentItemId);
+      }
+      setHiddenAddOnKeys((prev) => new Set(prev).add(addon.key));
+      if (editingAddon?.key === addon.key) resetForm();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['menu-items'] }),
+        queryClient.invalidateQueries({ queryKey: ['menu-categories'] }),
+      ]);
+      toast.success(`Deleted add-on "${addon.name}".`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || `Failed to delete add-on "${addon.name}". Please try again.`);
+    } finally {
+      setIsDeleting(false);
+      setPendingDelete(null);
     }
-
-    // 2. Trigger 10-second countdown undo toast
-    showDeleteUndoToast({
-      itemName: `Add-on "${addon.name}"`,
-      itemType: 'Add-on',
-      durationSeconds: 10,
-      onUndo: () => {
-        setHiddenAddOnKeys((prev) => {
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-      },
-      onCommit: async () => {
-        try {
-          if (addon.isRelational && (addon.id || addon.addonItemId)) {
-            await catalogApi.detachAddOn(addon.id || addon.addonItemId!);
-          } else if (addon.relationshipId) {
-            await catalogApi.detachAddOn(addon.relationshipId, addon.parentItemId);
-          }
-          await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-        } catch (err: any) {
-          console.error('Failed to detach add-on:', err);
-          setHiddenAddOnKeys((prev) => {
-            const next = new Set(prev);
-            next.delete(key);
-            return next;
-          });
-          toast.error('Failed to detach add-on. Restored.');
-        }
-      },
-    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -390,6 +387,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   };
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent
         className="max-w-4xl p-0 overflow-hidden rounded-2xl border border-line shadow-raised"
@@ -748,7 +746,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                             type="button"
                             onClick={() => handleDeleteAddOn(addon)}
                             className="p-1.5 rounded-lg text-ink-subtle hover:text-danger hover:bg-danger-soft transition-colors"
-                            title="Detach / Remove Add-on"
+                            title="Delete add-on"
+                            aria-label={`Delete add-on ${addon.name}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -769,5 +768,20 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
         </div>
       </DialogContent>
     </Dialog>
+    <ConfirmModal
+      isOpen={pendingDelete !== null}
+      onClose={() => setPendingDelete(null)}
+      onConfirm={confirmDeleteAddOn}
+      title={`Delete add-on "${pendingDelete?.name ?? ''}"?`}
+      description={
+        pendingDelete?.isAddonItem
+          ? 'This deletes the add-on permanently and removes it from every dish. It cannot be brought back; you would have to add it again.'
+          : 'This removes the add-on from the dishes it is attached to. The dish itself stays on your menu.'
+      }
+      confirmText={pendingDelete?.isAddonItem ? 'Delete permanently' : 'Remove add-on'}
+      loadingText="Deleting..."
+      isLoading={isDeleting}
+    />
+    </>
   );
 }

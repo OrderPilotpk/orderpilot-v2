@@ -18,7 +18,7 @@ import { DealsManagementSection } from './DealsManagementSection';
 import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText, UtensilsCrossed, ImagePlus, Lock } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { ListPagination } from '../../components/shared/ListPagination';
-import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { useInAppShell } from '../../components/layout/appShellContext';
 
 function MenuItemThumb({ src }: { src: string }) {
@@ -138,8 +138,10 @@ export function MenuPage() {
   // Deletion and selection
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [hiddenItemIds, setHiddenItemIds] = useState<Set<string>>(new Set());
-  const [deletingItemId] = useState<string | null>(null);
-  const [isBulkDeleting] = useState(false);
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  // What the warning asks about: one dish, or the selected dishes. Nothing is deleted until the owner confirms.
+  const [pendingDelete, setPendingDelete] = useState<{ kind: 'one'; item: MenuItem } | { kind: 'many'; ids: string[] } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     if (type === 'success') toast.success(message);
@@ -216,36 +218,49 @@ export function MenuPage() {
     setFormOpen(true);
   };
 
-  // Single item delete with instant optimistic UI and a 10 second undo toast
-  const handleDeleteSingle = (item: MenuItem) => {
-    setHiddenItemIds((prev) => new Set(prev).add(item.id));
-    setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
+  // Deleting asks first, then deletes at once: it used to wait ten seconds for an undo, and a page refresh in those seconds cancelled it.
+  const handleDeleteSingle = (item: MenuItem) => setPendingDelete({ kind: 'one', item });
 
-    showDeleteUndoToast({
-      itemName: item.name,
-      itemType: 'Menu item',
-      durationSeconds: 10,
-      onUndo: () => {
-        setHiddenItemIds((prev) => {
-          const next = new Set(prev);
-          next.delete(item.id);
-          return next;
-        });
-      },
-      onCommit: async () => {
-        try {
-          await deleteItemAsync(item.id);
-        } catch (err: any) {
-          console.error('Failed to delete menu item:', err);
-          showToast(err?.response?.data?.message || err?.message || `Failed to delete "${item.name}". Please try again.`, 'error');
-          setHiddenItemIds((prev) => {
-            const next = new Set(prev);
-            next.delete(item.id);
-            return next;
-          });
-        }
-      },
+  const hide = (ids: string[]) => setHiddenItemIds((prev) => new Set([...prev, ...ids]));
+  const unhide = (ids: string[]) =>
+    setHiddenItemIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.delete(id));
+      return next;
     });
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.kind === 'one') {
+      const { item } = pendingDelete;
+      setDeletingItemId(item.id);
+      try {
+        await deleteItemAsync(item.id);
+        hide([item.id]);
+        setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
+        showToast(`Deleted "${item.name}".`);
+      } catch (err: any) {
+        unhide([item.id]);
+        showToast(err?.response?.data?.message || err?.message || `Failed to delete "${item.name}". Please try again.`, 'error');
+      } finally {
+        setDeletingItemId(null);
+        setPendingDelete(null);
+      }
+      return;
+    }
+    const { ids } = pendingDelete;
+    setIsBulkDeleting(true);
+    try {
+      await bulkDeleteItems(ids);
+      hide(ids);
+      setSelectedItemIds([]);
+      showToast(`Deleted ${ids.length} ${ids.length === 1 ? 'item' : 'items'}.`);
+    } catch (err: any) {
+      showToast(err?.response?.data?.message || err?.message || 'Failed to delete the selected items.', 'error');
+    } finally {
+      setIsBulkDeleting(false);
+      setPendingDelete(null);
+    }
   };
 
   // Visible item IDs based on active filter
@@ -257,53 +272,17 @@ export function MenuPage() {
     setSelectedItemIds([]);
   }, [selectedCategory, searchQuery]);
 
-  // Bulk delete with instant optimistic UI and a 10 second undo toast
   const handleBulkDelete = () => {
     const idsToDelete = selectedItemIds.filter((id) => visibleItemIds.includes(id));
-    if (idsToDelete.length === 0) return;
-    const count = idsToDelete.length;
-
-    setHiddenItemIds((prev) => {
-      const next = new Set(prev);
-      idsToDelete.forEach((id) => next.add(id));
-      return next;
-    });
-    setSelectedItemIds([]);
-
-    showDeleteUndoToast({
-      itemName: `${count} menu items`,
-      itemType: 'Selected',
-      durationSeconds: 10,
-      onUndo: () => {
-        setHiddenItemIds((prev) => {
-          const next = new Set(prev);
-          idsToDelete.forEach((id) => next.delete(id));
-          return next;
-        });
-        setSelectedItemIds(idsToDelete);
-      },
-      onCommit: async () => {
-        try {
-          await bulkDeleteItems(idsToDelete);
-        } catch (err: any) {
-          console.error('Failed bulk delete:', err);
-          showToast(err?.response?.data?.message || err?.message || 'Failed to delete selected items.', 'error');
-          setHiddenItemIds((prev) => {
-            const next = new Set(prev);
-            idsToDelete.forEach((id) => next.delete(id));
-            return next;
-          });
-          setSelectedItemIds(idsToDelete);
-        }
-      },
-    });
+    if (idsToDelete.length > 0) setPendingDelete({ kind: 'many', ids: idsToDelete });
   };
 
   const toggleSelectItem = (id: string) => {
     setSelectedItemIds((prev) => (prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]));
   };
 
-  // "Select all" means the dishes on this page, so what is deleted is what the owner can see.
+  // The checkbox selects the dishes on this page; the selection bar then offers every dish in the list (all pages).
+  const allVisibleSelected = visibleItemIds.length > 0 && visibleItemIds.every((id) => selectedItemIds.includes(id));
   const allFilteredSelected = pageItemIds.length > 0 && pageItemIds.every((id) => selectedItemIds.includes(id));
 
   const toggleSelectAll = () => {
@@ -484,10 +463,11 @@ export function MenuPage() {
               data-testid="menu-category-select"
             >
               {categories.map((cat) => {
-                const count = cat.id === 'cat_all' ? dishes.length : categoryCounts.get(cat.id) ?? 0;
+                // "All categories" counts the categories; a category counts its dishes. The dish total is under the list.
+                const count = categoryCounts.get(cat.id) ?? 0;
                 return (
                   <option key={cat.id} value={cat.id}>
-                    {cat.id === 'cat_all' ? 'All categories' : cat.name} ({count})
+                    {cat.id === 'cat_all' ? `All categories (${realCategories.length})` : `${cat.name} (${count})`}
                   </option>
                 );
               })}
@@ -523,9 +503,22 @@ export function MenuPage() {
           {/* Selection bar: appears only when something is selected */}
           {selectedItemIds.length > 0 && (
             <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-strong bg-paper px-4 py-2 shadow-raised" data-testid="menu-selection-bar">
-              <p className="text-sm font-semibold text-ink">
-                {selectedItemIds.length} {selectedItemIds.length === 1 ? 'item' : 'items'} selected
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p className="text-sm font-semibold text-ink">
+                  {selectedItemIds.length} {selectedItemIds.length === 1 ? 'item' : 'items'} selected
+                </p>
+                {!allVisibleSelected && visibleItemIds.length > pageItemIds.length && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedItemIds(visibleItemIds)}
+                    disabled={isBulkDeleting}
+                    data-testid="menu-select-all-pages"
+                  >
+                    Select all {visibleItemIds.length} {selectedCategory === 'cat_all' && !searchQuery ? 'dishes' : 'dishes in this list'}
+                  </Button>
+                )}
+              </div>
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setSelectedItemIds([])} disabled={isBulkDeleting}>
                   Clear selection
@@ -700,6 +693,21 @@ export function MenuPage() {
       {photoImportOpen && <MenuImageImportDialog isOpen={photoImportOpen} onClose={() => setPhotoImportOpen(false)} />}
       {categoryModalOpen && <CategoryFormModal isOpen={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} />}
       {addOnsModalOpen && <AddOnsManagementModal isOpen={addOnsModalOpen} onClose={() => setAddOnsModalOpen(false)} />}
+      <ConfirmModal
+        isOpen={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+        title={
+          pendingDelete?.kind === 'one'
+            ? `Delete "${pendingDelete.item.name}"?`
+            : `Delete ${pendingDelete?.ids.length ?? 0} ${pendingDelete?.ids.length === 1 ? 'item' : 'items'}?`
+        }
+        description="This deletes permanently. It cannot be brought back; you would have to add it again. The assistant and the storefront stop offering it at once."
+        confirmText="Delete permanently"
+        loadingText="Deleting..."
+        isLoading={deletingItemId !== null || isBulkDeleting}
+      />
+
     </div>
   );
 }

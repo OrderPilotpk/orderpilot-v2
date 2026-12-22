@@ -89,7 +89,7 @@ class MenuImageEnrichmentTest extends TestCase
             'dietary_type' => 'non_vegetarian',
             'serving_size' => '2-3 people',
             'prep_time_minutes' => 25,
-            'add_ons' => ['Garlic Mayo Dip'],
+            'add_ons' => [],                                   // the AI no longer suggests add-ons: it named sides the menu did not have
         ], $parser->details()[1]);
     }
 
@@ -125,7 +125,7 @@ class MenuImageEnrichmentTest extends TestCase
         $this->assertNull($daal['dietary_type'], 'halal is never claimed by the AI');
         $this->assertNull($daal['serving_size']);
         $this->assertNull($daal['prep_time_minutes'], 'outside 5-90');
-        $this->assertSame(['Rice', 'Naan', 'Roti'], $daal['add_ons'], 'itself dropped, at most 3');
+        $this->assertSame([], $daal['add_ons'], 'suggested add-ons are ignored');
 
         $kheer = $parser->details()[2];
         $this->assertSame('', $kheer['description']);
@@ -134,6 +134,7 @@ class MenuImageEnrichmentTest extends TestCase
 
         $this->assertArrayNotHasKey(3, $parser->details());
         $this->assertSame(6, $parser->invalidCount());
+        $this->assertSame(['not_json' => 1, 'unknown_item' => 3, 'repeated_item' => 1, 'no_usable_field' => 1], $parser->dropReasons(), 'why, for the log');
     }
 
     public function test_allowed_values_and_lengths(): void
@@ -214,7 +215,9 @@ class MenuImageEnrichmentTest extends TestCase
         $this->upload($user, $business)->assertStatus(202);
 
         $calls = $this->bedrock->enrichStreamCalls;
-        $this->assertCount(3, $calls, '5 items in batches of 2');
+        $this->assertCount(6, $calls, '5 items in batches of 2, then (the fake answers nothing) the missed ones once more');
+        $retry = array_map(fn ($l) => json_decode($l, true)['n'], explode("\n", $calls[3]['messages'][0]['content'][0]['text']));
+        $this->assertSame(['Chicken Biryani', 'Chicken Karahi'], $retry);
         $this->assertCount(1, $this->bedrock->streamCalls, 'one read of the pictures');
         $first = array_map(fn ($l) => json_decode($l, true), explode("\n", $calls[0]['messages'][0]['content'][0]['text']));
         $this->assertSame([1, 2], array_column($first, 'i'));
@@ -313,16 +316,20 @@ class MenuImageEnrichmentTest extends TestCase
 
         $data = $this->upload($user, $business)->json('data');
 
-        $this->assertCount(1, $this->bedrock->enrichConverseCalls);
+        $this->assertCount(2, $this->bedrock->enrichConverseCalls, 'the batch, then the two items it missed once more');
+        $retry = array_map(fn ($l) => json_decode($l, true)['i'], explode("\n", $this->bedrock->enrichConverseCalls[1]['messages'][0]['content'][0]['text']));
+        $this->assertSame([1, 2], $retry, 'only the missed items, numbered afresh');
         $this->assertSame('done', $data['status']);
         $this->assertSame(2, $data['enriched_count']);
         $this->assertSame('enrich_partial', $data['enrich_error_code'], 'two of four items got details');
 
         $calls = AiProviderCall::query()->where('business_id', $business->id)->get()
             ->filter(fn ($c) => $c->raw_response_metadata['feature'] === MenuItemEnricher::FEATURE)->sortBy('attempt_index')->values();
-        $this->assertSame([AiProviderCall::STATUS_FAILED, AiProviderCall::STATUS_SUCCESS], $calls->pluck('status')->all());
-        $this->assertSame(['stream', 'converse'], $calls->map(fn ($c) => $c->raw_response_metadata['mode'])->all());
-        $this->assertSame(900, $calls[1]->input_tokens);
+        // Each call: the refused stream is metered as failed, the Converse fallback as a success (once for the batch, once for the retry).
+        $byMode = $calls->groupBy(fn ($c) => $c->raw_response_metadata['mode']);
+        $this->assertSame([AiProviderCall::STATUS_FAILED, AiProviderCall::STATUS_FAILED], $byMode['stream']->pluck('status')->all());
+        $this->assertSame([AiProviderCall::STATUS_SUCCESS, AiProviderCall::STATUS_SUCCESS], $byMode['converse']->pluck('status')->all());
+        $this->assertSame(900, $byMode['converse']->first()->input_tokens);
         $this->assertSame('stream', MenuImageImport::withoutGlobalScopes()->find($data['id'])->read_mode, 'the read mode is the read of the pictures');
     }
 
@@ -404,29 +411,38 @@ class MenuImageEnrichmentTest extends TestCase
         $this->assertSame('enrich_failed', $after->enrich_error_code);
     }
 
-    // ---- Add-ons: real prices only ---------------------------------------------------------------------------------------------------
+    // ---- Add-ons: none suggested -------------------------------------------------------------------------------------------------------
 
-    public function test_suggested_add_ons_link_to_real_items_and_never_get_an_invented_price(): void
+    public function test_the_ai_suggests_no_add_ons(): void
     {
+        $this->assertStringNotContainsString('"o"', MenuItemEnricher::SYSTEM_PROMPT);
+        $this->assertStringNotContainsString('Raita', MenuItemEnricher::SYSTEM_PROMPT, 'no example side the model would copy');
         [$user, $business] = $this->owner();
-        [, $other] = $this->owner();
-        $category = MenuCategory::create(['business_id' => $business->id, 'name' => 'Drinks', 'sort_order' => 1, 'is_active' => true]);
-        $lassi = MenuItem::create(['business_id' => $business->id, 'category_id' => $category->id, 'name' => 'Sweet Lassi', 'price' => 180, 'aliases' => ['lassi']]);
-        $otherCategory = MenuCategory::create(['business_id' => $other->id, 'name' => 'Sides', 'sort_order' => 1, 'is_active' => true]);
-        MenuItem::create(['business_id' => $other->id, 'category_id' => $otherCategory->id, 'name' => 'Salad', 'price' => 99]);
         $this->bedrock->chunks = [implode("\n", self::LINES)];
-        $this->bedrock->enrichChunks = [[self::line(1, ['s' => 'medium', 'o' => ['raita', 'Lassi', 'Salad']]), "\n", self::line(2, ['o' => ['Plain Naan', 'Chicken Karahi']])]];
+        $this->bedrock->enrichChunks = [[self::line(1, ['s' => 'medium', 'o' => ['raita', 'Naan']]), "\n", self::line(2, ['s' => 'hot', 'o' => ['Plain Naan']])]];
 
         $items = $this->upload($user, $business)->json('data.items');
 
-        $this->assertSame([
-            ['name' => 'raita', 'row' => 'r3', 'side' => true],                                   // an item of this import: its row
-            ['name' => 'Sweet Lassi', 'item_id' => (string) $lassi->id, 'price' => 180],      // on the menu, by alias: its real price
-            ['name' => 'Salad'],                                                               // no match (another restaurant's is not one): no price
-        ], $items[0]['details']['add_ons']);
-        $this->assertSame([['name' => 'Plain Naan', 'row' => 'r4', 'side' => true]], $items[1]['details']['add_ons'], 'an item is never its own add-on');
-        $this->assertTrue(MenuImageImportService::isTypicalSide('mint raita'));
-        $this->assertFalse(MenuImageImportService::isTypicalSide('chicken karahi'));
+        $this->assertSame([], $items[0]['details']['add_ons'], 'an answer that still names add-ons is ignored');
+        $this->assertSame([], $items[1]['details']['add_ons']);
+    }
+
+    public function test_items_the_answer_missed_are_asked_once_more(): void
+    {
+        [$user, $business] = $this->owner();
+        $this->bedrock->chunks = [implode("\n", self::LINES)];
+        // The first answer has a broken line for item 2 and nothing for 3 and 4; the second answer completes them.
+        $this->bedrock->enrichChunks = [
+            [self::line(1, self::FULL)."\n", '{"i":2,"s":"hot"'."\n"],
+            [self::line(1, ['s' => 'hot'])."\n".self::line(2, ['s' => 'none'])."\n".self::line(3, ['m' => 5])."\n"],
+        ];
+
+        $data = $this->upload($user, $business)->json('data');
+
+        $this->assertCount(2, $this->bedrock->enrichStreamCalls);
+        $this->assertSame(4, $data['enriched_count']);
+        $this->assertNull($data['enrich_error_code'], 'no "could not be added" notice');
+        $this->assertSame('hot', $data['items'][1]['details']['spice_level']);
     }
 
     // ---- The daily limit -------------------------------------------------------------------------------------------------------------
@@ -438,7 +454,7 @@ class MenuImageEnrichmentTest extends TestCase
         $this->bedrock->chunks = [implode("\n", self::LINES)];
 
         $this->upload($user, $business, 1)->assertStatus(202);
-        $this->assertCount(4, $this->bedrock->enrichStreamCalls, 'four enrichment calls for one import');
+        $this->assertCount(8, $this->bedrock->enrichStreamCalls, 'four enrichment calls for one import, and (the fake answers nothing) four retries');
         $this->upload($user, $business, 2)->assertStatus(202);
         $this->upload($user, $business, 3)->assertStatus(429);
         $this->assertSame(2, MenuImageImport::withoutGlobalScopes()->count());

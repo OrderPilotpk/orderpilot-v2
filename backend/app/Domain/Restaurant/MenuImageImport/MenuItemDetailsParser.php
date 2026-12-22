@@ -23,13 +23,9 @@ final class MenuItemDetailsParser
 
     public const MAX_INGREDIENTS = 8;
 
-    public const MAX_ADDONS = 3;
-
     private const MAX_LINE_BYTES = 3000;
 
     private const MAX_TERM = 40;
-
-    private const MAX_ADDON_NAME = 60;
 
     private const MAX_SERVING = 40;
 
@@ -41,6 +37,9 @@ final class MenuItemDetailsParser
     private array $details = [];
 
     private int $invalid = 0;
+
+    /** @var array<string, int> why lines were dropped (counts only, for the log) */
+    private array $reasons = [];
 
     /**
      * @param  array<int, array{name: string, description?: string}>  $batch  the batch's items by their number (1..n)
@@ -68,7 +67,7 @@ final class MenuItemDetailsParser
         if (strlen($this->buffer) > self::MAX_LINE_BYTES) {
             $this->buffer = '';
             if (! $this->discarding) {
-                $this->invalid++;
+                $this->drop('too_long');
             }
             $this->discarding = true;
         }
@@ -102,6 +101,18 @@ final class MenuItemDetailsParser
         return $this->invalid;
     }
 
+    /** @return array<string, int> */
+    public function dropReasons(): array
+    {
+        return $this->reasons;
+    }
+
+    private function drop(string $reason): void
+    {
+        $this->invalid++;
+        $this->reasons[$reason] = ($this->reasons[$reason] ?? 0) + 1;
+    }
+
     private function line(string $line): ?int
     {
         $line = trim($line);
@@ -113,14 +124,24 @@ final class MenuItemDetailsParser
         if (is_string($n) && ctype_digit($n)) {
             $n = (int) $n;
         }
-        if (! is_int($n) || ! isset($this->batch[$n]) || isset($this->details[$n])) {
-            $this->invalid++;
+        if (! is_array($raw)) {
+            $this->drop('not_json');
+
+            return null;
+        }
+        if (! is_int($n) || ! isset($this->batch[$n])) {
+            $this->drop('unknown_item');
+
+            return null;
+        }
+        if (isset($this->details[$n])) {
+            $this->drop('repeated_item');
 
             return null;
         }
         $details = self::validate($raw, $this->batch[$n], $this->otherNames);
         if ($details === null) {
-            $this->invalid++;
+            $this->drop('no_usable_field');
 
             return null;
         }
@@ -156,7 +177,8 @@ final class MenuItemDetailsParser
         $aliases = self::terms($raw['a'] ?? null, self::MAX_ALIASES, self::MAX_TERM,
             fn (string $lower) => $lower !== $self && ! isset($others[$lower]));
         $ingredients = self::terms($raw['g'] ?? null, self::MAX_INGREDIENTS, self::MAX_TERM, fn () => true);
-        $addOns = self::terms($raw['o'] ?? null, self::MAX_ADDONS, self::MAX_ADDON_NAME, fn (string $lower) => $lower !== $self);
+        // No add-on suggestions: the AI named sides (naan, raita) the menu does not have. Add-ons are linked by the owner.
+        $addOns = [];
 
         $spice = is_string($raw['s'] ?? null) && in_array(strtolower(trim($raw['s'])), self::SPICE_LEVELS, true) ? strtolower(trim($raw['s'])) : null;
         $diet = is_string($raw['t'] ?? null) ? str_replace(['-', ' '], '_', strtolower(trim($raw['t']))) : null;
