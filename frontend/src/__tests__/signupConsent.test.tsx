@@ -4,9 +4,11 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 
 const signup = vi.fn();
+const checkAvailability = vi.fn();
 vi.mock('../api/auth.api', () => ({
   authApi: {
     signup: (...args: unknown[]) => signup(...args),
+    checkSignupAvailability: (...args: unknown[]) => checkAvailability(...args),
     resendVerification: vi.fn(),
   },
 }));
@@ -42,6 +44,10 @@ function renderSignup() {
 describe('SignupPage: one short form, free trial, explicit consent', () => {
   beforeEach(() => {
     signup.mockReset().mockResolvedValue({ approval_pending: true });
+    checkAvailability.mockReset().mockImplementation(async (f: { email?: string; phone?: string }) => ({
+      ...(f.email ? { email: { available: true } } : {}),
+      ...(f.phone ? { phone: { available: true } } : {}),
+    }));
     useWorkspaceStore.setState({ currentUser: undefined, currentWorkspace: undefined });
     clearSignupDraft();
   });
@@ -96,22 +102,20 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     expect(screen.getAllByText(/free trial/i).length).toBeGreaterThan(0);
   });
 
-  it('asks in four steps: account, restaurant, how you serve, then plan and terms; never timezone or currency', async () => {
+  it('asks in three steps: account, restaurant, then plan and terms; never hours, timezone or currency', async () => {
     const { container } = renderSignup();
 
-    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 4');
+    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 3');
     for (const id of ['name', 'email', 'password']) expect(container.querySelector(`#${id}`), id).toBeTruthy();
     expect((screen.getByTestId('signup-step-2') as HTMLElement).hidden).toBe(true);
     expect(screen.queryByText(/TIMEZONE/i)).toBeNull();
     expect(screen.queryByText(/CURRENCY/i)).toBeNull();
+    expect(container.querySelectorAll('input[type="time"]')).toHaveLength(0);
 
     fillValidForm(container);
     await continueToStep(2);
     expect(screen.getByTestId('signup-step-title').textContent).toBe('Your restaurant');
     await continueToStep(3);
-    expect(screen.getByTestId('signup-step-title').textContent).toBe('How you serve');
-    expect(screen.getByLabelText(/Delivery/)).toBeTruthy();
-    await continueToStep(4);
     expect(screen.getByTestId('signup-summary').textContent).toContain('Burger House Latifabad');
   });
 
@@ -119,26 +123,57 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     renderSignup();
     fireEvent.click(screen.getByTestId('signup-continue'));
     await waitFor(() => expect(screen.getByText('Please enter a valid email address')).toBeTruthy());
-    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 4');
+    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 3');
+    expect(checkAvailability).not.toHaveBeenCalled();
   });
 
-  it('opening hours are set later unless the owner chooses the same hours every day', async () => {
+  it('an email already registered stops step 1 with the message at the field', async () => {
+    checkAvailability.mockResolvedValueOnce({ email: { available: false, message: 'This email address is already registered. Please log in or use another email.' } });
     const { container } = renderSignup();
     fillValidForm(container);
-    await continueToStep(3);
-    expect(container.querySelectorAll('input[type="time"]')).toHaveLength(0);
-    fireEvent.click(screen.getByTestId('hours-same').querySelector('input')!);
-    expect(container.querySelectorAll('input[type="time"]')).toHaveLength(2);
+    fireEvent.click(screen.getByTestId('signup-continue'));
+
+    await waitFor(() => expect(screen.getByText('This email address is already registered. Please log in or use another email.')).toBeTruthy());
+    expect(checkAvailability).toHaveBeenCalledWith({ email: 'owner@burgerhouse.pk' });
+    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 3');
+    expect(container.querySelector('#email')!.getAttribute('aria-invalid')).toBe('true');
   });
 
-  it('sends how the restaurant serves and nothing about plans; hours only when chosen', async () => {
+  it('a WhatsApp number already registered stops step 2, checked in its +92 form', async () => {
+    const { container } = renderSignup();
+    fillValidForm(container);
+    await continueToStep(2);
+    checkAvailability.mockResolvedValueOnce({ phone: { available: false, message: 'This WhatsApp phone number is already registered. Please log in or use another number.' } });
+    fireEvent.click(screen.getByTestId('signup-continue'));
+
+    await waitFor(() => expect(screen.getByText('This WhatsApp phone number is already registered. Please log in or use another number.')).toBeTruthy());
+    expect(checkAvailability).toHaveBeenLastCalledWith({ phone: '+923001234567' });
+    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 2 of 3');
+  });
+
+  it('asks the server once per value: Back and Continue again do not ask again', async () => {
+    const { container } = renderSignup();
+    fillValidForm(container);
+    await continueToStep(2);
+    fireEvent.click(screen.getByRole('button', { name: /Back/ }));
+    await waitFor(() => expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 3'));
+    await continueToStep(2);
+    expect(checkAvailability.mock.calls.filter(([f]) => f.email)).toHaveLength(1);
+  });
+
+  it('a check that fails (offline) does not block: the sign-up checks again', async () => {
+    checkAvailability.mockRejectedValue(new Error('offline'));
+    const { container } = renderSignup();
+    fillValidForm(container);
+    await continueToStep();
+    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 3 of 3');
+  });
+
+  it('sends the restaurant and nothing about plans, hours or how it serves (set later in Settings)', async () => {
     const { container } = renderSignup();
     fillValidForm(container);
     fireEvent.change(container.querySelector('#city')!, { target: { value: 'Hyderabad' } });
     fireEvent.change(container.querySelector('#area')!, { target: { value: 'Latifabad' } });
-    await continueToStep(3);
-    fireEvent.click(screen.getByTestId('serve-dine-in').querySelector('input')!);
-    fireEvent.change(container.querySelector('#cuisine')!, { target: { value: 'Desi' } });
     await continueToStep();
     fireEvent.click(container.querySelector('#terms')!);
 
@@ -149,39 +184,9 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     expect(payload.business_name).toBe('Burger House Latifabad');
     expect(payload.city).toBe('Hyderabad');
     expect(payload.area).toBe('Latifabad');
-    expect(payload.cuisine).toBe('Desi');
-    expect(payload).toMatchObject({ delivery: true, takeaway: true, dine_in: true, prep_time: 20 });
-    expect(payload.hours).toBeUndefined();
-    expect(payload.requested_plan).toBeUndefined();
-    expect(payload.timezone).toBeUndefined();
-  });
-
-  it('sends the same hours for every day when the owner sets them', async () => {
-    const { container } = renderSignup();
-    fillValidForm(container);
-    await continueToStep(3);
-    fireEvent.click(screen.getByTestId('hours-same').querySelector('input')!);
-    fireEvent.change(container.querySelector('#open-time')!, { target: { value: '11:00' } });
-    fireEvent.change(container.querySelector('#close-time')!, { target: { value: '02:00' } });
-    await continueToStep();
-    fireEvent.click(container.querySelector('#terms')!);
-    fireEvent.click(submitButton());
-
-    await waitFor(() => expect(signup).toHaveBeenCalledTimes(1));
-    const hours = signup.mock.calls[0][0].hours;
-    expect(hours).toHaveLength(7);
-    expect(hours[0]).toEqual({ day_of_week: 0, open_time: '11:00', close_time: '02:00', is_closed: false });
-  });
-
-  it('a step 3 without any way to serve does not continue', async () => {
-    const { container } = renderSignup();
-    fillValidForm(container);
-    await continueToStep(3);
-    fireEvent.click(screen.getByTestId('serve-delivery').querySelector('input')!);
-    fireEvent.click(screen.getByTestId('serve-takeaway').querySelector('input')!);
-    fireEvent.click(screen.getByTestId('signup-continue'));
-    await waitFor(() => expect(screen.getByText('Choose at least one way customers get their food.')).toBeTruthy());
-    expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 3 of 4');
+    for (const key of ['hours', 'delivery', 'takeaway', 'dine_in', 'cuisine', 'prep_time', 'requested_plan', 'timezone']) {
+      expect(payload[key], key).toBeUndefined();
+    }
   });
 
   it('an email the server refuses opens step 1 with the message next to the field', async () => {
@@ -194,7 +199,7 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     fireEvent.click(container.querySelector('#terms')!);
     fireEvent.click(submitButton());
 
-    await waitFor(() => expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 4'));
+    await waitFor(() => expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 3'));
     expect(screen.getByText('This email address is already registered. Please log in or use another email.')).toBeTruthy();
   });
 
@@ -217,7 +222,7 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     fireEvent.click(submitButton());
 
     await waitFor(() => expect(screen.getByText(/Registration Received/i)).toBeTruthy());
-    expect(screen.getByTestId('signup-next-menu').textContent).toContain('Menu');
+    expect(screen.getByTestId('signup-next-setup').textContent).toContain('checklist');
     expect(screen.getByText(/free trial/i)).toBeTruthy();
     expect(screen.queryByText(/3-Day/i)).toBeNull();
   });

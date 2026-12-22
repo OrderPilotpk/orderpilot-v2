@@ -70,6 +70,9 @@ Route::prefix('v1')->group(function () {
     // Monthly onboarding (Phase 4): the public switch the sign-up page reads. false everywhere until the rollout control is turned on.
     Route::get('public/onboarding-config', [\App\Http\Controllers\Api\V1\MonthlyOnboardingController::class, 'config'])->middleware('throttle:60,1,get-public-onboarding-config');
 
+    // Sign-up step checks (email, WhatsApp number already registered): own per-address limit, so it never uses up the login quota.
+    Route::post('auth/signup/availability', [AuthController::class, 'signupAvailability'])->middleware('throttle:10,1,post-signup-availability');
+
     // Public Authentication
     Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);

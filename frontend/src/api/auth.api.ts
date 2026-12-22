@@ -313,6 +313,15 @@ export const authApi = {
     return res.data;
   },
 
+  /** Sign-up step check: whether the email or WhatsApp number is already registered (same rules as the sign-up). */
+  checkSignupAvailability: async (fields: { email?: string; phone?: string }) => {
+    const res = await apiClient<{ data: { email?: { available: boolean; message?: string }; phone?: { available: boolean; message?: string } } }>(
+      '/auth/signup/availability',
+      { method: 'POST', body: JSON.stringify(fields) },
+    );
+    return res.data;
+  },
+
   resendVerificationEmail: async (email: string) => {
     const res = await apiClient<{ data: { message: string } }>('/auth/email/resend', {
       method: 'POST',

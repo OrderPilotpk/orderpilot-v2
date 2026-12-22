@@ -1,4 +1,4 @@
-import { CheckCircle2 } from 'lucide-react';
+import { Check, CheckCircle2 } from 'lucide-react';
 import type { PublicPayg, PublicPlan } from '../../api/onboarding.api';
 import { formatPrice } from '../superadmin/finance/plans/planLogic';
 
@@ -26,13 +26,31 @@ export function paygTermsText(p: PublicPayg): string {
   return `${p.commission_percent}% commission on each eligible order (${cap}), prepaid wallet, minimum top-up ${formatPrice(p.minimum_topup_minor)}`;
 }
 
+/** A plan card: the chosen one has the accent ring, a tinted background and a check in its corner, so the choice is clear at a glance. */
+function cardClass(selected: boolean): string {
+  return [
+    'relative flex cursor-pointer flex-col gap-3 rounded-xl border p-4 transition-[box-shadow,background-color,border-color] focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2',
+    selected ? 'border-accent bg-accent-soft/40 shadow-sm ring-2 ring-accent' : 'border-line bg-paper hover:border-line-strong hover:bg-counter/50',
+  ].join(' ');
+}
+
+function SelectedBadge() {
+  return (
+    <span className="absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white" aria-hidden="true">
+      <Check className="h-3.5 w-3.5" strokeWidth={3} />
+    </span>
+  );
+}
+
 export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConsent, notice, payg, paygSelected = false, onSelectPayg }: Props) {
   const selected = paygSelected ? null : plans.find((p) => p.slug === selectedSlug) ?? null;
   return (
-    <fieldset className="space-y-4 border-t border-line pt-6" data-testid="signup-plan-step">
+    <fieldset className="space-y-4" data-testid="signup-plan-step">
       <legend className="sr-only">Choose your plan</legend>
-      <h2 className="text-base font-semibold text-ink" aria-hidden="true">Choose your plan</h2>
-      <p className="text-sm text-ink-muted">No payment is needed during your 14-day free trial. Your plan starts when the trial ends.</p>
+      <div>
+        <h3 className="text-base font-semibold text-ink" aria-hidden="true">Choose your plan</h3>
+        <p className="mt-0.5 text-sm text-ink-muted">No payment during the 14-day free trial.</p>
+      </div>
       {notice && <p role="alert" className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning" data-testid="signup-plan-notice">{notice}</p>}
 
       <div role="radiogroup" aria-label="Plans" className="grid gap-3 sm:grid-cols-2">
@@ -43,9 +61,11 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
             <label
               key={plan.slug}
               htmlFor={id}
-              className={`flex cursor-pointer flex-col gap-3 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-accent hover:bg-counter/60 ${checked ? 'border-accent bg-accent-soft/40' : 'border-line bg-paper'}`}
+              className={cardClass(checked)}
               data-testid={`plan-option-${plan.slug}`}
+              data-selected={checked || undefined}
             >
+              {checked && <SelectedBadge />}
               <span className="flex items-start gap-3">
                 <input
                   id={id}
@@ -57,8 +77,8 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
                   className="mt-1 h-5 w-5 shrink-0 accent-accent"
                 />
                 <span className="min-w-0">
-                  <span className="block text-base font-semibold text-ink">{plan.name}{plan.is_recommended ? <span className="ml-2 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent-strong">Recommended</span> : null}</span>
-                  <span className="block text-ink" data-testid={`plan-price-${plan.slug}`}><span className="text-2xl font-bold tracking-tight tabular-nums">{formatPrice(plan.price.amount_minor)}</span> <span className="text-sm text-ink-muted">per month</span></span>
+                  <span className="block pr-7 text-base font-semibold text-ink">{plan.name}{plan.is_recommended ? <span className="ml-2 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent-strong">Recommended</span> : null}</span>
+                  <span className="block text-ink" data-testid={`plan-price-${plan.slug}`}><span className="text-2xl font-bold tracking-tight tabular-nums">{formatPrice(plan.price.amount_minor)}</span> <span className="whitespace-nowrap text-sm text-ink-muted">per month</span></span>
                 </span>
               </span>
               {plan.description && <span className="text-sm text-ink-muted">{plan.description}</span>}
@@ -73,13 +93,15 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
         {payg && onSelectPayg && (
           <label
             htmlFor="plan-payg"
-            className={`flex cursor-pointer flex-col gap-3 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-accent hover:bg-counter/60 ${paygSelected ? 'border-accent bg-accent-soft/40' : 'border-line bg-paper'}`}
+            className={cardClass(paygSelected)}
             data-testid="plan-option-payg"
+            data-selected={paygSelected || undefined}
           >
+            {paygSelected && <SelectedBadge />}
             <span className="flex items-start gap-3">
               <input id="plan-payg" type="radio" name="plan" value="payg" checked={paygSelected} onChange={onSelectPayg} className="mt-1 h-5 w-5 shrink-0 accent-accent" />
               <span className="min-w-0">
-                <span className="block text-base font-semibold text-ink">Pay as you go</span>
+                <span className="block pr-7 text-base font-semibold text-ink">Pay as you go</span>
                 <span className="block text-sm text-ink-muted" data-testid="payg-terms">{paygTermsText(payg)}</span>
               </span>
             </span>
@@ -88,7 +110,7 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
       </div>
 
       {paygSelected && payg && (
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 rounded-xl border border-accent/30 bg-accent-soft/30 p-4">
           <input id="plan-consent" type="checkbox" checked={consent} onChange={(e) => onConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 rounded border-line-strong accent-accent focus-visible:ring-2 focus-visible:ring-accent" />
           <label htmlFor="plan-consent" className="cursor-pointer select-none text-base text-ink" data-testid="plan-consent-label">
             I accept pay as you go: {paygTermsText(payg)}, starting after my free trial.
@@ -97,7 +119,7 @@ export function SignupPlanStep({ plans, selectedSlug, onSelect, consent, onConse
       )}
 
       {selected && (
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 rounded-xl border border-accent/30 bg-accent-soft/30 p-4">
           <input
             id="plan-consent"
             type="checkbox"

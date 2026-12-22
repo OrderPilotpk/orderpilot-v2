@@ -274,6 +274,44 @@ class AuthController extends Controller
         return $response;
     }
 
+    /**
+     * Sign-up, step by step: whether the email (step 1) or the WhatsApp number (step 2) is already registered, checked with the same
+     * rules as the sign-up itself, so the step says it at once instead of the last step. The sign-up already tells this, so nothing new
+     * is disclosed; it has its own per-address limit (routes) and answers only for a well-formed value.
+     */
+    public function signupAvailability(Request $request): JsonResponse
+    {
+        if (! $this->platformSettingsService->isPublicSignupAllowed()) {
+            return ApiResponse::error('PUBLIC_SIGNUPS_DISABLED', 'Public registration is currently disabled. Please contact support.', 403);
+        }
+
+        $validated = $request->validate([
+            'email' => 'nullable|string|email|max:255',
+            'phone' => 'nullable|string|max:30',
+        ]);
+
+        $result = [];
+        if (! empty($validated['email'])) {
+            $taken = User::whereRaw('LOWER(email) = ?', [strtolower(trim($validated['email']))])->exists();
+            $result['email'] = $taken
+                ? ['available' => false, 'message' => 'This email address is already registered. Please log in or use another email.']
+                : ['available' => true];
+        }
+        if (! empty($validated['phone'])) {
+            $phone = $this->normalizePakistaniPhone($validated['phone']);
+            if ($phone === null) {
+                $result['phone'] = ['available' => false, 'message' => 'Please enter a valid Pakistani WhatsApp mobile number (e.g. 0312 3456789).'];
+            } else {
+                $taken = User::where('phone', $phone)->exists();
+                $result['phone'] = $taken
+                    ? ['available' => false, 'message' => 'This WhatsApp phone number is already registered. Please log in or use another number.']
+                    : ['available' => true];
+            }
+        }
+
+        return ApiResponse::success($result);
+    }
+
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
