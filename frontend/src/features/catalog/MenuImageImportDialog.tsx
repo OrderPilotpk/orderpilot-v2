@@ -13,7 +13,7 @@ import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.st
 import { isMonthlyAccess } from '../../lib/monthlyShell';
 import { cn, formatPKR } from '../../lib/utils';
 import { ACCEPTED_TYPES, downscaleImage } from './imageImport/downscaleImage';
-import { blocksAdding, idempotencyKeyFor, rowIssues, toBulkItems, toReviewRows, type ReviewDetails, type ReviewRow } from './imageImport/reviewRows';
+import { blocksAdding, idempotencyKeyFor, newReviewSession, rowIssues, toBulkItems, toReviewRows, type ReviewDetails, type ReviewRow } from './imageImport/reviewRows';
 import { DetailsEditor } from './imageImport/DetailsEditor';
 
 const MAX_IMAGES = 5;
@@ -89,6 +89,8 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [importId, setImportId] = useState<string | null>(null);
+  // One id per run of the dialog, so a new session never replays an earlier one's add (see idempotencyKeyFor).
+  const [reviewSession, setReviewSession] = useState(newReviewSession);
   const [firstRun, setFirstRun] = useState<MenuImageImportRun | undefined>(undefined);
   const [uploading, setUploading] = useState(false);
   const [rows, setRows] = useState<ReviewRow[]>([]);
@@ -164,6 +166,7 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
       const { run: started } = await menuImageImportApi.start(picked.map((p) => p.file));
       setFirstRun(started);
       setImportId(started.id);
+      setReviewSession(newReviewSession());
     } catch (e) {
       setStep('pick');
       setError(e instanceof Error ? e.message : 'The photos could not be uploaded. Please try again.');
@@ -197,7 +200,7 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
     setAdding(true);
     try {
       const items = toBulkItems(rows, includeAi);
-      const created = await catalogApi.bulkImportItems(items as any, idempotencyKeyFor(importId, items));
+      const created = await catalogApi.bulkImportItems(items as any, idempotencyKeyFor(importId, items, reviewSession));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['menu-items'] }),
         queryClient.invalidateQueries({ queryKey: ['menu-categories'] }),

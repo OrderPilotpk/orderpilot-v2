@@ -236,7 +236,8 @@ describe('review', () => {
     const [items, key] = (catalogApi.bulkImportItems as any).mock.calls[0];
     expect(items.map((i: any) => i.name)).toEqual(['Chicken Tikka Boti', 'Family Deal']);
     expect(items[0]).toMatchObject({ categoryName: 'BBQ', price: 450, variants: [{ name: 'Half', price_override: 450 }, { name: 'Full', price_override: 850 }] });
-    expect(key).toBe(idempotencyKeyFor('imp-1', items));
+    expect(key).toMatch(/^menu_image_imp-1_[a-z0-9]+_[a-z0-9]+$/);
+    expect(key.endsWith(idempotencyKeyFor('imp-1', items).split('_').pop()!)).toBe(true);
   });
 
   it('keeps the review and shows the error when adding fails', async () => {
@@ -257,6 +258,7 @@ describe('review', () => {
     const b = toBulkItems([{ ...rows[0], selected: false }, rows[1]]);
     expect(idempotencyKeyFor('i', a)).toBe(idempotencyKeyFor('i', toBulkItems(rows)));
     expect(idempotencyKeyFor('i', a)).not.toBe(idempotencyKeyFor('i', b));
+    expect(idempotencyKeyFor('i', a, 's1')).not.toBe(idempotencyKeyFor('i', a, 's2'));
   });
 });
 
