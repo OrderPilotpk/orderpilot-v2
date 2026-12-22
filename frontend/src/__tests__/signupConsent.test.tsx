@@ -128,6 +128,21 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     expect(checkAvailability).not.toHaveBeenCalled();
   });
 
+  it('names the steps under the progress bar, and says in one line only what the password still needs', async () => {
+    const { container } = renderSignup();
+    const progress = screen.getByTestId('signup-progress');
+    expect(progress.textContent).toContain('Account');
+    expect(progress.textContent).toContain('Restaurant');
+    expect(screen.getByRole('button', { name: 'Step 1: Your account (current step)' }).getAttribute('aria-current')).toBe('step');
+
+    fireEvent.change(container.querySelector('#password')!, { target: { value: 'urban12' } });
+    const missing = await screen.findByTestId('password-missing');
+    expect(missing.textContent).toBe('Still needed: 8 or more characters, a capital letter, a symbol (!@#…)');
+
+    fireEvent.change(container.querySelector('#password')!, { target: { value: 'Password123!' } });
+    await waitFor(() => expect(screen.queryByTestId('password-missing')).toBeNull());
+  });
+
   it('a confirm password that does not match stops step 1, and the step card has no second title', async () => {
     const { container } = renderSignup();
     fillValidForm(container);
