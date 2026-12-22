@@ -127,6 +127,8 @@ export function SignupPage() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const initial = useMemo(readDraft, []);
 
   const [step, setStep] = useState(1);
@@ -268,6 +270,12 @@ export function SignupPage() {
     }
   };
 
+  const validateConfirm = (val: string): string | null => {
+    if (!val) return 'Type the password again.';
+    if (val !== getValues('password')) return 'The passwords do not match.';
+    return null;
+  };
+
   const focusField = (id: string) => {
     window.setTimeout(() => (document.getElementById(id) as HTMLElement | null)?.focus(), 0);
   };
@@ -300,9 +308,13 @@ export function SignupPage() {
   const checkStep = async (n: number, withServer = true): Promise<boolean> => {
     if (n === 1) {
       const ok = await trigger(['name', 'email', 'password']);
-      if (!ok) {
+      const confirmProblem = validateConfirm(confirmPassword);
+      setConfirmError(confirmProblem);
+      if (!ok || confirmProblem) {
         const values = getValues();
-        const first = !signupSchema.shape.name.safeParse(values.name).success ? 'name' : !signupSchema.shape.email.safeParse(values.email).success ? 'email' : 'password';
+        const first = !signupSchema.shape.name.safeParse(values.name).success ? 'name'
+          : !signupSchema.shape.email.safeParse(values.email).success ? 'email'
+          : !signupSchema.shape.password.safeParse(values.password).success ? 'password' : 'confirmPassword';
         focusField(first);
         return false;
       }
@@ -565,19 +577,17 @@ export function SignupPage() {
           <SignupProgress steps={STEPS} current={step} furthest={furthest} onOpen={openStep} />
         </header>
 
-        <section className="mt-8 rounded-xl border border-line bg-paper p-6 shadow-sm sm:p-8" aria-labelledby="signup-step-title">
-          <div className="mb-6">
-            <h2 id="signup-step-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-ink focus:outline-none sm:text-xl" data-testid="signup-step-title">
-              {STEPS[step - 1].title}
-            </h2>
-            {STEPS[step - 1].hint && <p className="mt-1 text-sm text-ink-muted">{STEPS[step - 1].hint}</p>}
-          </div>
+        <section className="mt-6 rounded-xl border border-line bg-paper p-6 shadow-sm sm:p-8" aria-labelledby="signup-step-title">
+          {/* The step name is already shown above the card; this heading is only for screen readers and keyboard focus. */}
+          <h2 id="signup-step-title" ref={headingRef} tabIndex={-1} className="sr-only" data-testid="signup-step-title">
+            {STEPS[step - 1].title}
+          </h2>
 
           {apiError && <AuthNotice tone="danger" testId="signup-notice">{apiError}</AuthNotice>}
 
           <form onSubmit={onFormSubmit} className="space-y-6" noValidate>
             {/* Step 1: the login */}
-            <fieldset className="space-y-5" hidden={stepHidden(1)} data-testid="signup-step-1">
+            <fieldset className="space-y-5 [&>legend+*]:!mt-0" hidden={stepHidden(1)} data-testid="signup-step-1">
               <legend className="sr-only">Your account</legend>
 
               <AuthField id="name" label="Your full name" required error={errors.name?.message}>
@@ -603,6 +613,8 @@ export function SignupPage() {
                     onClick={() => {
                       const newPass = generateCryptoPassword(16);
                       setValue('password', newPass, { shouldValidate: true, shouldDirty: true });
+                      setConfirmPassword(newPass);
+                      setConfirmError(null);
                       setShowPassword(true);
                     }}
                     className={authLinkClass + ' text-sm'}
@@ -657,10 +669,29 @@ export function SignupPage() {
                   </ul>
                 </div>
               )}
+
+              <AuthField id="confirmPassword" label="Confirm password" required error={confirmError}>
+                {(describedBy, invalid) => (
+                  <Input
+                    id="confirmPassword"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder="Type the password again"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      if (confirmError) setConfirmError(validateConfirm(e.target.value));
+                    }}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    required
+                  />
+                )}
+              </AuthField>
             </fieldset>
 
             {/* Step 2: the restaurant */}
-            <fieldset className="space-y-5" hidden={stepHidden(2)} data-testid="signup-step-2">
+            <fieldset className="space-y-5 [&>legend+*]:!mt-0" hidden={stepHidden(2)} data-testid="signup-step-2">
               <legend className="sr-only">Your restaurant</legend>
 
               <AuthField id="businessName" label="Restaurant name" required error={businessNameError}>

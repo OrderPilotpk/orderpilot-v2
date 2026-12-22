@@ -83,6 +83,7 @@ describe('Sign up', () => {
     fireEvent.change(container.querySelector('#name')!, { target: { value: 'Ali Raza' } });
     fireEvent.change(container.querySelector('#email')!, { target: { value: 'owner@burgerhouse.pk' } });
     fireEvent.change(container.querySelector('#password')!, { target: { value: 'Password123!' } });
+    fireEvent.change(container.querySelector('#confirmPassword')!, { target: { value: 'Password123!' } });
     await continueToStep(2);
     fireEvent.click(screen.getByTestId('signup-continue'));
     await waitFor(() => expect(screen.getByText('Add your business name.')).toBeTruthy());

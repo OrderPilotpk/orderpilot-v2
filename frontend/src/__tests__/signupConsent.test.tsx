@@ -19,7 +19,7 @@ vi.mock('../api/onboarding.api', () => ({
 }));
 
 import { SignupPage } from '../features/auth/SignupPage';
-import { continueToStep, clearSignupDraft } from './signupTestSteps';
+import { continueToStep, clearSignupDraft, currentSignupStep } from './signupTestSteps';
 import { useWorkspaceStore } from '../store/workspace.store';
 
 function fillValidForm(container: HTMLElement) {
@@ -29,6 +29,7 @@ function fillValidForm(container: HTMLElement) {
   fireEvent.change(container.querySelector('#address')!, { target: { value: 'House 12, Latifabad Unit 7, Hyderabad' } });
   fireEvent.change(container.querySelector('#name')!, { target: { value: 'Ali Raza' } });
   fireEvent.change(container.querySelector('#password')!, { target: { value: 'Password123!' } });
+  fireEvent.change(container.querySelector('#confirmPassword')!, { target: { value: 'Password123!' } });
 }
 
 const submitButton = () => screen.getByRole('button', { name: /Start Free Trial/i });
@@ -125,6 +126,27 @@ describe('SignupPage: one short form, free trial, explicit consent', () => {
     await waitFor(() => expect(screen.getByText('Please enter a valid email address')).toBeTruthy());
     expect(screen.getByTestId('signup-step-count').textContent).toContain('Step 1 of 3');
     expect(checkAvailability).not.toHaveBeenCalled();
+  });
+
+  it('a confirm password that does not match stops step 1, and the step card has no second title', async () => {
+    const { container } = renderSignup();
+    fillValidForm(container);
+    fireEvent.change(container.querySelector('#confirmPassword')!, { target: { value: 'Password123?' } });
+    fireEvent.click(screen.getByTestId('signup-continue'));
+
+    await waitFor(() => expect(screen.getByText('The passwords do not match.')).toBeTruthy());
+    expect(screen.getByLabelText(/Confirm password/).getAttribute('aria-invalid')).toBe('true');
+    expect(currentSignupStep()).toBe(1);
+    expect(checkAvailability).not.toHaveBeenCalled();
+    expect(screen.getByTestId('signup-step-title').className).toContain('sr-only');
+
+    fireEvent.change(container.querySelector('#confirmPassword')!, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('signup-continue'));
+    await waitFor(() => expect(screen.getByText('Type the password again.')).toBeTruthy());
+
+    fireEvent.change(container.querySelector('#confirmPassword')!, { target: { value: 'Password123!' } });
+    expect(screen.queryByText('Type the password again.')).toBeNull();
+    await continueToStep(2);
   });
 
   it('an email already registered stops step 1 with the message at the field', async () => {
