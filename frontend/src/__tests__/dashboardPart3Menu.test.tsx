@@ -189,7 +189,8 @@ describe('dish rows', () => {
     renderPage();
     fireEvent.change(screen.getByTestId('menu-sort'), { target: { value: 'price-desc' } });
     const names = screen.getAllByTestId('menu-row').map((r) => r.querySelector('p')?.textContent);
-    expect(names).toEqual(['Zinger Burger', 'Mint Margarita', 'Family Karahi']);
+    // Family Karahi is sold by size only ("From Rs 1,400"): it sorts at its cheapest size, not as 0.
+    expect(names).toEqual(['Family Karahi', 'Zinger Burger', 'Mint Margarita']);
   });
 });
 

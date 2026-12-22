@@ -63,6 +63,7 @@ function formatMenuItem(i: any): MenuItem {
     imageUrl: resolvedImageUrl,
     isAvailable: Boolean(i.is_available ?? i.isAvailable ?? true),
     is_addon: Boolean(i.is_addon ?? i.isAddon ?? false),
+    created_at: i.created_at || undefined,
     updated_at: i.updated_at || undefined,
     addOns: parsedAddOnsList,
     add_ons: parsedAddOnsList,
