@@ -265,6 +265,7 @@ export interface MenuItem {
   imageUrl?: string | null;
   isAvailable: boolean;
   is_addon?: boolean;
+  created_at?: string;
   updated_at?: string;
   aiDetails?: MenuItemAIDetails;
   addOns?: MenuItemAddOn[];

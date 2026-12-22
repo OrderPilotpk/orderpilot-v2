@@ -46,7 +46,7 @@ type SortDir = 'asc' | 'desc';
 /** Dishes shown per page: a long menu is shown ten at a time so the page stays quick. */
 export const MENU_PAGE_SIZE = 10;
 
-/** Sort choices, in the words an owner uses. `newest` keeps the API order (created first, newest on top). */
+/** Sort choices, in the words an owner uses. `newest` sorts by the date a dish was added, newest on top. */
 const SORT_OPTIONS: Array<{ value: string; label: string; key: SortKey | null; dir: SortDir }> = [
   { value: 'newest', label: 'Newest first', key: null, dir: 'desc' },
   { value: 'name-asc', label: 'Name A to Z', key: 'name', dir: 'asc' },
@@ -125,7 +125,7 @@ export function MenuPage() {
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [addOnsModalOpen, setAddOnsModalOpen] = useState(false);
 
-  // Sort state. Default: newest first (null = API order, which is created_at desc)
+  // Sort state. Default: newest first (null = by the date the dish was added, newest on top)
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const sortValue = SORT_OPTIONS.find((o) => o.key === sortKey && (o.key === null || o.dir === sortDir))?.value ?? 'newest';
@@ -183,20 +183,29 @@ export function MenuPage() {
     );
   });
 
-  // Sort: if no sortKey, keep API order (newest first)
-  const sortedItems = sortKey
-    ? [...filteredItems].sort((a, b) => {
-        let aVal: string | number = '';
-        let bVal: string | number = '';
-        if (sortKey === 'name') { aVal = a.name.toLowerCase(); bVal = b.name.toLowerCase(); }
-        else if (sortKey === 'category') { aVal = (a.categoryName || '').toLowerCase(); bVal = (b.categoryName || '').toLowerCase(); }
-        else if (sortKey === 'price') { aVal = Number(a.price); bVal = Number(b.price); }
-        else if (sortKey === 'stock') { aVal = a.isAvailable ? 1 : 0; bVal = b.isAvailable ? 1 : 0; }
-        if (aVal < bVal) return sortDir === 'asc' ? -1 : 1;
-        if (aVal > bVal) return sortDir === 'asc' ? 1 : -1;
-        return 0;
-      })
-    : filteredItems;
+  // Sort. "Newest first" sorts by when the dish was added: the API lists dishes by position and name, not by date, so a new dish
+  // used to land in the alphabet. Ties (dishes added together, as in an import) go by name, so the order never jumps.
+  const byName = (a: MenuItem, b: MenuItem) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  const addedAt = (item: MenuItem) => {
+    const t = item.created_at ? Date.parse(item.created_at) : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+  // The price a row shows: the dish price, or its cheapest size when it is sold by size only (so "From Rs 900" is not sorted as 0).
+  const sortPrice = (item: MenuItem) => {
+    const base = Number(item.price);
+    if (base > 0) return base;
+    const sizes = variantPrices(item);
+    return sizes.length > 0 ? Math.min(...sizes) : 0;
+  };
+  const compare = (a: MenuItem, b: MenuItem): number => {
+    const dir = sortDir === 'asc' ? 1 : -1;
+    if (sortKey === null) return addedAt(b) - addedAt(a); // ties (added together, or no date) keep the API order: the sort is stable
+    if (sortKey === 'name') return dir * byName(a, b);
+    if (sortKey === 'category') return dir * (a.categoryName || '').localeCompare(b.categoryName || '', undefined, { sensitivity: 'base' }) || byName(a, b);
+    if (sortKey === 'price') return dir * (sortPrice(a) - sortPrice(b)) || byName(a, b);
+    return dir * ((a.isAvailable ? 1 : 0) - (b.isAvailable ? 1 : 0)) || byName(a, b);
+  };
+  const sortedItems = [...filteredItems].sort(compare);
 
   // Only the current page is drawn. Back to page 1 when the filter, search or sort changes; and never past the last page
   // (for example after the last dish of a page was deleted).

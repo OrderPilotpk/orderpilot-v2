@@ -671,6 +671,7 @@ class RestaurantMenuHardeningTest extends TestCase
         $this->assertNotNull($reloadedBiryani);
         $this->assertEquals($raita->id, $reloadedBiryani['add_ons'][0]['addon_item_id']);
         $this->assertEquals(60.00, (float) $reloadedBiryani['add_ons'][0]['price']);
+        $this->assertNotEmpty($reloadedBiryani['created_at'], 'the dashboard sorts "Newest first" by it');
     }
 
     /** 17. UNATTACHED ADD-ON REJECTED IN CART */
