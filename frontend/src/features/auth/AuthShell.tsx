@@ -19,11 +19,11 @@ export function AuthShell({
   description?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
-  width?: 'narrow' | 'wide' | 'form';
+  width?: 'narrow' | 'wide';
 }) {
   return (
     <div className="min-h-screen bg-counter px-4 py-8 text-ink sm:py-14">
-      <main className={cn('mx-auto w-full', width === 'form' ? 'max-w-[600px]' : width === 'wide' ? 'max-w-[520px]' : 'max-w-[440px]')}>
+      <main className={cn('mx-auto w-full', width === 'wide' ? 'max-w-[520px]' : 'max-w-[440px]')}>
         <Link to="/" className="mb-6 inline-flex min-h-[44px] items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2" aria-label="OrderPilot home">
           <BrandLogo className="h-14 w-auto sm:h-16" />
         </Link>

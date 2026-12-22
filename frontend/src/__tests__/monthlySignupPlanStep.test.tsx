@@ -60,8 +60,7 @@ describe('Sign-up plan step (monthly onboarding)', () => {
     await waitFor(() => expect(signup).toHaveBeenCalled());
     expect(screen.queryByTestId('signup-plan-step')).toBeNull();
     expect(getPublicPlans).not.toHaveBeenCalled();
-    // The sign-up's own fields (now with how the restaurant serves, step 3), and nothing about plans.
-    expect(Object.keys(signup.mock.calls[0][0]).sort()).toEqual(['address', 'business_name', 'business_type', 'city', 'delivery', 'dine_in', 'email', 'name', 'password', 'phone', 'prep_time', 'takeaway']);
+    expect(Object.keys(signup.mock.calls[0][0]).sort()).toEqual(['address', 'business_name', 'business_type', 'city', 'email', 'name', 'password', 'phone']);
   });
 
   it('falls back to the plain sign-up when the config cannot be read', async () => {

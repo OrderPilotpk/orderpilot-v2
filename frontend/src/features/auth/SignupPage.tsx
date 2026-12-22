@@ -9,10 +9,10 @@ import { Input } from '../../components/ui/input';
 import { AuthField, AuthNotice, AuthShell, authLinkClass } from './AuthShell';
 import { authApi } from '../../api/auth.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
-import { SignupPlanStep, paygTermsText } from './SignupPlanStep';
+import { SignupPlanStep } from './SignupPlanStep';
 import { useMonthlyOnboarding } from './useMonthlyOnboarding';
-import { ChoiceCard, SignupProgress, SignupStepInfo } from './SignupSteps';
-import { formatPrice } from '../superadmin/finance/plans/planLogic';
+import { SignupProgress, SignupStepInfo } from './SignupSteps';
+import { BrandLogo } from '../../components/shared/BrandLogo';
 
 // ─── Password Strength Helpers ────────────────────────────────────────────────
 
@@ -76,13 +76,12 @@ function generateCryptoPassword(length = 16): string {
 
 // ─── Steps ────────────────────────────────────────────────────────────────────
 
-const LAST_STEP = 4;
+const LAST_STEP = 3;
 
 /** Where each field the server can refuse is asked, so a refused sign-up opens the step that holds the field. */
 const FIELD_STEP: Record<string, number> = {
   name: 1, email: 1, password: 1,
   phone: 2, business_name: 2, address: 2, city: 2, area: 2,
-  delivery: 3, takeaway: 3, dine_in: 3, cuisine: 3, prep_time: 3, hours: 3,
 };
 
 const PAKISTAN_CITIES = [
@@ -90,28 +89,8 @@ const PAKISTAN_CITIES = [
   'Gujranwala', 'Sukkur', 'Larkana', 'Bahawalpur', 'Sargodha', 'Sahiwal', 'Abbottabad', 'Mardan', 'Nawabshah', 'Mirpur Khas',
 ];
 
-const CUISINES = ['Desi', 'Fast food', 'BBQ', 'Pizza', 'Chinese', 'Karahi', 'Biryani', 'Cafe', 'Bakery', 'Desserts', 'Seafood'];
-
-const PREP_TIMES = [10, 15, 20, 30, 45];
-
-export type MenuStart = 'photos' | 'csv' | 'manual' | 'later';
-
-const MENU_STARTS: Array<{ value: MenuStart; title: string; detail: string }> = [
-  { value: 'photos', title: 'From photos of my menu', detail: 'AI reads a menu card or pamphlet; you check it before saving (if your plan includes it).' },
-  { value: 'csv', title: 'From a spreadsheet', detail: 'Upload a CSV file with names, categories and prices.' },
-  { value: 'manual', title: 'I will type it in', detail: 'Add dishes one by one in Menu.' },
-  { value: 'later', title: 'Decide later', detail: 'You can add the menu any time after approval.' },
-];
-
-const MENU_START_NEXT: Record<MenuStart, string> = {
-  photos: 'Add your menu: open Menu, then More, then Import from photos.',
-  csv: 'Add your menu: open Menu, then More, then Import from CSV.',
-  manual: 'Add your menu: open Menu and press Add item.',
-  later: 'Add your menu from the Menu page whenever you are ready.',
-};
-
 /** What is kept while the owner moves between steps or reloads the page. Never the password. */
-export const SIGNUP_DRAFT_KEY = 'orderpilot_signup_draft_v1';
+export const SIGNUP_DRAFT_KEY = 'orderpilot_signup_draft_v2';
 
 interface Draft {
   businessName: string;
@@ -121,42 +100,28 @@ interface Draft {
   name: string;
   email: string;
   phone: string;
-  delivery: boolean;
-  takeaway: boolean;
-  dineIn: boolean;
-  cuisine: string;
-  prepTime: number;
-  hoursMode: 'default' | 'same';
-  openTime: string;
-  closeTime: string;
-  menuStart: MenuStart;
 }
 
-const EMPTY_DRAFT: Draft = {
-  businessName: '', address: '', city: '', area: '', name: '', email: '', phone: '',
-  delivery: true, takeaway: true, dineIn: false, cuisine: '', prepTime: 20,
-  hoursMode: 'default', openTime: '12:00', closeTime: '00:00', menuStart: 'later',
-};
+const EMPTY_DRAFT: Draft = { businessName: '', address: '', city: '', area: '', name: '', email: '', phone: '' };
 
 function readDraft(): Draft {
   try {
     const raw = typeof window !== 'undefined' ? window.sessionStorage.getItem(SIGNUP_DRAFT_KEY) : null;
     if (!raw) return EMPTY_DRAFT;
     const parsed = JSON.parse(raw);
-    return { ...EMPTY_DRAFT, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    const out = { ...EMPTY_DRAFT };
+    if (parsed && typeof parsed === 'object') {
+      (Object.keys(EMPTY_DRAFT) as Array<keyof Draft>).forEach((k) => {
+        if (typeof parsed[k] === 'string') out[k] = parsed[k].slice(0, 500);
+      });
+    }
+    return out;
   } catch {
     return EMPTY_DRAFT;
   }
 }
 
-/** "12:00" -> "12:00 PM": the time as owners say it. */
-function clock(value: string): string {
-  const [h, m] = value.split(':').map(Number);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return value;
-  const suffix = h >= 12 ? 'PM' : 'AM';
-  const hour = h % 12 === 0 ? 12 : h % 12;
-  return `${hour}:${String(m).padStart(2, '0')} ${suffix}`;
-}
+type Availability = { available: boolean; message?: string };
 
 export function SignupPage() {
   const navigate = useNavigate();
@@ -166,8 +131,11 @@ export function SignupPage() {
 
   const [step, setStep] = useState(1);
   const [furthest, setFurthest] = useState(1);
+  const [checking, setChecking] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
+  // The server's answer per value, so going back and forth does not ask again for the same email or number.
+  const checked = useRef<{ email: Map<string, Availability>; phone: Map<string, Availability> }>({ email: new Map(), phone: new Map() });
 
   // Step 2: the restaurant
   const [businessNameInput, setBusinessNameInput] = useState(initial.businessName);
@@ -178,19 +146,6 @@ export function SignupPage() {
   const [area, setArea] = useState(initial.area);
   // Business type fixed as 'restaurant' by default
   const businessTypeInput = 'restaurant';
-
-  // Step 3: how the restaurant serves
-  const [delivery, setDelivery] = useState(initial.delivery);
-  const [takeaway, setTakeaway] = useState(initial.takeaway);
-  const [dineIn, setDineIn] = useState(initial.dineIn);
-  const [serveError, setServeError] = useState<string | null>(null);
-  const [cuisine, setCuisine] = useState(initial.cuisine);
-  const [prepTime, setPrepTime] = useState(initial.prepTime);
-  const [hoursMode, setHoursMode] = useState<Draft['hoursMode']>(initial.hoursMode);
-  const [openTime, setOpenTime] = useState(initial.openTime);
-  const [closeTime, setCloseTime] = useState(initial.closeTime);
-  const [hoursError, setHoursError] = useState<string | null>(null);
-  const [menuStart, setMenuStart] = useState<MenuStart>(initial.menuStart);
 
   // Monthly onboarding (only while the backend reports the control on; otherwise none of this renders or is sent).
   const onboarding = useMonthlyOnboarding();
@@ -214,7 +169,6 @@ export function SignupPage() {
   const [isPendingSubmitted, setIsPendingSubmitted] = useState(false);
   const [submittedBizName, setSubmittedBizName] = useState('');
   const [submittedEmail, setSubmittedEmail] = useState('');
-  const [submittedMenuStart, setSubmittedMenuStart] = useState<MenuStart>('later');
   const [resendStatus, setResendStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [resendMsg, setResendMsg] = useState('');
 
@@ -258,16 +212,13 @@ export function SignupPage() {
   // Keep the draft (never the password) so a reload or a slip of Back does not lose what was typed.
   useEffect(() => {
     if (isPendingSubmitted) return;
-    const draft: Draft = {
-      businessName: businessNameInput, address, city, area, name: watchedName || '', email: watchedEmail || '', phone: watchedPhone || '',
-      delivery, takeaway, dineIn, cuisine, prepTime, hoursMode, openTime, closeTime, menuStart,
-    };
+    const draft: Draft = { businessName: businessNameInput, address, city, area, name: watchedName || '', email: watchedEmail || '', phone: watchedPhone || '' };
     try {
       window.sessionStorage.setItem(SIGNUP_DRAFT_KEY, JSON.stringify(draft));
     } catch {
       // Storage full or blocked: the form still works, only the draft is not kept.
     }
-  }, [businessNameInput, address, city, area, watchedName, watchedEmail, watchedPhone, delivery, takeaway, dineIn, cuisine, prepTime, hoursMode, openTime, closeTime, menuStart, isPendingSubmitted]);
+  }, [businessNameInput, address, city, area, watchedName, watchedEmail, watchedPhone, isPendingSubmitted]);
 
   // A new step: its heading takes the focus (screen readers hear where they are) and the page goes back to the top.
   useEffect(() => {
@@ -317,28 +268,53 @@ export function SignupPage() {
     }
   };
 
-  const validateServe = (): string | null => (!delivery && !takeaway && !dineIn ? 'Choose at least one way customers get their food.' : null);
-  const validateHours = (): string | null => {
-    if (hoursMode !== 'same') return null;
-    if (!/^\d{2}:\d{2}$/.test(openTime) || !/^\d{2}:\d{2}$/.test(closeTime)) return 'Enter an opening and a closing time.';
-    if (openTime === closeTime) return 'The opening and closing times cannot be the same.';
-    return null;
-  };
-
   const focusField = (id: string) => {
     window.setTimeout(() => (document.getElementById(id) as HTMLElement | null)?.focus(), 0);
   };
 
+  /**
+   * Asks the server whether the email or number is already registered. A failed check (offline, too many tries) lets the owner go on:
+   * the sign-up itself checks again and opens this step if it is refused.
+   */
+  const isAvailable = async (field: 'email' | 'phone', value: string): Promise<Availability> => {
+    const key = value.trim().toLowerCase();
+    const known = checked.current[field].get(key);
+    if (known) return known;
+    try {
+      setChecking(true);
+      const res = await authApi.checkSignupAvailability({ [field]: value.trim() });
+      const answer = res?.[field];
+      if (answer && typeof answer.available === 'boolean') {
+        checked.current[field].set(key, answer);
+        return answer;
+      }
+    } catch {
+      // fall through: not known
+    } finally {
+      setChecking(false);
+    }
+    return { available: true };
+  };
+
   /** Checks one step; shows every problem in it at once and focuses the first. */
-  const checkStep = async (n: number): Promise<boolean> => {
+  const checkStep = async (n: number, withServer = true): Promise<boolean> => {
     if (n === 1) {
       const ok = await trigger(['name', 'email', 'password']);
       if (!ok) {
         const values = getValues();
         const first = !signupSchema.shape.name.safeParse(values.name).success ? 'name' : !signupSchema.shape.email.safeParse(values.email).success ? 'email' : 'password';
         focusField(first);
+        return false;
       }
-      return ok;
+      if (withServer) {
+        const email = await isAvailable('email', getValues('email'));
+        if (!email.available) {
+          setError('email', { type: 'server', message: email.message || 'This email address is already registered.' });
+          focusField('email');
+          return false;
+        }
+      }
+      return true;
     }
     if (n === 2) {
       const bizErr = validateBusinessName(businessNameInput);
@@ -349,16 +325,16 @@ export function SignupPage() {
       if (bizErr) focusField('businessName');
       else if (!phoneOk) focusField('phone');
       else if (addrErr) focusField('address');
-      return !bizErr && !addrErr && phoneOk;
-    }
-    if (n === 3) {
-      const sErr = validateServe();
-      const hErr = validateHours();
-      setServeError(sErr);
-      setHoursError(hErr);
-      if (sErr) focusField('serve-delivery');
-      else if (hErr) focusField('open-time');
-      return !sErr && !hErr;
+      if (bizErr || addrErr || !phoneOk) return false;
+      if (withServer) {
+        const phone = await isAvailable('phone', normalizePakistaniPhone(getValues('phone')) ?? getValues('phone'));
+        if (!phone.available) {
+          setError('phone', { type: 'server', message: phone.message || 'This WhatsApp number is already registered.' });
+          focusField('phone');
+          return false;
+        }
+      }
+      return true;
     }
     return true;
   };
@@ -370,7 +346,7 @@ export function SignupPage() {
 
   const goNext = async () => {
     setApiError(null);
-    if (!(await checkStep(step))) return;
+    if (checking || !(await checkStep(step))) return;
     const next = Math.min(LAST_STEP, step + 1);
     setFurthest((f) => Math.max(f, next));
     setStep(next);
@@ -378,9 +354,9 @@ export function SignupPage() {
 
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
-    // Every step again: a field changed on an earlier step after it was checked is caught here, on its own step.
+    // Every step again (without asking the server: the sign-up checks): a field changed on an earlier step is caught on its own step.
     for (let n = 1; n < LAST_STEP; n++) {
-      if (!(await checkStep(n))) {
+      if (!(await checkStep(n, false))) {
         setStep(n);
         return;
       }
@@ -403,7 +379,8 @@ export function SignupPage() {
         return;
       }
 
-      // Hours: the same hours every day, or (left to Settings) the server's default week, flagged so the owner is reminded.
+      // Opening hours, cuisine, prep time and delivery / pickup / dine-in are set in Settings after approval (the server starts
+      // the account with default hours and reminds the owner). Every account starts a free trial after approval.
       const result = await authApi.signup({
         name: data.name.trim(),
         email: data.email.trim(),
@@ -414,14 +391,6 @@ export function SignupPage() {
         address: finalAddress,
         city: city.trim() || undefined,
         ...(area.trim() ? { area: area.trim() } : {}),
-        ...(cuisine.trim() ? { cuisine: cuisine.trim() } : {}),
-        prep_time: prepTime,
-        delivery,
-        takeaway,
-        dine_in: dineIn,
-        ...(hoursMode === 'same'
-          ? { hours: Array.from({ length: 7 }, (_, day) => ({ day_of_week: day, open_time: openTime, close_time: closeTime, is_closed: false })) }
-          : {}),
         ...(chosenPlan ? {
           plan_slug: chosenPlan.slug,
           plan_version: chosenPlan.version,
@@ -443,7 +412,6 @@ export function SignupPage() {
       if (result.approval_pending) {
         setSubmittedBizName(finalBizName);
         setSubmittedEmail(data.email.trim());
-        setSubmittedMenuStart(menuStart);
         setIsPendingSubmitted(true);
         return;
       }
@@ -484,11 +452,8 @@ export function SignupPage() {
           if (k === 'name' || k === 'email' || k === 'phone' || k === 'password') setError(k, { type: 'server', message: message(k) });
           if (k === 'business_name') setBusinessNameError(message(k));
           if (k === 'address') setAddressError(message(k));
-          if (k === 'hours') setHoursError(message(k));
-          if (k === 'delivery' || k === 'takeaway' || k === 'dine_in') setServeError(message(k));
         });
-        const target = Math.min(...fields.map((k) => FIELD_STEP[k]));
-        setStep(target);
+        setStep(Math.min(...fields.map((k) => FIELD_STEP[k])));
         setApiError(err.message || 'Check the highlighted field and try again.');
         return;
       }
@@ -555,7 +520,7 @@ export function SignupPage() {
               <li>Open the link in the email to verify your address.</li>
               <li>The OrderPilot team reviews your restaurant.</li>
               <li>Your free trial starts as soon as your account is approved. No payment is needed to set up.</li>
-              <li data-testid="signup-next-menu">{MENU_START_NEXT[submittedMenuStart]}</li>
+              <li data-testid="signup-next-setup">After you log in, the checklist on your dashboard shows what to set up next.</li>
             </ol>
           </section>
 
@@ -568,14 +533,10 @@ export function SignupPage() {
   }
 
   const STEPS: SignupStepInfo[] = [
-    { title: 'Your account', hint: 'You log in with this email and password.' },
-    { title: 'Your restaurant', hint: 'Your assistant uses these to answer customers.' },
-    { title: 'How you serve', hint: 'You can change all of this later in Settings.' },
-    { title: onboarding.enabled ? 'Plan and confirm' : 'Check and confirm', hint: 'Check your details, then start your free trial.' },
+    { title: 'Your account', hint: '' },
+    { title: 'Your restaurant', hint: '' },
+    { title: onboarding.enabled ? 'Plan and confirm' : 'Check and confirm', hint: '' },
   ];
-
-  const serveSummary = [delivery && 'Delivery', takeaway && 'Pickup', dineIn && 'Dine-in'].filter(Boolean).join(', ');
-  const chosenPlanForSummary = onboarding.enabled && !paygSelected ? onboarding.plans.find((p) => p.slug === planSlug) ?? null : null;
 
   const summary: Array<{ step: number; label: string; rows: Array<[string, string]> }> = [
     { step: 1, label: 'Your account', rows: [['Name', watchedName || ''], ['Email', watchedEmail || '']] },
@@ -588,358 +549,289 @@ export function SignupPage() {
         ['Address', [address.trim(), area.trim(), city.trim()].filter(Boolean).join(', ')],
       ],
     },
-    {
-      step: 3,
-      label: 'How you serve',
-      rows: [
-        ['Orders', serveSummary],
-        ['Hours', hoursMode === 'same' ? `Every day, ${clock(openTime)} to ${clock(closeTime)}` : 'Set later (12:00 PM to 12:00 AM until then)'],
-        ['Menu', MENU_STARTS.find((m) => m.value === menuStart)?.title ?? ''],
-      ],
-    },
   ];
 
   const stepHidden = (n: number) => step !== n;
+  const continueLabel = checking ? 'Checking…' : 'Continue';
 
   return (
-    <AuthShell
-      title="Start your free trial"
-      description="Four short steps. No payment needed."
-      width="form"
-      footer={<p>Already have an account? <Link to="/login" className={authLinkClass}>Log in</Link></p>}
-    >
-      <SignupProgress steps={STEPS} current={step} furthest={furthest} onOpen={openStep} />
+    <div className="min-h-screen bg-counter px-4 py-8 text-ink sm:py-12">
+      <main className="mx-auto w-full max-w-[680px]">
+        <header className="text-center">
+          <Link to="/" className="inline-flex min-h-[44px] items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2" aria-label="OrderPilot home">
+            <BrandLogo className="mx-auto h-12 w-auto sm:h-14" />
+          </Link>
+          <h1 id="auth-title" className="mt-4 text-2xl font-semibold text-ink sm:text-3xl">Start your free trial</h1>
+          <SignupProgress steps={STEPS} current={step} furthest={furthest} onOpen={openStep} />
+        </header>
 
-      <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-ink focus:outline-none" data-testid="signup-step-title">
-        {STEPS[step - 1].title}
-      </h2>
-      <p className="mb-5 mt-0.5 text-sm text-ink-muted">{STEPS[step - 1].hint}</p>
-
-      {apiError && <AuthNotice tone="danger" testId="signup-notice">{apiError}</AuthNotice>}
-
-      <form onSubmit={onFormSubmit} className="space-y-6" noValidate>
-        {/* Step 1: the login */}
-        <fieldset className="space-y-5" hidden={stepHidden(1)} data-testid="signup-step-1">
-          <legend className="sr-only">Your account</legend>
-
-          <AuthField id="name" label="Your full name" required error={errors.name?.message}>
-            {(describedBy, invalid) => (
-              <Input id="name" type="text" autoComplete="name" placeholder="Ali Raza" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('name')} />
-            )}
-          </AuthField>
-
-          <AuthField id="email" label="Email" required help="You log in with this email. We send a link to verify it." error={errors.email?.message}>
-            {(describedBy, invalid) => (
-              <Input id="email" type="email" inputMode="email" autoComplete="email" placeholder="hello@urbanbites.pk" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('email')} />
-            )}
-          </AuthField>
-
-          <AuthField
-            id="password"
-            label="Password"
-            required
-            error={errors.password?.message}
-            aside={(
-              <button
-                type="button"
-                onClick={() => {
-                  const newPass = generateCryptoPassword(16);
-                  setValue('password', newPass, { shouldValidate: true, shouldDirty: true });
-                  setShowPassword(true);
-                }}
-                className={authLinkClass + ' text-sm'}
-              >
-                Suggest a password
-              </button>
-            )}
-          >
-            {(describedBy, invalid) => (
-              <div className="relative">
-                <Input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  placeholder="At least 8 characters"
-                  className="pr-11"
-                  aria-describedby={[describedBy, passwordValue.length > 0 ? 'password-strength' : null].filter(Boolean).join(' ') || undefined}
-                  aria-invalid={invalid || undefined}
-                  {...register('password')}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:text-accent"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
-                </button>
-              </div>
-            )}
-          </AuthField>
-
-          {passwordValue.length > 0 && (
-            <div id="password-strength" className="space-y-2" aria-live="polite">
-              <div className="flex items-center gap-1.5">
-                {[1, 2, 3, 4].map((seg) => (
-                  <div key={seg} className={`h-1.5 flex-1 rounded-full ${score >= seg ? strengthMeta.barColor : 'bg-line'}`} aria-hidden="true" />
-                ))}
-                <span className={`ml-1 min-w-[52px] text-right text-sm font-medium ${strengthMeta.color}`}>{strengthMeta.label}</span>
-              </div>
-              <ul className="grid grid-cols-1 gap-y-1 sm:grid-cols-2 sm:gap-x-3">
-                {PASSWORD_CRITERIA.map((c) => {
-                  const ok = passed.includes(c.id);
-                  return (
-                    <li key={c.id} className={`flex items-center gap-1.5 text-sm ${ok ? 'text-success' : 'text-ink-muted'}`}>
-                      {ok ? <Check className="h-4 w-4 shrink-0" aria-hidden="true" /> : <X className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />}
-                      <span>{c.label}<span className="sr-only">{ok ? ' (done)' : ' (not yet)'}</span></span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </fieldset>
-
-        {/* Step 2: the restaurant */}
-        <fieldset className="space-y-5" hidden={stepHidden(2)} data-testid="signup-step-2">
-          <legend className="sr-only">Your restaurant</legend>
-
-          <AuthField id="businessName" label="Restaurant name" required help="As customers know it. It is shown on your storefront and in WhatsApp replies." error={businessNameError}>
-            {(describedBy, invalid) => (
-              <Input
-                id="businessName"
-                type="text"
-                autoComplete="organization"
-                placeholder="Urban Bites Hyderabad"
-                value={businessNameInput}
-                onChange={(e) => handleBusinessNameChange(e.target.value)}
-                aria-describedby={describedBy}
-                aria-invalid={invalid || undefined}
-                required
-              />
-            )}
-          </AuthField>
-
-          <AuthField
-            id="phone"
-            label="WhatsApp number for orders"
-            required
-            help="Customers message this number to order. Your assistant answers on it."
-            error={errors.phone?.message}
-          >
-            {(describedBy, invalid) => (
-              <div className="relative flex items-center">
-                <span className="pointer-events-none absolute left-3.5 select-none text-base text-ink-muted" aria-hidden="true">+92</span>
-                <Input
-                  id="phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel-national"
-                  className="pl-14"
-                  placeholder="312 3456789"
-                  aria-describedby={describedBy}
-                  aria-invalid={invalid || undefined}
-                  {...register('phone')}
-                />
-              </div>
-            )}
-          </AuthField>
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <AuthField id="city" label="City">
-              {(describedBy) => (
-                <>
-                  <Input id="city" type="text" list="signup-cities" autoComplete="address-level2" placeholder="Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} aria-describedby={describedBy} />
-                  <datalist id="signup-cities">
-                    {PAKISTAN_CITIES.map((c) => <option key={c} value={c} />)}
-                  </datalist>
-                </>
-              )}
-            </AuthField>
-            <AuthField id="area" label="Area">
-              {(describedBy) => (
-                <Input id="area" type="text" autoComplete="address-level3" placeholder="Latifabad Unit 7" value={area} onChange={(e) => setArea(e.target.value)} aria-describedby={describedBy} />
-              )}
-            </AuthField>
+        <section className="mt-8 rounded-xl border border-line bg-paper p-6 shadow-sm sm:p-8" aria-labelledby="signup-step-title">
+          <div className="mb-6">
+            <h2 id="signup-step-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-ink focus:outline-none sm:text-xl" data-testid="signup-step-title">
+              {STEPS[step - 1].title}
+            </h2>
+            {STEPS[step - 1].hint && <p className="mt-1 text-sm text-ink-muted">{STEPS[step - 1].hint}</p>}
           </div>
 
-          <AuthField id="address" label="Full address" required help="Riders and customers use it to find you." error={addressError}>
-            {(describedBy, invalid) => (
-              <Input
-                id="address"
-                type="text"
-                autoComplete="street-address"
-                placeholder="House 12, Latifabad Unit 7, Hyderabad"
-                value={address}
-                onChange={(e) => handleAddressChange(e.target.value)}
-                aria-describedby={describedBy}
-                aria-invalid={invalid || undefined}
+          {apiError && <AuthNotice tone="danger" testId="signup-notice">{apiError}</AuthNotice>}
+
+          <form onSubmit={onFormSubmit} className="space-y-6" noValidate>
+            {/* Step 1: the login */}
+            <fieldset className="space-y-5" hidden={stepHidden(1)} data-testid="signup-step-1">
+              <legend className="sr-only">Your account</legend>
+
+              <AuthField id="name" label="Your full name" required error={errors.name?.message}>
+                {(describedBy, invalid) => (
+                  <Input id="name" type="text" autoComplete="name" placeholder="Ali Raza" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('name')} />
+                )}
+              </AuthField>
+
+              <AuthField id="email" label="Email" required error={errors.email?.message}>
+                {(describedBy, invalid) => (
+                  <Input id="email" type="email" inputMode="email" autoComplete="email" placeholder="hello@urbanbites.pk" aria-describedby={describedBy} aria-invalid={invalid || undefined} {...register('email')} />
+                )}
+              </AuthField>
+
+              <AuthField
+                id="password"
+                label="Password"
                 required
-              />
-            )}
-          </AuthField>
-        </fieldset>
-
-        {/* Step 3: how the restaurant serves */}
-        <div className="space-y-6" hidden={stepHidden(3)} data-testid="signup-step-3">
-          <fieldset className="space-y-2.5" aria-describedby={serveError ? 'serve-error' : undefined}>
-            <legend className="mb-2 text-sm font-medium text-ink">How do customers get their food? <span className="text-ink-subtle">(choose all that apply)</span></legend>
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              <ChoiceCard type="checkbox" name="serve" id="serve-delivery" checked={delivery} onChange={(v) => { setDelivery(v); setServeError(null); }} title="Delivery" detail="You deliver to them" testId="serve-delivery" />
-              <ChoiceCard type="checkbox" name="serve" id="serve-takeaway" checked={takeaway} onChange={(v) => { setTakeaway(v); setServeError(null); }} title="Pickup" detail="They collect it" testId="serve-takeaway" />
-              <ChoiceCard type="checkbox" name="serve" id="serve-dine-in" checked={dineIn} onChange={(v) => { setDineIn(v); setServeError(null); }} title="Dine-in" detail="They eat at your place" testId="serve-dine-in" />
-            </div>
-            {serveError && <p id="serve-error" className="text-sm text-danger">{serveError}</p>}
-          </fieldset>
-
-          <div className="space-y-5">
-            <AuthField id="cuisine" label="Main cuisine" help="Optional. Helps the assistant describe you.">
-              {(describedBy) => (
-                <>
-                  <Input id="cuisine" type="text" list="signup-cuisines" placeholder="Desi, Fast food..." value={cuisine} onChange={(e) => setCuisine(e.target.value)} aria-describedby={describedBy} maxLength={100} />
-                  <datalist id="signup-cuisines">
-                    {CUISINES.map((c) => <option key={c} value={c} />)}
-                  </datalist>
-                </>
-              )}
-            </AuthField>
-            <fieldset>
-              <legend className="mb-1.5 text-sm font-medium text-ink">Usual time to prepare an order</legend>
-              <div className="grid grid-cols-5 gap-1.5">
-                {PREP_TIMES.map((m) => (
-                  <label
-                    key={m}
-                    className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center whitespace-nowrap rounded-lg border px-1 text-sm font-medium tabular-nums transition-colors focus-within:ring-2 focus-within:ring-accent ${prepTime === m ? 'border-accent bg-accent-soft/50 text-ink' : 'border-line text-ink-muted hover:bg-counter'}`}
+                error={errors.password?.message}
+                aside={(
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPass = generateCryptoPassword(16);
+                      setValue('password', newPass, { shouldValidate: true, shouldDirty: true });
+                      setShowPassword(true);
+                    }}
+                    className={authLinkClass + ' text-sm'}
                   >
-                    <input type="radio" name="prep" value={m} checked={prepTime === m} onChange={() => setPrepTime(m)} className="sr-only" />
-                    {m} min
-                  </label>
-                ))}
-              </div>
+                    Suggest a password
+                  </button>
+                )}
+              >
+                {(describedBy, invalid) => (
+                  <div className="relative">
+                    <Input
+                      id="password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder="At least 8 characters"
+                      className="pr-11"
+                      aria-describedby={[describedBy, passwordValue.length > 0 ? 'password-strength' : null].filter(Boolean).join(' ') || undefined}
+                      aria-invalid={invalid || undefined}
+                      {...register('password')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:text-accent"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                    </button>
+                  </div>
+                )}
+              </AuthField>
+
+              {passwordValue.length > 0 && (
+                <div id="password-strength" className="space-y-2" aria-live="polite">
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4].map((seg) => (
+                      <div key={seg} className={`h-1.5 flex-1 rounded-full ${score >= seg ? strengthMeta.barColor : 'bg-line'}`} aria-hidden="true" />
+                    ))}
+                    <span className={`ml-1 min-w-[52px] text-right text-sm font-medium ${strengthMeta.color}`}>{strengthMeta.label}</span>
+                  </div>
+                  <ul className="grid grid-cols-1 gap-y-1 sm:grid-cols-2 sm:gap-x-3">
+                    {PASSWORD_CRITERIA.map((c) => {
+                      const ok = passed.includes(c.id);
+                      return (
+                        <li key={c.id} className={`flex items-center gap-1.5 text-sm ${ok ? 'text-success' : 'text-ink-muted'}`}>
+                          {ok ? <Check className="h-4 w-4 shrink-0" aria-hidden="true" /> : <X className="h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />}
+                          <span>{c.label}<span className="sr-only">{ok ? ' (done)' : ' (not yet)'}</span></span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </fieldset>
-          </div>
 
-          <fieldset className="space-y-2.5">
-            <legend className="mb-2 text-sm font-medium text-ink">Opening hours</legend>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <ChoiceCard type="radio" name="hours" id="hours-default" checked={hoursMode === 'default'} onChange={() => { setHoursMode('default'); setHoursError(null); }} title="Set them later" detail="Open 12:00 PM to 12:00 AM until you change it" testId="hours-default" />
-              <ChoiceCard type="radio" name="hours" id="hours-same" checked={hoursMode === 'same'} onChange={() => setHoursMode('same')} title="Same hours every day" detail="Choose the times now" testId="hours-same" />
-            </div>
-            {hoursMode === 'same' && (
-              <div className="grid grid-cols-2 gap-3 rounded-xl border border-line bg-counter/50 p-3.5">
-                <div className="space-y-1.5">
-                  <label htmlFor="open-time" className="text-sm font-medium text-ink">Opens</label>
-                  <Input id="open-time" type="time" value={openTime} onChange={(e) => { setOpenTime(e.target.value); setHoursError(null); }} aria-invalid={Boolean(hoursError) || undefined} aria-describedby={hoursError ? 'hours-error' : 'hours-help'} />
-                </div>
-                <div className="space-y-1.5">
-                  <label htmlFor="close-time" className="text-sm font-medium text-ink">Closes</label>
-                  <Input id="close-time" type="time" value={closeTime} onChange={(e) => { setCloseTime(e.target.value); setHoursError(null); }} aria-invalid={Boolean(hoursError) || undefined} aria-describedby={hoursError ? 'hours-error' : 'hours-help'} />
-                </div>
-                <p id="hours-help" className="col-span-2 text-sm text-ink-muted">Closing after midnight is fine, for example 2:00 AM. Different hours per day can be set in Settings.</p>
-                {hoursError && <p id="hours-error" className="col-span-2 text-sm text-danger">{hoursError}</p>}
+            {/* Step 2: the restaurant */}
+            <fieldset className="space-y-5" hidden={stepHidden(2)} data-testid="signup-step-2">
+              <legend className="sr-only">Your restaurant</legend>
+
+              <AuthField id="businessName" label="Restaurant name" required error={businessNameError}>
+                {(describedBy, invalid) => (
+                  <Input
+                    id="businessName"
+                    type="text"
+                    autoComplete="organization"
+                    placeholder="Urban Bites Hyderabad"
+                    value={businessNameInput}
+                    onChange={(e) => handleBusinessNameChange(e.target.value)}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    required
+                  />
+                )}
+              </AuthField>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <AuthField id="city" label="City">
+                  {(describedBy) => (
+                    <>
+                      <Input id="city" type="text" list="signup-cities" autoComplete="address-level2" placeholder="Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} aria-describedby={describedBy} />
+                      <datalist id="signup-cities">
+                        {PAKISTAN_CITIES.map((c) => <option key={c} value={c} />)}
+                      </datalist>
+                    </>
+                  )}
+                </AuthField>
+                <AuthField id="area" label="Area">
+                  {(describedBy) => (
+                    <Input id="area" type="text" autoComplete="address-level3" placeholder="Latifabad Unit 7" value={area} onChange={(e) => setArea(e.target.value)} aria-describedby={describedBy} />
+                  )}
+                </AuthField>
               </div>
-            )}
-          </fieldset>
 
-          <fieldset className="space-y-2.5">
-            <legend className="mb-2 text-sm font-medium text-ink">How will you add your menu?</legend>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {MENU_STARTS.map((m) => (
-                <ChoiceCard key={m.value} type="radio" name="menu-start" id={`menu-start-${m.value}`} checked={menuStart === m.value} onChange={() => setMenuStart(m.value)} title={m.title} detail={m.detail} testId={`menu-start-${m.value}`} />
-              ))}
+              <AuthField
+                id="phone"
+                label="WhatsApp number"
+                required
+                error={errors.phone?.message}
+              >
+                {(describedBy, invalid) => (
+                  <div className="relative flex items-center">
+                    <span className="pointer-events-none absolute left-3.5 select-none text-base text-ink-muted" aria-hidden="true">+92</span>
+                    <Input
+                      id="phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel-national"
+                      className="pl-14"
+                      placeholder="312 3456789"
+                      aria-describedby={describedBy}
+                      aria-invalid={invalid || undefined}
+                      {...register('phone')}
+                    />
+                  </div>
+                )}
+              </AuthField>
+
+              <AuthField id="address" label="Full address" required error={addressError}>
+                {(describedBy, invalid) => (
+                  <Input
+                    id="address"
+                    type="text"
+                    autoComplete="street-address"
+                    placeholder="House 12, Latifabad Unit 7, Hyderabad"
+                    value={address}
+                    onChange={(e) => handleAddressChange(e.target.value)}
+                    aria-describedby={describedBy}
+                    aria-invalid={invalid || undefined}
+                    required
+                  />
+                )}
+              </AuthField>
+            </fieldset>
+
+            {/* Step 3: plan, a check of everything, and the terms */}
+            <div className="space-y-6" hidden={stepHidden(3)} data-testid="signup-step-3">
+              {onboarding.enabled && (
+                <SignupPlanStep
+                  plans={onboarding.plans}
+                  selectedSlug={planSlug}
+                  onSelect={(slug) => { setPlanSlug(slug); setPaygWanted(false); setPlanConsent(false); setPlanNotice(null); }}
+                  payg={onboarding.payg}
+                  paygSelected={paygSelected}
+                  onSelectPayg={() => { setPaygWanted(true); setPlanSlug(null); setPlanConsent(false); setPlanNotice(null); }}
+                  consent={planConsent}
+                  onConsent={(accepted) => { setPlanConsent(accepted); setPlanNotice(null); }}
+                  notice={planNotice}
+                />
+              )}
+
+              <section aria-label="Your details" className="divide-y divide-line rounded-xl border border-line" data-testid="signup-summary">
+                {summary.map((block) => (
+                  <div key={block.step} className="flex items-start gap-3 p-4">
+                    <dl className="min-w-0 flex-1 space-y-1">
+                      <dt className="text-sm font-semibold text-ink">{block.label}</dt>
+                      {block.rows.filter(([, v]) => v).map(([k, v]) => (
+                        <dd key={k} className="flex gap-2 text-sm">
+                          <span className="w-20 shrink-0 text-ink-muted">{k}</span>
+                          <span className="min-w-0 break-words text-ink">{v}</span>
+                        </dd>
+                      ))}
+                    </dl>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => openStep(block.step)} aria-label={`Edit ${block.label.toLowerCase()}`}>
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Edit
+                    </Button>
+                  </div>
+                ))}
+              </section>
+
+              <div className="space-y-1.5">
+                <div className="flex items-start gap-3">
+                  <input
+                    id="terms"
+                    type="checkbox"
+                    aria-describedby={errors.agreeTerms ? 'terms-error' : undefined}
+                    aria-invalid={errors.agreeTerms ? true : undefined}
+                    {...register('agreeTerms')}
+                    className="mt-0.5 h-5 w-5 shrink-0 rounded border-line-strong text-accent accent-accent focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                  <label htmlFor="terms" className="cursor-pointer select-none text-base text-ink">
+                    I agree to the OrderPilot{' '}
+                    <a href="https://www.orderpilot.pk/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline-offset-2 hover:underline">Terms of Service</a>
+                    {' '}and{' '}
+                    <a href="https://www.orderpilot.pk/privacy" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline-offset-2 hover:underline">Privacy Policy</a>.
+                  </label>
+                </div>
+                {errors.agreeTerms && <p id="terms-error" className="text-sm text-danger">{errors.agreeTerms.message}</p>}
+              </div>
             </div>
-            <p className="text-sm text-ink-muted">You add the menu after your account is approved. We show you where.</p>
-          </fieldset>
-        </div>
 
-        {/* Step 4: plan, a check of everything, and the terms */}
-        <div className="space-y-6" hidden={stepHidden(4)} data-testid="signup-step-4">
-          <section aria-label="Your details" className="divide-y divide-line rounded-xl border border-line" data-testid="signup-summary">
-            {summary.map((block) => (
-              <div key={block.step} className="flex items-start gap-3 p-3.5">
-                <dl className="min-w-0 flex-1 space-y-1">
-                  <dt className="text-sm font-semibold text-ink">{block.label}</dt>
-                  {block.rows.filter(([, v]) => v).map(([k, v]) => (
-                    <dd key={k} className="flex gap-2 text-sm">
-                      <span className="w-20 shrink-0 text-ink-muted">{k}</span>
-                      <span className="min-w-0 break-words text-ink">{v}</span>
-                    </dd>
-                  ))}
-                </dl>
-                <Button type="button" variant="ghost" size="sm" onClick={() => openStep(block.step)} aria-label={`Edit ${block.label.toLowerCase()}`}>
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  Edit
+            {/* Back on the left, Continue on the right; the last step starts the trial */}
+            <div className="flex flex-col-reverse gap-3 border-t border-line pt-6 sm:flex-row sm:items-center sm:justify-between">
+              {step > 1 ? (
+                <Button type="button" variant="outline" onClick={() => openStep(step - 1)} disabled={isSubmitting || checking} className="h-11 gap-1.5">
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  Back
                 </Button>
-              </div>
-            ))}
-          </section>
-
-          {onboarding.enabled && (
-            <SignupPlanStep
-              plans={onboarding.plans}
-              selectedSlug={planSlug}
-              onSelect={(slug) => { setPlanSlug(slug); setPaygWanted(false); setPlanConsent(false); setPlanNotice(null); }}
-              payg={onboarding.payg}
-              paygSelected={paygSelected}
-              onSelectPayg={() => { setPaygWanted(true); setPlanSlug(null); setPlanConsent(false); setPlanNotice(null); }}
-              consent={planConsent}
-              onConsent={(accepted) => { setPlanConsent(accepted); setPlanNotice(null); }}
-              notice={planNotice}
-            />
-          )}
-
-          <div className="space-y-1.5">
-            <div className="flex items-start gap-3">
-              <input
-                id="terms"
-                type="checkbox"
-                aria-describedby={errors.agreeTerms ? 'terms-error' : undefined}
-                aria-invalid={errors.agreeTerms ? true : undefined}
-                {...register('agreeTerms')}
-                className="mt-0.5 h-5 w-5 shrink-0 rounded border-line-strong text-accent accent-accent focus-visible:ring-2 focus-visible:ring-accent"
-              />
-              <label htmlFor="terms" className="cursor-pointer select-none text-base text-ink">
-                I agree to the OrderPilot{' '}
-                <a href="https://www.orderpilot.pk/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline-offset-2 hover:underline">Terms of Service</a>
-                {' '}and{' '}
-                <a href="https://www.orderpilot.pk/privacy" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline-offset-2 hover:underline">Privacy Policy</a>.
-              </label>
+              ) : (
+                <p className="text-center text-sm text-ink-muted sm:text-left">
+                  Already have an account? <Link to="/login" className={authLinkClass}>Log in</Link>
+                </p>
+              )}
+              {step < LAST_STEP ? (
+                <Button type="submit" disabled={checking} className="h-11 gap-1.5 sm:min-w-[160px]" data-testid="signup-continue">
+                  {checking && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                  {continueLabel}
+                  {!checking && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+                </Button>
+              ) : (
+                <Button type="submit" disabled={isSubmitting} className="h-11 gap-2 sm:min-w-[200px]">
+                  {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                  <span>{isSubmitting ? 'Sending your request…' : 'Start free trial'}</span>
+                </Button>
+              )}
             </div>
-            {errors.agreeTerms && <p id="terms-error" className="text-sm text-danger">{errors.agreeTerms.message}</p>}
-          </div>
-        </div>
+            {step === LAST_STEP && !onboarding.enabled && (
+              <p className="-mt-2 text-center text-sm text-ink-muted sm:text-right">No payment needed. The trial starts when your account is approved.</p>
+            )}
+          </form>
+        </section>
 
-        {/* Back and Continue; the last step starts the trial */}
-        <div className="space-y-2 border-t border-line pt-5">
-          <div className="flex items-center gap-3">
-            {step > 1 && (
-              <Button type="button" variant="outline" onClick={() => openStep(step - 1)} disabled={isSubmitting} className="h-11 gap-1.5">
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                Back
-              </Button>
-            )}
-            {step < LAST_STEP ? (
-              <Button type="submit" className="h-11 flex-1 gap-1.5" data-testid="signup-continue">
-                Continue
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            ) : (
-              <Button type="submit" disabled={isSubmitting} className="h-11 flex-1 gap-2">
-                {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                <span>{isSubmitting ? 'Sending your request…' : 'Start free trial'}</span>
-              </Button>
-            )}
-          </div>
-          {step === LAST_STEP && (
-            <p className="text-center text-sm text-ink-muted">
-              No payment needed. The trial starts when your account is approved.
-              {chosenPlanForSummary ? ` Then ${chosenPlanForSummary.name} at ${formatPrice(chosenPlanForSummary.price.amount_minor)} per month.` : ''}
-              {paygSelected && onboarding.payg ? ` Then pay as you go: ${paygTermsText(onboarding.payg)}.` : ''}
-            </p>
-          )}
-        </div>
-      </form>
-    </AuthShell>
+        {step > 1 && (
+          <p className="mt-5 text-center text-sm text-ink-muted">
+            Already have an account? <Link to="/login" className={authLinkClass}>Log in</Link>
+          </p>
+        )}
+      </main>
+    </div>
   );
 }
