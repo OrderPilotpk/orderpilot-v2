@@ -11,7 +11,7 @@ import { Input } from '../../components/ui/input';
 import { Pencil, Trash2, Search, X, Check, Loader2, AlertCircle } from 'lucide-react';
 import { MenuCategory } from '../../types';
 import { toast } from 'sonner';
-import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 
 interface CategoryFormModalProps {
   isOpen: boolean;
@@ -20,7 +20,8 @@ interface CategoryFormModalProps {
 }
 
 export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormModalProps) {
-  const { categories, createCategory, updateCategory, deleteCategoryAsync, bulkDeleteCategories } = useCatalog();
+  const { categories, items, createCategory, updateCategory, deleteCategoryAsync, bulkDeleteCategories } = useCatalog();
+  const [pendingDelete, setPendingDelete] = useState<string[] | null>(null);
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -54,62 +55,57 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
     setError(null);
   };
 
-  const handleDeleteClick = (id: string, catName: string) => {
-    // 1. Optimistic instant removal from UI (0ms delay!)
-    setHiddenCatIds((prev) => [...prev, id]);
-    setSelectedCatIds((prev) => prev.filter((i) => i !== id));
-    if (editingCategory?.id === id) {
-      resetForm();
-    }
-
-    // 2. Trigger 10-second countdown undo toaster
-    showDeleteUndoToast({
-      itemName: catName,
-      itemType: 'Category',
-      onUndo: () => {
-        setHiddenCatIds((prev) => prev.filter((i) => i !== id));
-      },
-      onCommit: async () => {
-        try {
-          await deleteCategoryAsync(id);
-        } catch (err: any) {
-          console.error('Failed to delete category:', err);
-          setHiddenCatIds((prev) => prev.filter((i) => i !== id));
-          toast.error(err?.response?.data?.message || err?.message || `Failed to delete category "${catName}". Restored.`);
-        }
-      },
-    });
+  // The items in a category: dishes, and add-on items (hidden from the dish list, so a category of add-ons looked empty).
+  const itemsIn = (cat: MenuCategory) =>
+    items.filter((i) => i.categoryId === cat.id || (!i.categoryId && i.categoryName?.toLowerCase() === cat.name.toLowerCase()));
+  const countText = (cat: MenuCategory) => {
+    const inCat = itemsIn(cat);
+    const addOns = inCat.filter((i) => i.is_addon).length;
+    const dishes = inCat.length - addOns;
+    const parts = [`${dishes} ${dishes === 1 ? 'dish' : 'dishes'}`];
+    if (addOns > 0) parts.push(`${addOns} ${addOns === 1 ? 'add-on' : 'add-ons'}`);
+    return parts.join(' · ');
   };
 
-  const handleBulkDelete = () => {
-    if (selectedCatIds.length === 0) return;
-    const targetIds = [...selectedCatIds];
-    const count = targetIds.length;
-
-    // 1. Optimistic instant removal from UI (0ms delay!)
-    setHiddenCatIds((prev) => [...prev, ...targetIds]);
-    setSelectedCatIds([]);
-    if (editingCategory && targetIds.includes(editingCategory.id)) {
-      resetForm();
+  // Asks first, then deletes at once (it used to wait ten seconds for an undo; a refresh in those seconds cancelled it). The server
+  // keeps a category that still holds items, so that is said up front with the items' names instead of a delete that comes back.
+  const askDelete = (ids: string[]) => {
+    const blocking = categories.filter((c) => ids.includes(c.id)).flatMap((c) => itemsIn(c));
+    if (blocking.length > 0) {
+      const names = blocking.slice(0, 4).map((i) => `${i.name}${i.is_addon ? ' (add-on)' : ''}`).join(', ');
+      const more = blocking.length > 4 ? ` and ${blocking.length - 4} more` : '';
+      setError(null);
+      toast.error(`Delete or move the items in it first: ${names}${more}. Add-ons are under More, Add-ons.`);
+      return;
     }
+    setPendingDelete(ids);
+  };
 
-    // 2. Trigger 10-second countdown undo toaster
-    showDeleteUndoToast({
-      itemName: `${count} categories`,
-      itemType: 'Bulk',
-      onUndo: () => {
-        setHiddenCatIds((prev) => prev.filter((id) => !targetIds.includes(id)));
-      },
-      onCommit: async () => {
-        try {
-          await bulkDeleteCategories(targetIds);
-        } catch (err: any) {
-          console.error('Failed bulk category delete:', err);
-          setHiddenCatIds((prev) => prev.filter((id) => !targetIds.includes(id)));
-          toast.error(err?.response?.data?.message || err?.message || 'Failed to delete selected categories. Restored.');
-        }
-      },
-    });
+  const handleDeleteClick = (id: string) => askDelete([id]);
+
+  const handleBulkDelete = () => {
+    if (selectedCatIds.length > 0) askDelete([...selectedCatIds]);
+  };
+
+  const confirmDelete = async () => {
+    const ids = pendingDelete;
+    if (!ids) return;
+    if (ids.length === 1) setDeletingId(ids[0]);
+    else setIsBulkDeleting(true);
+    try {
+      if (ids.length === 1) await deleteCategoryAsync(ids[0]);
+      else await bulkDeleteCategories(ids);
+      setHiddenCatIds((prev) => [...prev, ...ids]);
+      setSelectedCatIds((prev) => prev.filter((i) => !ids.includes(i)));
+      if (editingCategory && ids.includes(editingCategory.id)) resetForm();
+      toast.success(ids.length === 1 ? 'Category deleted.' : `${ids.length} categories deleted.`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || 'The category could not be deleted. Please try again.');
+    } finally {
+      setDeletingId(null);
+      setIsBulkDeleting(false);
+      setPendingDelete(null);
+    }
   };
 
   const toggleSelectCat = (id: string) => {
@@ -184,6 +180,7 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
   };
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent className="max-w-3xl gap-0 overflow-hidden p-0" data-testid="category-manager">
         <div className="border-b border-line px-5 py-4 pr-16 sm:px-6">
@@ -345,7 +342,7 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold text-ink">{cat.name}</p>
                         <p className="text-sm text-ink-muted">
-                          {cat.itemCount} {cat.itemCount === 1 ? 'dish' : 'dishes'}
+                          {countText(cat)}
                         </p>
                       </div>
                       <Button type="button" size="icon" variant="ghost" onClick={() => handleEditClick(cat)} aria-label={`Edit ${cat.name}`}>
@@ -355,7 +352,7 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                         type="button"
                         size="icon"
                         variant="ghost"
-                        onClick={() => handleDeleteClick(cat.id, cat.name)}
+                        onClick={() => handleDeleteClick(cat.id)}
                         disabled={isDeleting || isBulkDeleting}
                         aria-label={`Delete ${cat.name}`}
                         className="hover:text-danger"
@@ -371,5 +368,20 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
         </div>
       </DialogContent>
     </Dialog>
+    <ConfirmModal
+      isOpen={pendingDelete !== null}
+      onClose={() => setPendingDelete(null)}
+      onConfirm={confirmDelete}
+      title={
+        pendingDelete && pendingDelete.length === 1
+          ? `Delete the category "${categories.find((c) => c.id === pendingDelete[0])?.name ?? ''}"?`
+          : `Delete ${pendingDelete?.length ?? 0} categories?`
+      }
+      description="This deletes permanently. It cannot be brought back; you would have to add it again."
+      confirmText="Delete permanently"
+      loadingText="Deleting..."
+      isLoading={deletingId !== null || isBulkDeleting}
+    />
+    </>
   );
 }

@@ -405,42 +405,64 @@ class MenuImageImportService
         };
 
         $dropped = 0;
+        $reasons = [];
+        $done = [];
+        // One call for a chunk of candidates (by their index in $items); returns false when no batch should start (time is nearly up).
+        $runBatch = function (array $chunk) use (&$items, &$enriched, &$done, &$dropped, &$reasons, $names, $rows, $menu, $import, $budget, $minBatch, $timeout, $jobStarted, $write): bool {
+            $remaining = $budget - (microtime(true) - $jobStarted);
+            if ($remaining < $minBatch) {
+                return false;
+            }
+            $batch = [];
+            foreach ($chunk as $k => $index) {
+                $batch[$k + 1] = $items[$index];
+            }
+            $parser = new MenuItemDetailsParser($batch, $names);
+            $apply = function (array $numbers) use ($parser, $chunk, &$items, &$enriched, &$done, $rows, $menu): void {
+                foreach ($numbers as $n) {
+                    $index = $chunk[$n - 1];
+                    $items[$index]['details'] = $this->withAddOnMatches($parser->details()[$n], $items[$index]['id'], $rows, $menu);
+                    $done[$index] = true;
+                    $enriched++;
+                }
+            };
+            try {
+                $this->enricher->enrich((string) $import->business_id, $batch, min($timeout, $remaining), function (string $text) use ($parser, $apply, $write): void {
+                    $apply($parser->feed($text));
+                    $write();
+                });
+                $apply($parser->finish());
+            } catch (MenuImageReadInterrupted) {
+                $apply($parser->finish());
+            } finally {
+                $dropped += $parser->invalidCount();
+                foreach ($parser->dropReasons() as $reason => $count) {
+                    $reasons[$reason] = ($reasons[$reason] ?? 0) + $count;
+                }
+            }
+            $write();
+
+            return true;
+        };
+
         try {
             foreach (array_chunk($candidates, $size) as $chunk) {
-                $remaining = $budget - (microtime(true) - $jobStarted);
-                if ($remaining < $minBatch) {
+                if (! $runBatch($chunk)) {
                     break;
                 }
-                $batch = [];
-                foreach ($chunk as $k => $index) {
-                    $batch[$k + 1] = $items[$index];
+            }
+            // The items the answer missed or whose line was refused are asked once more, alone (a short, cheap call), while time is left.
+            $missing = array_values(array_filter($candidates, fn (int $index) => ! isset($done[$index])));
+            foreach (array_chunk($missing, $size) as $chunk) {
+                if (! $runBatch($chunk)) {
+                    break;
                 }
-                $parser = new MenuItemDetailsParser($batch, $names);
-                $apply = function (array $numbers) use ($parser, $chunk, &$items, &$enriched, $rows, $menu): void {
-                    foreach ($numbers as $n) {
-                        $index = $chunk[$n - 1];
-                        $items[$index]['details'] = $this->withAddOnMatches($parser->details()[$n], $items[$index]['id'], $rows, $menu);
-                        $enriched++;
-                    }
-                };
-                try {
-                    $this->enricher->enrich((string) $import->business_id, $batch, min($timeout, $remaining), function (string $text) use ($parser, $apply, $write): void {
-                        $apply($parser->feed($text));
-                        $write();
-                    });
-                    $apply($parser->finish());
-                } catch (MenuImageReadInterrupted) {
-                    $apply($parser->finish());
-                } finally {
-                    $dropped += $parser->invalidCount();
-                }
-                $write();
             }
         } catch (Throwable $e) {
             Log::warning('Menu image import: adding details failed; the items are kept.', ['import_id' => $import->id, 'error' => class_basename($e)]);
         }
         if ($dropped > 0) {
-            Log::info('Menu image import: detail lines dropped by validation.', ['import_id' => $import->id, 'dropped' => $dropped]);
+            Log::info('Menu image import: detail lines dropped by validation.', ['import_id' => $import->id, 'dropped' => $dropped, 'reasons' => $reasons]);
         }
 
         $code = $enriched === 0 ? 'enrich_failed' : ($enriched < count($candidates) ? 'enrich_partial' : null);

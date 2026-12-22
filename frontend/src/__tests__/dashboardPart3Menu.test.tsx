@@ -173,13 +173,13 @@ describe('dish rows', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Zinger Burger' })).toBeTruthy();
   });
 
-  it('counts dishes per category on the single category dropdown', () => {
+  it('counts the categories on "All categories" and the dishes on each category', () => {
     mockCatalog();
     renderPage();
     expect(screen.queryByTestId('menu-categories')).toBeNull();
     const select = screen.getByTestId('menu-category-select') as HTMLSelectElement;
     const options = within(select).getAllByRole('option').map((o) => o.textContent);
-    expect(options).toEqual(['All categories (3)', 'Burgers (2)', 'Drinks (1)']);
+    expect(options).toEqual(['All categories (2)', 'Burgers (2)', 'Drinks (1)']);
     fireEvent.change(select, { target: { value: 'c1' } });
     expect(select.value).toBe('c1');
   });
@@ -319,7 +319,7 @@ describe('the dish editor sheet', () => {
     const selects = screen.getAllByTestId('menu-category-select') as HTMLSelectElement[];
     expect(selects).toHaveLength(1);
     const select = selects[0];
-    expect(within(select).getByRole('option', { name: 'All categories (3)' })).toBeTruthy();
+    expect(within(select).getByRole('option', { name: 'All categories (12)' })).toBeTruthy();
     fireEvent.change(select, { target: { value: 'cat_3' } });
     expect(select.value).toBe('cat_3');
   });
