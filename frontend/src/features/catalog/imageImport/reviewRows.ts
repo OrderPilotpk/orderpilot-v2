@@ -277,10 +277,19 @@ export function toBulkItems(rows: ReviewRow[], includeAi = false): BulkItem[] {
   });
 }
 
-/** A stable key for one exact selection: retrying the same selection never adds twice; a changed selection is a new request. */
-export function idempotencyKeyFor(importId: string, items: unknown[]): string {
+/**
+ * A stable key for one exact selection in one review session: retrying the same selection never adds twice; a changed selection
+ * is a new request. The session part matters because the same photos re-uploaded within a day return the same import id: without
+ * it, a second session (for example after deleting the items) replayed the first one and "added 0".
+ */
+export function idempotencyKeyFor(importId: string, items: unknown[], session = ''): string {
   const text = JSON.stringify(items);
   let hash = 5381;
   for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
-  return `menu_image_${importId}_${hash.toString(36)}`;
+  return `menu_image_${importId}_${session ? `${session}_` : ''}${hash.toString(36)}`;
+}
+
+/** A short random id for one review session. */
+export function newReviewSession(): string {
+  return Math.random().toString(36).slice(2, 10);
 }

@@ -584,11 +584,19 @@ class MenuService
                 ->first();
 
             if ($existingLog) {
-                return MenuItem::where('business_id', $businessId)
-                    ->whereIn('id', $existingLog->created_item_ids ?? [])
+                $loggedIds = $existingLog->created_item_ids ?? [];
+                $stillThere = MenuItem::where('business_id', $businessId)
+                    ->whereIn('id', $loggedIds)
                     ->with(['variants', 'addOns.addonItem', 'category'])
-                    ->get()
-                    ->all();
+                    ->get();
+                // A retry (double click, lost response) finds every item it created: return them, add nothing.
+                if ($stillThere->count() === count($loggedIds)) {
+                    return $stillThere->all();
+                }
+                // Some or all of those items were deleted since: this is a new import, not a retry. Without this, importing the
+                // same photos again after deleting the items "added 0" and called them duplicates. Name de-duplication below
+                // still keeps any item that remains from being doubled.
+                $existingLog->delete();
             }
         }
 
