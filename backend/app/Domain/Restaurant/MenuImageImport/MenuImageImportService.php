@@ -191,10 +191,12 @@ class MenuImageImportService
                 return;
             }
 
+            $existingCategories = \App\Models\MenuCategory::withoutGlobalScopes()->where('business_id', $import->business_id)
+                ->orderBy('name')->limit(60)->pluck('name')->all();
             $result = $this->extractor->extract((string) $import->business_id, $images, function (string $text) use ($parser, $flush): void {
                 $parser->feed($text);
                 $flush();
-            });
+            }, $existingCategories);
             $parser->finish();
             $mode = $result['mode'];
 

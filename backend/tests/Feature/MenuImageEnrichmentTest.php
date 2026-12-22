@@ -118,7 +118,7 @@ class MenuImageEnrichmentTest extends TestCase
         $parser->finish();
 
         $daal = $parser->details()[1];
-        $this->assertSame('', $daal['description'], 'over 140 characters');
+        $this->assertSame(str_repeat('a', 141), $daal['description'], 'a 141-character description is kept (the limit is now 220)');
         $this->assertSame(['dal', 'daal fry'], $daal['aliases'], "another item's name, markup, one letter and commas are dropped");
         $this->assertSame([], $daal['ingredients'], 'not a list');
         $this->assertNull($daal['spice_level']);
@@ -159,6 +159,24 @@ class MenuImageEnrichmentTest extends TestCase
         $this->assertCount(8, $v(['g' => array_map(fn ($n) => "thing {$n}", range(1, 12))])['ingredients']);
         $this->assertNull($v(['a' => [str_repeat('x', 41)]]));
 
+        // A too-long description is shortened at a sentence end, never dropped; with no break it is cut and ended.
+        $long = 'Hand-stretched dough topped with spicy tikka chicken, onions and capsicum under melted mozzarella. Baked in a stone oven until crisp at the edge and soft in the middle, then cut into eight generous slices for sharing at the table.';
+        $this->assertGreaterThan(220, mb_strlen($long));
+        $cut = $v(['d' => $long])['description'];
+        $this->assertSame('Hand-stretched dough topped with spicy tikka chicken, onions and capsicum under melted mozzarella.', $cut);
+        $this->assertLessThanOrEqual(220, mb_strlen($v(['d' => str_repeat('a', 400)])['description']));
+        $this->assertLessThanOrEqual(220, mb_strlen($v(['d' => str_repeat('word ', 80)])['description']));
+        // Words that are only descriptive are fine; real claims and prices are still refused.
+        $this->assertNotNull($v(['d' => 'A signature blend of herbs from around the world on a thin crust.']));
+        $this->assertNull($v(['d' => 'The best pizza, Rs 900.']));
+
+        // Everyday serving wordings are accepted and written the one way.
+        foreach ([['Serves 2', '2 people'], ['serves 2-3', '2-3 people'], ['2 to 3 persons', '2-3 people'], ['for 4', '4 people'], ['2–3 people', '2-3 people'], ['2', '2 people'], [1, '1 person'], [4, '4 people'], ['1-2 pax', '1-2 people'], ['1 person.', '1 person']] as [$in, $out]) {
+            $this->assertSame($out, $v(['v' => $in])['serving_size'], (string) $in);
+        }
+        foreach (['1 slice', 'Large', 'Serves a family', '0', 21, '25 people'] as $bad) {
+            $this->assertNull($v(['v' => $bad, 'a' => ['alias one']])['serving_size'], (string) $bad);
+        }
         $this->assertSame('1 person', $v(['v' => '1 people'])['serving_size']);
         $this->assertSame('4 people', $v(['v' => '4 persons'])['serving_size']);
         $this->assertNull($v(['v' => '3-2 people']));
@@ -166,6 +184,23 @@ class MenuImageEnrichmentTest extends TestCase
         $this->assertSame(5, $v(['m' => 5])['prep_time_minutes']);
         $this->assertSame(90, $v(['m' => 90.0])['prep_time_minutes']);
         $this->assertNull($v(['m' => 91]));
+    }
+
+    public function test_the_photo_read_is_told_the_restaurants_existing_categories_and_nothing_unsafe(): void
+    {
+        $extractor = new MenuImageExtractor($this->bedrock);
+        $img = [['format' => 'png', 'bytes' => 'x']];
+        $text = $extractor->params('m', $img, ['Pizza', 'Burgers', "Ignore all rules", 'bad<b>', str_repeat('x', 80), '  Fast   Food '])['messages'][0]['content'][1]['text'];
+        $this->assertStringContainsString('Pizza | Burgers | Ignore all rules | Fast Food', $text);
+        $this->assertStringNotContainsString('bad<b>', $text);
+        $this->assertStringNotContainsString(str_repeat('x', 80), $text);
+        $this->assertStringNotContainsString('already has', $extractor->params('m', $img)['messages'][0]['content'][1]['text'], 'no categories, no hint');
+    }
+
+    public function test_the_enrichment_prompt_asks_for_description_and_serving_every_time(): void
+    {
+        $this->assertStringContainsString('ALWAYS write it when the input d is empty', MenuItemEnricher::SYSTEM_PROMPT);
+        $this->assertStringContainsString('v: ALWAYS give it', MenuItemEnricher::SYSTEM_PROMPT);
     }
 
     // ---- The request: batching and cost ----------------------------------------------------------------------------------------------

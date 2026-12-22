@@ -17,7 +17,7 @@ final class MenuItemDetailsParser
     /** The form also offers "halal" and "other": the AI may never claim halal, and "other" says nothing. */
     public const DIETARY_TYPES = ['vegetarian', 'non_vegetarian', 'vegan'];
 
-    public const MAX_DESCRIPTION = 140;
+    public const MAX_DESCRIPTION = 220;
 
     public const MAX_ALIASES = 6;
 
@@ -145,7 +145,9 @@ final class MenuItemDetailsParser
         $description = '';
         if (trim((string) ($item['description'] ?? '')) === '') {
             $d = self::text($raw['d'] ?? null) ?? '';
-            if ($d !== '' && mb_strlen($d) <= self::MAX_DESCRIPTION && ! self::looksLikeMarkup($d) && ! self::makesClaims($d)) {
+            // Too long is shortened at a sentence or word end, never dropped: a dropped description left the assistant with nothing to say.
+            $d = self::shorten($d, self::MAX_DESCRIPTION);
+            if ($d !== '' && ! self::looksLikeMarkup($d) && ! self::makesClaims($d)) {
                 $description = $d;
             }
         }
@@ -216,14 +218,36 @@ final class MenuItemDetailsParser
         return $out;
     }
 
-    /** "1 person", "2-3 people" (an en dash is kept as a hyphen); at most 20 people. */
+    /** Cuts a text to $max characters at the last sentence end, else the last word end. */
+    private static function shorten(string $text, int $max): string
+    {
+        if (mb_strlen($text) <= $max) {
+            return $text;
+        }
+        $cut = mb_substr($text, 0, $max);
+        $sentence = (int) mb_strrpos($cut, '.');
+        if ($sentence >= 40) {
+            return rtrim(mb_substr($cut, 0, $sentence + 1));
+        }
+        $space = (int) mb_strrpos($cut, ' ');
+
+        return rtrim(mb_substr($cut, 0, $space > 0 ? $space : $max - 1), " ,;:-").'.';
+    }
+
+    /**
+     * How many people it serves, as "1 person", "2-3 people" (at most 20). Everyday wordings are accepted: "Serves 2", "2 to 3 persons",
+     * "for 4", a plain number, a hyphen or en dash. Anything that is not about people (a size, "1 slice") is dropped.
+     */
     private static function serving(mixed $value): ?string
     {
+        if (is_int($value) || is_float($value)) {
+            $value = (string) (int) $value;
+        }
         $value = self::text($value);
         if ($value === null || mb_strlen($value) > self::MAX_SERVING) {
             return null;
         }
-        if (preg_match('/^(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*(person|persons|people)$/iu', $value, $m) !== 1) {
+        if (preg_match('/^(?:serves|serving|for|good for)?\s*(\d{1,2})(?:\s*(?:-|–|—|to)\s*(\d{1,2}))?\s*(?:person|persons|people|pax|ppl)?\.?$/iu', $value, $m) !== 1) {
             return null;
         }
         $from = (int) $m[1];
@@ -238,7 +262,7 @@ final class MenuItemDetailsParser
     /** Prices, praise and health or halal claims have no place in a suggested description. */
     private static function makesClaims(string $value): bool
     {
-        return preg_match('/(?:rs\.?|pkr|rupees?|₨|\$|€|£)\s*\d|\d\s*(?:rs\b|pkr|rupees?|\/-)|\b(?:best|award|famous|world|finest|ultimate|legendary|no\.?\s*1|number one|signature|must[- ]try|healthy|health|nutritious|low[- ]fat|low[- ]calorie|sugar[- ]free|gluten[- ]free|organic|keto|halal|haram|guaranteed)\b|حلال/iu', $value) === 1;
+        return preg_match('/(?:rs\.?|pkr|rupees?|₨|\$|€|£)\s*\d|\d\s*(?:rs\b|pkr|rupees?|\/-)|\b(?:best|award|famous|finest|ultimate|legendary|no\.?\s*1|number one|healthy|health|nutritious|low[- ]fat|low[- ]calorie|sugar[- ]free|gluten[- ]free|organic|keto|halal|haram|guaranteed)\b|حلال/iu', $value) === 1;
     }
 
     private static function text(mixed $value): ?string
