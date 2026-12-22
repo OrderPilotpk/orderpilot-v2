@@ -103,6 +103,7 @@ export function MenuPage() {
     toggleAvailability,
     deleteItemAsync,
     bulkDeleteItems,
+    bulkDeleteCategories,
   } = useCatalog();
   const ids = useId();
 
@@ -157,6 +158,17 @@ export function MenuPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, categories, hiddenItemIds]);
   const soldOutCount = dishes.filter((d) => !d.isAvailable).length;
+  // Categories holding no item at all (add-on items count: the server refuses to delete a category that has any).
+  const emptyCategories = realCategories.filter((c) => !items.some((i) => inCategory(i, c.id)));
+  const removeEmptyCategories = async () => {
+    try {
+      await bulkDeleteCategories(emptyCategories.map((c) => c.id));
+      setSelectedCategory('cat_all');
+      showToast(`Removed ${emptyCategories.length} empty ${emptyCategories.length === 1 ? 'category' : 'categories'}.`);
+    } catch {
+      showToast('Some categories could not be removed. Open Categories to remove them one by one.', 'error');
+    }
+  };
 
   const filteredItems = dishes.filter((item) => {
     if (selectedCategory !== 'cat_all' && !inCategory(item, selectedCategory)) return false;
@@ -365,6 +377,12 @@ export function MenuPage() {
                   <FolderTree className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   Categories
                 </DropdownMenu.Item>
+                {emptyCategories.length > 0 && (
+                  <DropdownMenu.Item className={menuItemClass} onSelect={() => void removeEmptyCategories()} data-testid="menu-remove-empty-categories">
+                    <Trash2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                    Remove {emptyCategories.length} empty {emptyCategories.length === 1 ? 'category' : 'categories'}
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Item className={menuItemClass} onSelect={() => setAddOnsModalOpen(true)}>
                   <ListPlus className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   Add-ons

@@ -464,7 +464,7 @@ export function MenuImageImportDialog({ isOpen, onClose }: { isOpen: boolean; on
                               <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
                                 {row.existingCategory !== null && (
                                   <span className="rounded-md border border-line bg-counter px-1.5 py-0.5 text-ink-muted">
-                                    Already in your menu{row.existingCategory && row.existingCategory.toLowerCase() !== row.category.trim().toLowerCase() ? ` (${row.existingCategory})` : ''}
+                                    {row.existingAddon ? 'Already an add-on item (see More → Add-ons)' : 'Already in your menu'}{!row.existingAddon && row.existingCategory && row.existingCategory.toLowerCase() !== row.category.trim().toLowerCase() ? ` (${row.existingCategory})` : ''}
                                   </span>
                                 )}
                                 {issues.includes('low_confidence') && <span className="rounded-md border border-warning/30 bg-warning-soft px-1.5 py-0.5 text-warning">Check this</span>}

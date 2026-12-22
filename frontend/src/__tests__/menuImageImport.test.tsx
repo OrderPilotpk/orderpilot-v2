@@ -373,7 +373,8 @@ describe('details for the assistant', () => {
     await screen.findByTestId('menu-import-done');
     let [items] = (catalogApi.bulkImportItems as any).mock.calls[0];
     expect(items[0].add_ons).toEqual([{ name: 'Raita', price: 80, link: true }, { addon_item_id: 'm9', name: 'Sweet Lassi', price: 180 }]);
-    expect(items[1]).toMatchObject({ name: 'Raita', is_addon: true });
+    expect(items[1]).toMatchObject({ name: 'Raita' });
+    expect(items[1].is_addon).toBeUndefined();
 
     cleanup();
     vi.clearAllMocks();
@@ -419,5 +420,14 @@ describe('details for the assistant', () => {
     expect(enrichLine(run('enriching', D_ITEMS, { enrich_total: 42, enriched_count: 18 }))).toBe('Adding details for the assistant… 18 of 42');
     expect(enrichLine(run('done', D_ITEMS))).toBeNull();
     expect(liveLine(run('enriching', D_ITEMS), false)).toBe('Found 2 items in 2 categories');
+  });
+});
+
+describe('existing items that are add-on items (not listed among the dishes)', () => {
+  it('says so instead of a plain "already in your menu"', () => {
+    const rows = toReviewRows([{ ...ITEMS[0], id: 'a', name: 'French Fries' }, { ...ITEMS[0], id: 'b', name: 'Daal' }],
+      [{ name: 'french fries', categoryName: 'Sides', is_addon: true }, { name: 'Daal', categoryName: 'Mains', is_addon: false }] as any);
+    expect(rows[0]).toMatchObject({ selected: false, existingAddon: true });
+    expect(rows[1]).toMatchObject({ selected: false, existingAddon: false });
   });
 });

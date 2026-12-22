@@ -234,6 +234,18 @@ class MenuImageImportTest extends TestCase
         $this->assertCount(3, $this->bedrock->streamCalls);
     }
 
+    public function test_a_run_made_by_an_older_result_version_is_never_replayed(): void
+    {
+        [$user, $business] = $this->owner();
+        $first = $this->upload($user, $business, [self::png(seed: 11)])->assertStatus(202)->json('data.id');
+        // Pretend the run was made before the result version changed (its key was built without the version).
+        MenuImageImport::withoutGlobalScopes()->whereKey($first)->update(['images_key' => hash('sha256', 'old')]);
+
+        $again = $this->upload($user, $business, [self::png(seed: 11)])->assertStatus(202);
+        $this->assertNotSame($first, $again->json('data.id'));
+        $this->assertFalse((bool) $again->json('meta.reused'));
+    }
+
     public function test_a_failed_run_is_not_reused(): void
     {
         [$user, $business] = $this->owner();
