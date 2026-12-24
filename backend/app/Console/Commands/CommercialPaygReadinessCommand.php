@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Domain\CommercialBilling\BillingModeService;
+use App\Domain\CommercialBilling\CommercialModelScope;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Models\Business;
 use Illuminate\Console\Command;
@@ -17,8 +18,7 @@ final class CommercialPaygReadinessCommand extends Command
 
     public function handle(BillingModeService $modes): int
     {
-        $query = Business::query()
-            ->whereNotIn('id', DB::table('business_billing_modes')->select('business_id'))
+        $query = CommercialModelScope::whereLegacyWeekly(Business::query(), 'businesses.id')
             ->where(fn ($q) => $q->whereHas('commercialPricingVersions')->orWhereExists(fn ($sub) => $sub->select(DB::raw(1))->from('order_billing_entries')->whereColumn('order_billing_entries.business_id', 'businesses.id')));
         if ($id = $this->option('business')) {
             $query->whereKey($id);

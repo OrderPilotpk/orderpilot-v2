@@ -25,6 +25,14 @@ export function FeatureAccessRow({
   onToggleOverride,
   onReasonChange,
 }: FeatureAccessRowProps) {
+  // The server now requires a reason of 3 to 500 characters for an override, so the text is saved when the field is left (not per keystroke).
+  const [draft, setDraft] = React.useState(overrideReason);
+  React.useEffect(() => setDraft(overrideReason), [overrideReason]);
+  const commitReason = () => {
+    const next = draft.trim();
+    if (onReasonChange && next.length >= 3 && next !== overrideReason) onReasonChange(next);
+    else setDraft(overrideReason);
+  };
   const isNoPlan = planAccess === null || planAccess === 'No active plan';
   const planAccessDisplay = isNoPlan
     ? 'No active plan'
@@ -154,9 +162,13 @@ export function FeatureAccessRow({
       <td className="px-4 py-3.5">
         <input
           type="text"
-          value={overrideReason}
+          aria-label={`Override reason for ${featureName}`}
+          value={draft}
           disabled={adminOverride === null}
-          onChange={(e) => onReasonChange && onReasonChange(e.target.value)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commitReason}
+          onKeyDown={(e) => { if (e.key === 'Enter') commitReason(); }}
+          maxLength={500}
           placeholder={adminOverride !== null ? 'e.g. Special trial grant' : 'No override active'}
           className="w-full max-w-xs px-2.5 py-1 text-xs bg-counter/60 border border-line rounded focus:bg-paper focus:outline-none focus:ring-1 focus:ring-accent text-ink placeholder:text-ink-subtle disabled:opacity-40 disabled:cursor-not-allowed"
         />

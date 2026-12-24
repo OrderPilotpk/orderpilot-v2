@@ -73,7 +73,7 @@ export function paymentWaitCopy(status: string, paymentStatus: string | null | u
   if (status !== "pending_confirmation") return null
   switch (paymentStatus) {
     case "awaiting_receipt":
-      return { title: "Order placed, waiting for your payment", message: "Your order is saved. Pay and send us the screenshot so the restaurant can start on it." }
+      return { title: "Waiting for your payment", message: "Pay and send us the screenshot below so your order can be confirmed." }
     case "verification_pending":
       return { title: "We are checking your payment", message: "We have your screenshot. The restaurant starts your order as soon as the payment is confirmed." }
     case "rejected":
@@ -140,4 +140,10 @@ export function tableProgressReached(status: string): number {
     default:
       return 0
   }
+}
+
+/** The line a guest sees under a cancelled (rejected) order: the restaurant's reason when it gave a customer-safe one. */
+export function cancellationReasonLine(reason: string | null | undefined): string {
+  const text = reason?.trim()
+  return text ? `Reason: ${text}` : "The restaurant could not accept this order."
 }

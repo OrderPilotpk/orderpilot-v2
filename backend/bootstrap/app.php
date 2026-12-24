@@ -18,10 +18,11 @@ return Application::configure(basePath: dirname(__DIR__))
         // walk around every address-based limit. TRUSTED_PROXIES (comma separated) replaces the default ranges;
         // the loopback entries are for local development behind a tunnel.
         $middleware->trustProxies(
-            at: array_values(array_filter(array_map('trim', explode(',', (string) env(
-                'TRUSTED_PROXIES',
-                '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,127.0.0.1,::1'
-            ))))),
+            // An empty TRUSTED_PROXIES counts as unset: trusting nobody would make every client look like the load balancer.
+            at: array_values(array_filter(array_map('trim', explode(',', trim((string) env('TRUSTED_PROXIES', '')) !== ''
+                ? (string) env('TRUSTED_PROXIES')
+                : '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,127.0.0.1,::1'
+            )))),
             headers: \Illuminate\Http\Request::HEADER_X_FORWARDED_AWS_ELB
         );
         // A ceiling for every API route, on top of the tighter limits some routes set for themselves ('api' limiter, AppServiceProvider).

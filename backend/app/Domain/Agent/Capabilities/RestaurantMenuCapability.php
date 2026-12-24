@@ -45,6 +45,7 @@ class RestaurantMenuCapability implements Capability
     {
         return implode("\n", [
             'Menu: use search_menu for specific dishes and browse_menu for the full menu or deals. Quote prices, sizes and add-ons exactly as returned; never combine or calculate totals.',
+            'If search_menu finds nothing, never say the item or category is not on the menu: offer the menu_categories it returns, or check with browse_menu.',
             'When the customer asks to see or receive the whole menu (menu card, full menu), call send_menu; the menu is delivered for you, so do not write it out. Questions about particular dishes, prices, sizes or add-ons are answered with search_menu or browse_menu, not send_menu.',
             'If an item has several sizes or variants, mention the options rather than choosing one.',
             'Answer about the items the customer asked about. Mention deals, other dishes or add-ons only when they ask for recommendations, deals or what else is available.',

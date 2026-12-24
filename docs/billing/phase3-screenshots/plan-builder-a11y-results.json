@@ -1,0 +1,50 @@
+{
+  "backend": "real Laravel + disposable SQLite",
+  "results": [
+    {
+      "check": "tab order + focus rings",
+      "result": "pass",
+      "detail": "Tab sequence reached New plan, the four filters, then row actions in DOM order with a focus ring on every control. Sequence: a:Dashboard > a:Businesses > a:Users > a:Finance > a:Business issues > a:WhatsApp > a:AI Monitoring > a:Activity logs > a:Email log > a:Settings > button:LELocal E2E SuperAdmine2e-superadmin@exa > a:Overview > a:Restaurants > a:Wallets & Top-ups ..."
+    },
+    {
+      "check": "row actions are not ambiguous",
+      "result": "pass",
+      "detail": "Every repeated \"Edit draft\" / \"Publish...\" / \"History\" button has aria-describedby pointing at the plan name, so a screen reader announces which plan it acts on."
+    },
+    {
+      "check": "editor sheet focus",
+      "result": "pass",
+      "detail": "Opens with Enter, accessible name \"New plan\", 90 Tab/Shift+Tab presses never left the dialog, Escape closes it and focus returns to the New plan button."
+    },
+    {
+      "check": "labels and errors",
+      "result": "pass",
+      "detail": "21 controls checked (inputs, select, textarea, switches): all have a short accessible name from a real <label>; hints and errors are separate elements wired by aria-describedby; invalid fields have aria-invalid; on a failed save focus moves to the first invalid field."
+    },
+    {
+      "check": "toggles",
+      "result": "pass",
+      "detail": "Space and Enter both toggle a switch; turning on order placement announces the dependency it also enabled through a role=status live region; disabled switches are skipped by Tab and carry their reason through aria-describedby."
+    },
+    {
+      "check": "publish dialog",
+      "result": "pass",
+      "detail": "Opens with Enter; role=dialog with accessible name and description; first focus is the required reason textarea; focus trapped over 20 Tab presses; confirm disabled without a reason; Escape closes and focus returns to the exact Publish button."
+    },
+    {
+      "check": "other dialogs",
+      "result": "pass",
+      "detail": "History and Presentation dialogs open with Enter, close with Escape and return focus to the button that opened them."
+    },
+    {
+      "check": "editor to publish hand-off",
+      "result": "pass",
+      "detail": "Publishing from inside the editor closes the sheet, moves focus into the publish dialog (reason field), and Escape returns focus to the row Edit draft button that started the flow."
+    },
+    {
+      "check": "no trap",
+      "result": "pass",
+      "detail": "120 Tab presses visited 31 distinct controls (no stuck focus)."
+    }
+  ]
+}

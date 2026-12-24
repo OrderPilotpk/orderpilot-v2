@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -231,10 +232,12 @@ export function WhatsAppInbox() {
     clearChat,
     bulkDeleteMessages,
   } = useInbox({
-    polling: true,
+    // The first page of "All" is the very query the sidebar and alert center already poll every 5 s (same page size, 50): the
+    // inbox reads it without a second interval. Any other filter, page or search is its own list and polls itself.
+    polling: !(currentFilter === 'all' && currentPage === 1 && !debouncedSearch.trim()),
     filter: currentFilter,
     page: currentPage,
-    perPage: 20,
+    perPage: 50,
     search: debouncedSearch,
   });
 
@@ -1379,6 +1382,9 @@ export function WhatsAppInbox() {
   const menuItemClass = 'flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-ink hover:bg-counter sm:min-h-9';
 
   return (
+    <div className="space-y-3">
+    {/* The plan lock sits above the inbox at full width (not squeezed into the chat list); it renders nothing while the inbox is open. */}
+    <ModuleLockNotice feature="whatsapp_gateway" />
     <div className="relative flex h-[calc(100dvh-88px)] min-h-[400px] overflow-hidden rounded-xl border border-line bg-paper sm:h-[calc(100dvh-116px)] sm:min-h-[500px]" data-testid="inbox">
       {/* Chat list */}
       <section
@@ -2467,6 +2473,7 @@ export function WhatsAppInbox() {
         confirmText="Delete messages"
         variant="danger"
       />
+    </div>
     </div>
   );
 }

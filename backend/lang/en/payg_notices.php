@@ -68,11 +68,31 @@ return [
     | on (off by default) and the notification mode is on. It never states an exact Meta billing figure, a charge, an invoice, a service stop
     | or a rate; current-period usage is always incomplete and Meta's own billing records are authoritative.
     */
-    'subject_meta_80' => 'Your WhatsApp service messages are approaching the monthly reference allowance',
-    'subject_meta_100' => 'Your WhatsApp service messages reached the monthly reference allowance',
-    'meta_80' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number during the current billing period. This is approximately 80% of the configured monthly reference allowance (:allowance). Figures for the current period are incomplete and can change as Meta sends later status updates. Meta\'s own billing records are authoritative.',
-    'meta_100' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number during the current billing period. The observed count reached the configured monthly reference limit (:allowance). Figures for the current period are incomplete and can change as Meta sends later status updates. Meta\'s own billing records are authoritative.',
-    'meta_scope' => 'This notice is informational. It does not state a charge or an invoice, and it does not mean that WhatsApp service has stopped.',
+    'subject_meta_80' => 'Your free WhatsApp messages are running out: add a payment method on Meta',
+    'subject_meta_100' => 'Your free WhatsApp messages are used up: add a payment method on Meta',
+    'meta_80' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number this month. That is about 80% of the :allowance free service messages Meta gives each number every month. After the free messages, Meta charges for each message and can stop delivering your replies and order updates if no payment method is on file.',
+    'meta_100' => 'OrderPilot has recorded :count delivered service messages for your WhatsApp business number this month, which reaches the :allowance free service messages Meta gives each number every month. From here Meta charges for each message and can stop delivering your replies and order updates if no payment method is on file.',
+    'meta_scope' => 'You add the payment method yourself, on the Meta website, in the billing settings of your WhatsApp account. OrderPilot cannot see whether you already did, and these charges are paid to Meta, never from your OrderPilot wallet. Counts for the current month can still change slightly as Meta sends later status updates.',
+
+    /*
+    | ONBOARDING e-mails (optional; a person can unsubscribe). PROVISIONAL, NOT APPROVED wording: reachable only while
+    | COMMERCIAL_ONBOARDING_NOTICES_ENABLED is on (off by default) and the notification mode is on. One job each: the first order.
+    */
+    'subject_onboarding_welcome' => 'Welcome to OrderPilot: three steps to your first order',
+    'subject_onboarding_next_menu' => 'Add your menu to get your first order',
+    'subject_onboarding_next_whatsapp' => 'Connect WhatsApp to get your first order',
+    'subject_onboarding_share_link' => 'Share your store link to get your first order',
+    'subject_onboarding_checkin' => 'How is it going? We can help with your first order',
+    'onboarding_welcome_1' => 'Your restaurant :business is approved on OrderPilot. The next goal is your first order.',
+    'onboarding_welcome_2' => 'Three steps get you there: add your menu, connect WhatsApp, then send your store link to your customers. Each one takes a few minutes.',
+    'onboarding_next_menu' => 'Customers cannot order from :business yet because there are no dishes on the menu. Add your first dishes and you are ready for the next step.',
+    'onboarding_next_whatsapp' => 'Your menu for :business is ready. Connect your WhatsApp number so customers can order by message.',
+    'onboarding_share_link' => 'Your first order usually comes after customers know where to order. Send your store link to a few regular customers, or put it in your WhatsApp status and on your social pages.',
+    'onboarding_checkin_1' => 'It has been a week since :business joined OrderPilot and there is no order yet. That is common, and it is usually one small thing in the way.',
+    'onboarding_checkin_2' => 'Reply to this email and tell us where you are stuck. A person from the OrderPilot team reads every reply.',
+    'onboarding_unsubscribe' => 'These emails help you get your first order. You can stop them at any time:',
+    'onboarding_step_done' => 'Done',
+    'onboarding_step_todo' => 'To do',
 
     'scope' => 'This notice is about paid WhatsApp AI orders only. It does not describe QR or web ordering.',
 ];

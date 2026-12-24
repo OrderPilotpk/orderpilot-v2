@@ -1,11 +1,26 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
+import { isMonthlyAccess } from '../../lib/monthlyShell';
+import { paygNotificationsApi, paygNotificationsKey } from '../../features/settings/api/paygNotificationsApi';
 import { Bell, ShoppingBag, CheckCheck, MessageSquare, ShieldCheck, ArrowRight, Receipt } from 'lucide-react';
 import { useNotificationStore, AppNotification } from '../../store/notification.store';
 import { useUIStore } from '../../store/ui.store';
 import { useOrders } from '../../hooks/useOrders';
+import type { Order } from '../../types';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { timeAgo, formatPKR, cn } from '../../lib/utils';
+
+/**
+ * The orders list as a smaller `limit` poll would return it, cut from the shared list: every open order plus the newest `limit`
+ * finished ones (the server sends the list newest first). Lets the bell read the one shared poll instead of polling a second list.
+ */
+export function withinOrdersLimit(orders: Order[], limit: number): Order[] {
+  let finished = 0;
+
+  return orders.filter((o) => (o.status !== 'completed' && o.status !== 'cancelled') || finished++ < limit);
+}
 
 export function NotificationPopover() {
   const navigate = useNavigate();
@@ -16,9 +31,23 @@ export function NotificationPopover() {
     setModalOpen,
     getUnreadCount,
     syncNotificationsFromOrders,
+    syncBillingNotices,
   } = useNotificationStore();
+  const workspaceId = useWorkspaceStore((st) => st.currentWorkspace.id);
+  const role = String(useWorkspaceStore((st) => st.currentUser.role) || '').toLowerCase();
+  // A monthly restaurant has no wallet notices: the PAYG feed is never requested for it, and any left in the bell are cleared.
+  const monthly = isMonthlyAccess(useWorkspaceStore(selectCurrentAccess));
+  const canSeeBilling = (role === 'owner' || role === 'manager') && !monthly;
+  // Billing notices (wallet, trial, access) join orders in the bell; the server decides what exists, this only lists it.
+  const billing = useQuery({ queryKey: paygNotificationsKey(workspaceId), queryFn: paygNotificationsApi.list, enabled: Boolean(workspaceId) && canSeeBilling, staleTime: 60_000, refetchInterval: 300_000 });
+  useEffect(() => {
+    if (monthly) syncBillingNotices([]);
+    else if (billing.data) syncBillingNotices(billing.data);
+  }, [billing.data, monthly, syncBillingNotices]);
   const { openOrderDetail } = useUIStore();
-  const { orders } = useOrders({ limit: 20 });
+  // Reads the shared orders list polled by the alert center (no second poll), cut to what the bell always showed.
+  const { orders: sharedOrders } = useOrders({ pollingInterval: false });
+  const orders = useMemo(() => (sharedOrders ? withinOrdersLimit(sharedOrders, 20) : sharedOrders), [sharedOrders]);
   const { resetFilter } = useDateFilterStore();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -51,6 +80,12 @@ export function NotificationPopover() {
 
   const handleNotificationClick = (item: AppNotification) => {
     markAsRead(item.id);
+
+    if (item.link) {
+      navigate(item.link);
+      setIsOpen(false);
+      return;
+    }
 
     if (item.orderId || item.orderNumber) {
       // 1. Navigate to Orders screen
@@ -86,6 +121,8 @@ export function NotificationPopover() {
 
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
+      case 'billing':
+        return <Receipt className="w-4 h-4 text-accent" />;
       case 'payment_verification':
         return <Receipt className="w-4 h-4 text-warning" />;
       case 'order_received':

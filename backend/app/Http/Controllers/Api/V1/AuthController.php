@@ -4,6 +4,9 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
+use App\Domain\CommercialBilling\Onboarding\OnboardingException;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
+use App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
@@ -181,8 +184,18 @@ class AuthController extends Controller
             $validated['address'] = trim($validated['address']);
         }
 
+        // Monthly onboarding (off by default): only while the rollout control is on does a plan choice and its pricing consent take part.
+        // With the control off none of these fields is read, so the sign-up is exactly what it always was.
+        $planConsents = app(SignupPlanConsentService::class);
+        if ($planConsents->enabled() && $planConsents->requested($request->all())) {
+            $validated['plan_choice'] = $request->only(['plan_slug', 'plan_version', 'price_minor', 'currency', 'pricing_consent', 'pricing_terms_version', 'commercial_model', 'payg_terms_version']);
+            $validated['plan_choice_ip'] = $request->ip();
+        }
+
         try {
             $result = $this->authService->signup($validated);
+        } catch (OnboardingException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
         } catch (QueryException $e) {
             $msg = strtolower($e->getMessage());
             $isUniqueViolation = str_contains($msg, 'unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true);
@@ -261,6 +274,44 @@ class AuthController extends Controller
         return $response;
     }
 
+    /**
+     * Sign-up, step by step: whether the email (step 1) or the WhatsApp number (step 2) is already registered, checked with the same
+     * rules as the sign-up itself, so the step says it at once instead of the last step. The sign-up already tells this, so nothing new
+     * is disclosed; it has its own per-address limit (routes) and answers only for a well-formed value.
+     */
+    public function signupAvailability(Request $request): JsonResponse
+    {
+        if (! $this->platformSettingsService->isPublicSignupAllowed()) {
+            return ApiResponse::error('PUBLIC_SIGNUPS_DISABLED', 'Public registration is currently disabled. Please contact support.', 403);
+        }
+
+        $validated = $request->validate([
+            'email' => 'nullable|string|email|max:255',
+            'phone' => 'nullable|string|max:30',
+        ]);
+
+        $result = [];
+        if (! empty($validated['email'])) {
+            $taken = User::whereRaw('LOWER(email) = ?', [strtolower(trim($validated['email']))])->exists();
+            $result['email'] = $taken
+                ? ['available' => false, 'message' => 'This email address is already registered. Please log in or use another email.']
+                : ['available' => true];
+        }
+        if (! empty($validated['phone'])) {
+            $phone = $this->normalizePakistaniPhone($validated['phone']);
+            if ($phone === null) {
+                $result['phone'] = ['available' => false, 'message' => 'Please enter a valid Pakistani WhatsApp mobile number (e.g. 0312 3456789).'];
+            } else {
+                $taken = User::where('phone', $phone)->exists();
+                $result['phone'] = $taken
+                    ? ['available' => false, 'message' => 'This WhatsApp phone number is already registered. Please log in or use another number.']
+                    : ['available' => true];
+            }
+        }
+
+        return ApiResponse::success($result);
+    }
+
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -320,6 +371,80 @@ class AuthController extends Controller
         return $this->sessionResponse($result, $rememberMe);
     }
 
+    /**
+     * A restaurant waiting for approval cannot sign in, so the owner proves who they are with the sign-up email and password (the same
+     * attempt limit as login) and sees whether updated terms need their acceptance. Owner role only; never returns the consent IP.
+     */
+    public function pendingTerms(Request $request): JsonResponse
+    {
+        [$business, $error] = $this->pendingOwnerBusiness($request);
+
+        if ($error === null) {
+            app(SignupTermsReconsentService::class)->auditTextChange($business);
+        }
+
+        return $error ?? ApiResponse::success(app(SignupTermsReconsentService::class)->view($business))->header('Cache-Control', 'no-store');
+    }
+
+    /** The owner accepts the terms they were shown (their fingerprint must match the terms in force now). Idempotent. */
+    public function acceptPendingTerms(Request $request): JsonResponse
+    {
+        $request->validate(['fingerprint' => 'required|string|max:64', 'accept' => 'required|accepted']);
+        [$business, $error, $user] = $this->pendingOwnerBusiness($request);
+        if ($error !== null) {
+            return $error;
+        }
+        try {
+            $done = app(SignupTermsReconsentService::class)->accept((string) $business->id, (string) $request->input('fingerprint'), (string) $user->id, $request->ip());
+        } catch (OnboardingException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+
+        return ApiResponse::success($done + ['view' => app(SignupTermsReconsentService::class)->view($business->fresh())])->header('Cache-Control', 'no-store');
+    }
+
+    /** @return array{0: ?Business, 1: ?JsonResponse, 2: ?User} */
+    private function pendingOwnerBusiness(Request $request): array
+    {
+        $v = $request->validate(['email' => 'required|email', 'password' => 'required|string', 'business_id' => 'nullable|uuid']);
+        $key = 'login:'.strtolower(trim($v['email'])).'|'.$request->ip();
+        if (RateLimiter::tooManyAttempts($key, (int) config('security.login.max_attempts'))) {
+            return [null, ApiResponse::error('TOO_MANY_LOGIN_ATTEMPTS', 'Too many attempts. Please wait a few minutes and try again.', 429), null];
+        }
+        $user = $this->authService->verifyCredentials($v['email'], $v['password']);
+        if (! $user) {
+            RateLimiter::hit($key, (int) config('security.login.lockout_seconds'));
+
+            return [null, ApiResponse::error('INVALID_CREDENTIALS', 'Invalid email or password.', 401), null];
+        }
+        // Same rule as sign-in: no consent (or any view of the terms) before the email is verified.
+        try {
+            $this->authService->assertEmailVerified($user);
+        } catch (EmailVerificationRequiredException $e) {
+            return [null, ApiResponse::error('EMAIL_VERIFICATION_REQUIRED', $e->getMessage(), 403), null];
+        }
+        // Only the tenant's own pending registrations; a business id from anywhere else is simply not found.
+        $memberships = BusinessMember::withoutGlobalScopes()->where('user_id', $user->id)->where('is_active', true)
+            ->whereIn('business_id', Business::withoutGlobalScopes()->where('approval_status', 'pending')->select('id'))
+            ->when($v['business_id'] ?? null, fn ($q, $id) => $q->where('business_id', $id))->get();
+        if ($memberships->isEmpty()) {
+            return [null, ApiResponse::error('NOT_FOUND', 'There is no registration waiting for approval for this account.', 404), null];
+        }
+        $owned = $memberships->where('role', 'owner')->values();
+        if ($owned->isEmpty()) {
+            return [null, ApiResponse::error('OWNER_ONLY', 'Only the owner of the restaurant can review and accept its terms.', 403), null];
+        }
+        if ($owned->count() > 1) {
+            // Never pick one silently: the owner chooses (listed only after the credentials were verified).
+            $businesses = Business::withoutGlobalScopes()->whereIn('id', $owned->pluck('business_id'))->orderBy('name')->get(['id', 'name'])
+                ->map(fn ($b) => ['id' => (string) $b->id, 'name' => (string) $b->name])->all();
+
+            return [null, ApiResponse::error('BUSINESS_SELECTION_REQUIRED', 'More than one of your restaurants is waiting for approval. Choose which one.', 422, ['businesses' => $businesses]), null];
+        }
+
+        return [Business::withoutGlobalScopes()->findOrFail($owned->first()->business_id), null, $user];
+    }
+
     /** Second step of a superadmin sign-in: the ticket from login plus a code (or a recovery code). */
     public function verifyTwoFactor(Request $request): JsonResponse
     {
@@ -369,6 +494,12 @@ class AuthController extends Controller
         return ApiResponse::success(['recovery_codes' => $codes]);
     }
 
+    /** @return array<string, array<string, mixed>> every visible catalog feature keyed by its key (`allowed`, `state`, `reason_code`, ...) */
+    private function entitlementMap(\App\Models\Business $business): array
+    {
+        return array_map(fn (\App\Domain\CommercialBilling\Entitlements\Entitlement $e) => $e->toArray(), app(\App\Domain\CommercialBilling\Entitlements\EntitlementResolver::class)->visibleTo($business));
+    }
+
     private function sessionResponse(array $result, bool $rememberMe): JsonResponse
     {
         $response = ApiResponse::success([
@@ -395,6 +526,8 @@ class AuthController extends Controller
                     'meta_cloud_api' => $result['business']->hasFeature('meta_cloud_api'),
                     'whatsapp_gateway' => $result['business']->hasFeature('baileys_gateway') || $result['business']->hasFeature('meta_cloud_api'),
                 ],
+                // The full canonical entitlement map (every catalog feature the restaurant may see), the same decisions the API enforces.
+                'entitlements' => $this->entitlementMap($result['business']),
             ] : null,
             'token' => $result['token'],
         ]);
@@ -457,56 +590,60 @@ class AuthController extends Controller
             }
         }
 
-        $businesses = $user->businesses()
-            ->wherePivot('is_active', true)
-            ->where('businesses.is_active', true)
-            ->where('businesses.approval_status', 'approved')
-            ->get()
-            ->filter(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b) || $user->isSuperAdmin())
-            ->values();
+        // One read snapshot for the whole response: every feature of every restaurant is resolved from lookups made once (not per feature).
+        return \App\Domain\CommercialBilling\Entitlements\EntitlementSnapshot::run(function () use ($request, $user): JsonResponse {
+            $businesses = $user->businesses()
+                ->wherePivot('is_active', true)
+                ->where('businesses.is_active', true)
+                ->where('businesses.approval_status', 'approved')
+                ->get()
+                ->filter(fn ($b) => app(BusinessAccessPolicy::class)->canUseDashboard($b) || $user->isSuperAdmin())
+                ->values();
 
-        // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
-        $targetBusinessId = $request->header('X-Business-Id')
-            ?? $request->header('X-Workspace-Id')
-            ?? $request->query('business_id');
+            // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
+            $targetBusinessId = $request->header('X-Business-Id')
+                ?? $request->header('X-Workspace-Id')
+                ?? $request->query('business_id');
 
-        if ($user->isSuperAdmin() && $targetBusinessId) {
-            $targetBusiness = Business::find($targetBusinessId);
-            if ($targetBusiness && ! $businesses->contains('id', $targetBusiness->id)) {
-                $businesses->prepend($targetBusiness);
+            if ($user->isSuperAdmin() && $targetBusinessId) {
+                $targetBusiness = Business::find($targetBusinessId);
+                if ($targetBusiness && ! $businesses->contains('id', $targetBusiness->id)) {
+                    $businesses->prepend($targetBusiness);
+                }
             }
-        }
 
-        return ApiResponse::success([
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone,
-                'avatar_url' => $user->avatar_url,
-                'is_superadmin' => (bool) $user->is_superadmin,
-                'two_factor_enabled' => $user->hasTwoFactorEnabled(),
-                'two_factor_setup_required' => $user->isSuperAdmin() && $this->twoFactor->required() && ! $user->hasTwoFactorEnabled(),
-            ],
-            'businesses' => $businesses->map(fn ($b) => [
-                'id' => $b->id,
-                'access' => app(BusinessAccessPolicy::class)->status($b),
-                'name' => $b->name,
-                'type' => $b->type->value,
-                'role' => $b->pivot?->role ?? 'owner',
-                'is_active' => (bool) $b->is_active,
-                'currency' => $b->currency,
-                'features' => [
-                    'broadcast' => $b->hasFeature('broadcast'),
-                    'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'analytics'),
-                    'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'knowledge_faqs'),
-                    'ai_bot' => $b->hasFeature('ai_bot'),
-                    'baileys_gateway' => $b->hasFeature('baileys_gateway'),
-                    'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
-                    'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
+            return ApiResponse::success([
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'phone' => $user->phone,
+                    'avatar_url' => $user->avatar_url,
+                    'is_superadmin' => (bool) $user->is_superadmin,
+                    'two_factor_enabled' => $user->hasTwoFactorEnabled(),
+                    'two_factor_setup_required' => $user->isSuperAdmin() && $this->twoFactor->required() && ! $user->hasTwoFactorEnabled(),
                 ],
-            ]),
-        ]);
+                'businesses' => $businesses->map(fn ($b) => [
+                    'id' => $b->id,
+                    'access' => app(BusinessAccessPolicy::class)->status($b),
+                    'name' => $b->name,
+                    'type' => $b->type->value,
+                    'role' => $b->pivot?->role ?? 'owner',
+                    'is_active' => (bool) $b->is_active,
+                    'currency' => $b->currency,
+                    'features' => [
+                        'broadcast' => $b->hasFeature('broadcast'),
+                        'analytics' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'analytics'),
+                        'knowledge_faqs' => app(BusinessAccessPolicy::class)->featureEnabled($b, 'knowledge_faqs'),
+                        'ai_bot' => $b->hasFeature('ai_bot'),
+                        'baileys_gateway' => $b->hasFeature('baileys_gateway'),
+                        'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
+                        'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
+                    ],
+                    'entitlements' => $this->entitlementMap($b),
+                ]),
+            ]);
+        });
     }
 
     public function updateProfile(Request $request): JsonResponse
@@ -543,6 +680,9 @@ class AuthController extends Controller
         }
 
         $user->save();
+        if (! empty($validated['new_password'])) {
+            app(\App\Domain\Notifications\SecurityNotifier::class)->passwordChanged($user);
+        }
 
         return ApiResponse::success([
             'id' => $user->id,
@@ -614,6 +754,10 @@ class AuthController extends Controller
             ->get();
 
         foreach ($pending as $business) {
+            // Never approve over terms the customer has not accepted (a model or package change, or PAYG terms that moved).
+            if (app(SignupTermsReconsentService::class)->required($business)) {
+                continue;
+            }
             try {
                 app(BusinessApprovalService::class)->approve((string) $business->id, [], null);
                 $approved = true;

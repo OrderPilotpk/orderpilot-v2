@@ -25,7 +25,7 @@ use Throwable;
  */
 final class PaygNotificationDeliveryService
 {
-    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet, private readonly AccessNoticeDetector $accessNotices, private readonly MetaAllowanceNoticeDetector $metaNotices, private readonly ConnectionNoticeDetector $connectionNotices) {}
+    public function __construct(private readonly PaygNoticeTransport $transport, private readonly BusinessAccessPolicy $access, private readonly WalletNoticeDetector $wallet, private readonly AccessNoticeDetector $accessNotices, private readonly MetaAllowanceNoticeDetector $metaNotices, private readonly ConnectionNoticeDetector $connectionNotices, private readonly OnboardingNoticeDetector $onboardingNotices) {}
 
     /**
      * The sweeper's dispatch step: queues at most `batch` jobs for due pending email deliveries of `on` events. Each dispatch is
@@ -146,6 +146,19 @@ final class PaygNotificationDeliveryService
         if (! config('commercial_notifications.email_enabled')) {
             return [Delivery::SUPPRESSED, 'email_channel_not_enabled'];
         }
+        // Optional kinds: a person who unsubscribed gets none, and these mails go out only in the restaurant's daytime hours.
+        if (in_array($delivery->event->kind, OnboardingNoticeDetector::KINDS, true)) {
+            if (\App\Models\EmailPreference::optedOut((string) $user->id, \App\Models\EmailPreference::ONBOARDING)) {
+                return [Delivery::SUPPRESSED, 'unsubscribed'];
+            }
+            if (! OnboardingNoticeDetector::insideSendWindow($now, (string) ($delivery->event->facts['timezone'] ?? 'Asia/Karachi'))) {
+                return [Delivery::PENDING, 'outside_send_window'];
+            }
+        }
+        // Brevo told us this address bounced, blocked us, complained or unsubscribed: no more notices to it.
+        if (\App\Models\EmailSuppression::blocks((string) $user->email)) {
+            return [Delivery::SUPPRESSED, 'address_suppressed'];
+        }
         if (in_array(config('mail.default'), ['log', 'array'], true) && ! app()->environment('testing', 'pgsql.testing')) {
             return [Delivery::SUPPRESSED, 'mailer_not_configured'];
         }
@@ -160,6 +173,10 @@ final class PaygNotificationDeliveryService
         // The WhatsApp connection notice is not a billing notice: it applies to every approved, active restaurant, prepaid or not.
         if ($business !== null && in_array($event->kind, ConnectionNoticeDetector::KINDS, true)) {
             return $this->connectionNotices->stillRelevant($event, $business) ? null : 'condition_cleared';
+        }
+        // Onboarding mails are not billing notices: they apply to every approved, active restaurant that has no order yet.
+        if (in_array($event->kind, OnboardingNoticeDetector::KINDS, true)) {
+            return $this->onboardingNotices->stillRelevant($event, $business, $now) ? null : 'condition_cleared';
         }
         if ($business === null || ! $this->access->isPrepaid($business) || ($business->approval_status ?? 'approved') !== 'approved' || ! $business->is_active) {
             return 'condition_cleared';

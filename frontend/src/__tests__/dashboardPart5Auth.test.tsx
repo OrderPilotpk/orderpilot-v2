@@ -21,6 +21,7 @@ import { LoginPage } from '../features/auth/LoginPage';
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
 import { VerifyEmailPage } from '../features/auth/VerifyEmailPage';
 import { SignupPage } from '../features/auth/SignupPage';
+import { continueToStep, clearSignupDraft } from './signupTestSteps';
 import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
 import { useWorkspaceStore } from '../store/workspace.store';
 
@@ -76,13 +77,21 @@ describe('Log in', () => {
 });
 
 describe('Sign up', () => {
-  it('puts the business name and address errors next to their fields', async () => {
-    renderAt(<SignupPage />);
-    fireEvent.click(screen.getByRole('button', { name: /start free trial/i }));
+  it('puts the restaurant name and address errors next to their fields (step 2)', async () => {
+    clearSignupDraft();
+    const { container } = renderAt(<SignupPage />);
+    fireEvent.change(container.querySelector('#name')!, { target: { value: 'Ali Raza' } });
+    fireEvent.change(container.querySelector('#email')!, { target: { value: 'owner@burgerhouse.pk' } });
+    fireEvent.change(container.querySelector('#password')!, { target: { value: 'Password123!' } });
+    fireEvent.change(container.querySelector('#confirmPassword')!, { target: { value: 'Password123!' } });
+    await continueToStep(2);
+    fireEvent.click(screen.getByTestId('signup-continue'));
     await waitFor(() => expect(screen.getByText('Add your business name.')).toBeTruthy());
-    const name = screen.getByLabelText(/Business name/);
+    const name = screen.getByLabelText(/Restaurant name/);
     expect(name.getAttribute('aria-invalid')).toBe('true');
-    expect(document.getElementById(name.getAttribute('aria-describedby')!)!.textContent).toBe('Add your business name.');
+    // Described by its help line and its error.
+    const described = name.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent);
+    expect(described).toContain('Add your business name.');
     expect(screen.getByText('Add your business address.')).toBeTruthy();
     expect(auth.signup).not.toHaveBeenCalled();
   });

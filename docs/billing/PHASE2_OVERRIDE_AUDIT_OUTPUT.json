@@ -1,0 +1,983 @@
+{
+    "overrides_total": 254,
+    "stale_keys": [
+        {
+            "business_id": "431d17ca-c989-4258-9a10-74388066cd8f",
+            "key": "web_odering",
+            "enabled": false
+        }
+    ],
+    "switch_offs_newly_enforced": [
+        {
+            "business_id": "0baa1116-eaf9-474a-aa38-3e362aee2b15",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "0baa1116-eaf9-474a-aa38-3e362aee2b15",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "0baa1116-eaf9-474a-aa38-3e362aee2b15",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "0baa1116-eaf9-474a-aa38-3e362aee2b15",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "0baa1116-eaf9-474a-aa38-3e362aee2b15",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "40aa41d1-b65e-4cdb-afcc-fa4eb42ed9ac",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "40aa41d1-b65e-4cdb-afcc-fa4eb42ed9ac",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "40aa41d1-b65e-4cdb-afcc-fa4eb42ed9ac",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "40aa41d1-b65e-4cdb-afcc-fa4eb42ed9ac",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "40aa41d1-b65e-4cdb-afcc-fa4eb42ed9ac",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "424c12cb-c727-4187-a4b3-2d2c2cd56628",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "424c12cb-c727-4187-a4b3-2d2c2cd56628",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "424c12cb-c727-4187-a4b3-2d2c2cd56628",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "424c12cb-c727-4187-a4b3-2d2c2cd56628",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "424c12cb-c727-4187-a4b3-2d2c2cd56628",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "4b0a15ad-fa04-4925-a9e0-f73b8ddc15d0",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "4b0a15ad-fa04-4925-a9e0-f73b8ddc15d0",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "4b0a15ad-fa04-4925-a9e0-f73b8ddc15d0",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "4b0a15ad-fa04-4925-a9e0-f73b8ddc15d0",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "4b0a15ad-fa04-4925-a9e0-f73b8ddc15d0",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "4eee3d53-03be-484e-913f-abfbc6d31e71",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "4eee3d53-03be-484e-913f-abfbc6d31e71",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "4eee3d53-03be-484e-913f-abfbc6d31e71",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "4eee3d53-03be-484e-913f-abfbc6d31e71",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "4eee3d53-03be-484e-913f-abfbc6d31e71",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "6140d621-3f9b-441b-a11e-04a950edc60b",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "6140d621-3f9b-441b-a11e-04a950edc60b",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "6140d621-3f9b-441b-a11e-04a950edc60b",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "6140d621-3f9b-441b-a11e-04a950edc60b",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "6140d621-3f9b-441b-a11e-04a950edc60b",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "620f6532-2cd2-41bf-95c0-1f2ab61851d2",
+            "key": "web_ordering",
+            "reason": "Disabled by support",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "620f6532-2cd2-41bf-95c0-1f2ab61851d2",
+            "key": "menu_flyer_processing",
+            "reason": "Disabled by support",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "620f6532-2cd2-41bf-95c0-1f2ab61851d2",
+            "key": "knowledge_faqs",
+            "reason": "Disabled by support",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "620f6532-2cd2-41bf-95c0-1f2ab61851d2",
+            "key": "order_placement",
+            "reason": "Disabled by support",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "620f6532-2cd2-41bf-95c0-1f2ab61851d2",
+            "key": "table_ordering",
+            "reason": "Disabled by support",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "9709271d-6061-4db2-89f6-d6c4ad3aa3dc",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "9709271d-6061-4db2-89f6-d6c4ad3aa3dc",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "9709271d-6061-4db2-89f6-d6c4ad3aa3dc",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "9709271d-6061-4db2-89f6-d6c4ad3aa3dc",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "9709271d-6061-4db2-89f6-d6c4ad3aa3dc",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "99c52b26-8d4f-4938-b5f3-db9987d40b98",
+            "key": "web_ordering",
+            "reason": "Disabled by support",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "99c52b26-8d4f-4938-b5f3-db9987d40b98",
+            "key": "menu_flyer_processing",
+            "reason": "Disabled by support",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "99c52b26-8d4f-4938-b5f3-db9987d40b98",
+            "key": "knowledge_faqs",
+            "reason": "Disabled by support",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "99c52b26-8d4f-4938-b5f3-db9987d40b98",
+            "key": "order_placement",
+            "reason": "Disabled by support",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "99c52b26-8d4f-4938-b5f3-db9987d40b98",
+            "key": "table_ordering",
+            "reason": "Disabled by support",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "ab20bd37-7d99-4c0e-b29b-24e4c06b9e9e",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "ab20bd37-7d99-4c0e-b29b-24e4c06b9e9e",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "ab20bd37-7d99-4c0e-b29b-24e4c06b9e9e",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "ab20bd37-7d99-4c0e-b29b-24e4c06b9e9e",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "ab20bd37-7d99-4c0e-b29b-24e4c06b9e9e",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "b43a9bff-5dbd-4e0d-810f-587026c5ae17",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": 0
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "b43a9bff-5dbd-4e0d-810f-587026c5ae17",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": 0
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "b43a9bff-5dbd-4e0d-810f-587026c5ae17",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": 0
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "b43a9bff-5dbd-4e0d-810f-587026c5ae17",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": 0
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "b43a9bff-5dbd-4e0d-810f-587026c5ae17",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": 0
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "c0b7abe0-e997-4217-8a01-143247982d1b",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "c0b7abe0-e997-4217-8a01-143247982d1b",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "c0b7abe0-e997-4217-8a01-143247982d1b",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "c0b7abe0-e997-4217-8a01-143247982d1b",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "c0b7abe0-e997-4217-8a01-143247982d1b",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": "0",
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "cab21e7d-a40c-4b15-be44-b62f15890f1d",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "cab21e7d-a40c-4b15-be44-b62f15890f1d",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "cab21e7d-a40c-4b15-be44-b62f15890f1d",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "cab21e7d-a40c-4b15-be44-b62f15890f1d",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "cab21e7d-a40c-4b15-be44-b62f15890f1d",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "ce0d3e77-95b6-4da9-9236-c54a4c90f64c",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "ce0d3e77-95b6-4da9-9236-c54a4c90f64c",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "ce0d3e77-95b6-4da9-9236-c54a4c90f64c",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "ce0d3e77-95b6-4da9-9236-c54a4c90f64c",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "ce0d3e77-95b6-4da9-9236-c54a4c90f64c",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": false,
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "cf88a95d-4f1b-48d0-8d4b-786a7f2021af",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": "0"
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "cf88a95d-4f1b-48d0-8d4b-786a7f2021af",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": "0"
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "cf88a95d-4f1b-48d0-8d4b-786a7f2021af",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": "0"
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "cf88a95d-4f1b-48d0-8d4b-786a7f2021af",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": "0"
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "cf88a95d-4f1b-48d0-8d4b-786a7f2021af",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": "0"
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "eacfecef-dda9-441e-8c89-ca39c4ee0d7b",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "eacfecef-dda9-441e-8c89-ca39c4ee0d7b",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "eacfecef-dda9-441e-8c89-ca39c4ee0d7b",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "eacfecef-dda9-441e-8c89-ca39c4ee0d7b",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "eacfecef-dda9-441e-8c89-ca39c4ee0d7b",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "monthly",
+            "stored_value": {
+                "enabled": false
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "f329a9e1-b1be-4cff-91c2-ead1e98b5699",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "f329a9e1-b1be-4cff-91c2-ead1e98b5699",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "f329a9e1-b1be-4cff-91c2-ead1e98b5699",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "f329a9e1-b1be-4cff-91c2-ead1e98b5699",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "f329a9e1-b1be-4cff-91c2-ead1e98b5699",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": 0,
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "f9294d04-49ae-45f3-b1f7-6f4e082d6739",
+            "key": "web_ordering",
+            "reason": "Disabled by support",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "f9294d04-49ae-45f3-b1f7-6f4e082d6739",
+            "key": "menu_flyer_processing",
+            "reason": "Disabled by support",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "f9294d04-49ae-45f3-b1f7-6f4e082d6739",
+            "key": "knowledge_faqs",
+            "reason": "Disabled by support",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "f9294d04-49ae-45f3-b1f7-6f4e082d6739",
+            "key": "order_placement",
+            "reason": "Disabled by support",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "f9294d04-49ae-45f3-b1f7-6f4e082d6739",
+            "key": "table_ordering",
+            "reason": "Disabled by support",
+            "cohort": "payg",
+            "stored_value": {
+                "enabled": false,
+                "reason": "Disabled by support",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "fbcf27d1-7528-4a51-9659-1321a10cec1c",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "fbcf27d1-7528-4a51-9659-1321a10cec1c",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "fbcf27d1-7528-4a51-9659-1321a10cec1c",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "fbcf27d1-7528-4a51-9659-1321a10cec1c",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "fbcf27d1-7528-4a51-9659-1321a10cec1c",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "legacy_weekly",
+            "stored_value": {
+                "enabled": false,
+                "reason": "",
+                "updated_at": "2026-10-01T00:00:00+00:00"
+            },
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        },
+        {
+            "business_id": "fe30a37f-61e9-4c3b-8a18-5ce0b1883547",
+            "key": "web_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": false,
+            "newly_restricted_surfaces": "public web ordering page and new web orders"
+        },
+        {
+            "business_id": "fe30a37f-61e9-4c3b-8a18-5ce0b1883547",
+            "key": "menu_flyer_processing",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": false,
+            "newly_restricted_surfaces": "flyer upload and WhatsApp flyer sending (text menu is sent instead)"
+        },
+        {
+            "business_id": "fe30a37f-61e9-4c3b-8a18-5ce0b1883547",
+            "key": "knowledge_faqs",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": false,
+            "newly_restricted_surfaces": "assistant knowledge\/FAQ search, retrieval and the knowledge indexing job (dashboard knowledge routes were already gated)"
+        },
+        {
+            "business_id": "fe30a37f-61e9-4c3b-8a18-5ce0b1883547",
+            "key": "order_placement",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": false,
+            "newly_restricted_surfaces": "assistant order checkout of a draft (the ordering capability itself was already gated)"
+        },
+        {
+            "business_id": "fe30a37f-61e9-4c3b-8a18-5ce0b1883547",
+            "key": "table_ordering",
+            "reason": "",
+            "cohort": "payg",
+            "stored_value": false,
+            "newly_restricted_surfaces": "the public menu's \"table ordering enabled\" flag (table order intake and QR sessions were already refused)"
+        }
+    ],
+    "overrides_without_reason": 198
+}

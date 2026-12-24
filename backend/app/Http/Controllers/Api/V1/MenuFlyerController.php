@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\Entitlements\EnforcementGate;
+use App\Domain\CommercialBilling\Entitlements\FeatureRefusal;
 use App\Domain\Restaurant\Services\MenuFlyerService;
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
 use App\Models\MenuFlyer;
 use App\Support\ApiResponse;
@@ -40,6 +43,15 @@ class MenuFlyerController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        // Uploading (and so processing) a flyer is the plan feature menu_flyer_processing; listing and deleting stay open so an
+        // owner can still see and clean up what was uploaded.
+        $business = CurrentBusinessResolver::get();
+        if ($business && ($refusal = app(EnforcementGate::class)->refusal($business, 'menu_flyer_processing')) !== null) {
+            return ApiResponse::error($refusal, $refusal === FeatureRefusal::NOT_IN_PLAN
+                ? 'Menu flyers are not included in your current plan.'
+                : 'Menu flyers are not available for this restaurant right now.', 403);
+        }
+
         $request->validate([
             'file' => [
                 'required',

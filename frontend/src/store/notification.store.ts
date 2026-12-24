@@ -3,7 +3,7 @@ import { Order } from '../types';
 
 export interface AppNotification {
   id: string;
-  type: 'order_received' | 'order_updated' | 'whatsapp_status' | 'system' | 'payment_verification';
+  type: 'order_received' | 'order_updated' | 'whatsapp_status' | 'system' | 'payment_verification' | 'billing';
   title: string;
   message: string;
   timestamp: string; // ISO string
@@ -12,6 +12,17 @@ export interface AppNotification {
   orderNumber?: string;
   customerName?: string;
   total?: number;
+  /** Where a click goes (billing notices open Settings > Billing). */
+  link?: string;
+}
+
+/** A billing notice as the server sends it (GET /billing/notifications); only these fields are used here. */
+export interface BillingNoticeInput {
+  id: string;
+  title: string;
+  message: string;
+  occurred_at: string | null;
+  applies: boolean;
 }
 
 interface StoredNotificationData {
@@ -76,6 +87,7 @@ interface NotificationState {
   isModalOpen: boolean;
   addNotification: (notification: Omit<AppNotification, 'id' | 'timestamp' | 'read'>) => void;
   syncNotificationsFromOrders: (orders: Order[]) => void;
+  syncBillingNotices: (notices: BillingNoticeInput[]) => void;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   clearAll: () => void;
@@ -235,6 +247,36 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     });
   },
 
+  syncBillingNotices: (notices) => {
+    if (!Array.isArray(notices)) return;
+    set((state) => {
+      const readSet = new Set(state.readNotificationIds);
+      const existingById = new Map(state.notifications.map((n) => [n.id, n] as const));
+      // Only notices that still describe the present are shown, and one the person cleared is not brought back.
+      const billing: AppNotification[] = notices
+        .filter((n) => n.applies && state.clearedOrderMap[n.id] !== 'billing')
+        .map((n) => {
+          const id = `notif-billing-${n.id}`;
+          return {
+            id, type: 'billing' as const, title: n.title, message: n.message, timestamp: n.occurred_at || new Date().toISOString(),
+            read: existingById.get(id)?.read ?? readSet.has(id), link: '/settings?tab=billing',
+          };
+        });
+      const others = state.notifications.filter((n) => n.type !== 'billing');
+      const combined = [...others, ...billing]
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+        .slice(0, 50);
+      if (
+        combined.length === state.notifications.length &&
+        combined.every((n, i) => n.id === state.notifications[i]?.id && n.read === state.notifications[i]?.read && n.title === state.notifications[i]?.title && n.message === state.notifications[i]?.message)
+      ) {
+        return state;
+      }
+      saveToStorage({ notifications: combined, readNotificationIds: state.readNotificationIds, clearedOrderMap: state.clearedOrderMap });
+      return { notifications: combined };
+    });
+  },
+
   markAsRead: (id) => {
     set((state) => {
       const target = state.notifications.find((n) => n.id === id);
@@ -306,6 +348,8 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       state.notifications.forEach((n) => {
         if (n.orderId) {
           clearedMap[n.orderId] = `${n.type}_${n.title}`;
+        } else if (n.type === 'billing') {
+          clearedMap[n.id.replace('notif-billing-', '')] = 'billing';
         }
       });
 

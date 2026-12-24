@@ -197,8 +197,8 @@ describe("Themes reach every page", () => {
 
   it("a restaurant theme changes the variables the pages read (and a pale accent is darkened to stay readable)", () => {
     const root = document.createElement("div")
-    applyTheme({ accent: "#fde047", font: "poppins", corners: "sharp" }, root)
-    const vars = deriveThemeVars({ accent: "#fde047", font: "poppins", corners: "sharp" })
+    applyTheme({ accent: "#fde047", headingFont: "poppins", bodyFont: "dm-sans", corners: "sharp" }, root)
+    const vars = deriveThemeVars({ accent: "#fde047", headingFont: "poppins", bodyFont: "dm-sans", corners: "sharp" })
     expect(root.style.getPropertyValue("--accent")).toBe(vars["--accent"])
     expect(root.style.getPropertyValue("--accent")).not.toBe("#fde047")
     expect(root.style.getPropertyValue("--radius-control")).toBe("4px")

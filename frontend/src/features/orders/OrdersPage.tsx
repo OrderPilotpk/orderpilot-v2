@@ -1,3 +1,4 @@
+import { useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 import { useState } from 'react';
 import { OrdersKanban } from './OrdersKanban';
 import { OrdersTable } from './OrdersTable';
@@ -11,8 +12,9 @@ import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
 import { SlidersHorizontal } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { TableRequestsPanel } from './TableRequestsPanel';
-import { OpenTablesPanel } from './OpenTablesPanel';
+import { useQueries } from '@tanstack/react-query';
+import { TableRequestsPanel, orderChangeRequestsQuery, tableRequestsQuery } from './TableRequestsPanel';
+import { OpenTablesPanel, openTablesQuery } from './OpenTablesPanel';
 import { getQuickViewOrders, matchesOrderFilters, matchesOrderSearch, type FulfillmentFilter, type OrderSourceFilter, type QuickView } from './orderPresentation';
 
 const SOURCE_OPTIONS = [
@@ -62,18 +64,26 @@ export function OrdersPage() {
   const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('all');
   const [quickView, setQuickView] = useState<QuickView>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const { setQuickOrderModalOpen } = useUIStore();
+  const { setQuickOrderModalOpen, isQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const { isDateInFilter, getFilter } = useDateFilterStore();
   const ordersDateFilter = getFilter('orders');
+  const hasDateFilter = Boolean(ordersDateFilter.startDate || ordersDateFilter.endDate);
   const { orders, error, refetch } = useOrders({
-    // Always refresh (the hook pauses it while the tab is hidden): a new order must appear without a reload.
-    pollingInterval: ordersDateFilter.startDate || ordersDateFilter.endDate ? 3000 : 5000,
+    // Always refresh (the hook pauses it while the tab is hidden): a new order must appear without a reload. Without a date filter
+    // this is the shared list the alert center already polls every 3 s in the app shell, so the page adds no second interval there.
+    pollingInterval: hasDateFilter ? 3000 : inAppShell ? false : 5000,
     startDate: ordersDateFilter.startDate ?? undefined,
     endDate: ordersDateFilter.endDate ?? undefined,
   });
 
+  // The table panels above the board grow when their first answer arrives; the board is drawn after that (or after a first failure),
+  // so they never push it down the page (layout shift). Same queries as the panels: no extra request.
+  const panelLists = useQueries({ queries: [tableRequestsQuery(currentWorkspace.id), orderChangeRequestsQuery(currentWorkspace.id), openTablesQuery(currentWorkspace.id)] });
+  const panelsAnswered = panelLists.every((q) => !q.isPending || q.failureCount > 0);
+
   const isWhatsAppConnected = Boolean(currentWorkspace.whatsappConnected);
+  const whatsAppInPlan = useWhatsAppInPlan();
 
   const filteredByDate = orders.filter((o) => isDateInFilter(o.createdAt));
   const filteredByContext = filteredByDate.filter((o) =>
@@ -114,10 +124,10 @@ export function OrdersPage() {
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-ink sm:text-3xl">Orders</h1>
-            <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-muted" data-testid="orders-connection">
+            {whatsAppInPlan && <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-muted" data-testid="orders-connection">
               <span className={cn('h-2 w-2 rounded-full', isWhatsAppConnected ? 'bg-success' : 'bg-danger')} aria-hidden="true" />
               {isWhatsAppConnected ? 'WhatsApp orders arrive here automatically.' : 'WhatsApp is offline: WhatsApp orders will not arrive until it is reconnected.'}
-            </p>
+            </p>}
           </div>
 
           <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -206,13 +216,14 @@ export function OrdersPage() {
         </div>
       )}
 
-      {viewMode === 'board' ? (
+      {!panelsAnswered ? null : viewMode === 'board' ? (
         <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} quickView={quickView} ordersOverride={orders} />
       ) : (
         <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} ordersOverride={orders} />
       )}
 
-      <QuickOrderModal />
+      {/* Mounted only while open: its menu, categories and delivery-quote requests are not made for a closed dialog. */}
+      {isQuickOrderModalOpen && <QuickOrderModal />}
     </div>
   );
 }

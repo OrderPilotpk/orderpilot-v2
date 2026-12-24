@@ -52,6 +52,23 @@ export interface PendingWalletTopUpNotification {
   submitted_at?: string | null;
 }
 
+export interface EmailLogRow {
+  id: string;
+  mailable: string;
+  to_email: string;
+  subject: string | null;
+  status: 'sent' | 'failed' | string;
+  error: string | null;
+  created_at: string | null;
+}
+export interface EmailLogPage {
+  items: EmailLogRow[];
+  page: number;
+  last_page: number;
+  total: number;
+  retention_days: number;
+}
+
 export interface SuperAdminNotifications {
   /** Restaurants' problems that are still open (see Business Issues). */
   open_issues?: number;
@@ -59,6 +76,10 @@ export interface SuperAdminNotifications {
   pending_payments?: { count: number; items: PendingPaymentNotification[] };
   /** Prepaid wallet top-up claims; a separate workflow from the weekly statement payments above. Absent on an older API. */
   pending_wallet_topups?: { count: number; items: PendingWalletTopUpNotification[] };
+  /** Monthly subscription payments waiting to be verified; absent on an older API. */
+  pending_subscription_payments?: { count: number; items: { id: string; business_id: string; business_name: string; amount_formatted: string; submitted_at: string | null }[] };
+  /** Restaurants asking for a plan that unlocks a feature (and older plan-change requests); absent on an older API. */
+  pending_upgrade_requests?: { count: number; items: { id: string; business_id: string; business_name: string; feature: string; created_at: string | null }[] };
 }
 
 export interface BusinessItem {
@@ -283,6 +304,17 @@ export const superAdminApi = {
     await apiClient<ApiResponse<{ resolved: boolean }>>(`/superadmin/business-issues/${id}/resolve`, { method: 'POST' });
   },
 
+  /** The e-mail log (SuperAdmin only): address, subject and result of each mail, never its body, link or code. */
+  getEmailLog: async (params: { status?: string; email?: string; page?: number }): Promise<EmailLogPage> => {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.email) query.set('email', params.email);
+    if (params.page && params.page > 1) query.set('page', String(params.page));
+    const qs = query.toString();
+    const res = await apiClient<ApiResponse<EmailLogPage>>(`/superadmin/email-log${qs ? `?${qs}` : ''}`);
+    return res.data;
+  },
+
   /** What needs the admin's attention right now (payments waiting for verification). Light enough to poll. */
   getNotifications: async () => {
     const res = await apiClient<ApiResponse<SuperAdminNotifications>>('/superadmin/notifications');
@@ -340,7 +372,7 @@ export const superAdminApi = {
     return res.data;
   },
 
-  approveBusiness: async (id: string, params?: { plan_id?: string; trial_days?: number }) => {
+  approveBusiness: async (id: string, params?: { plan_id?: string; trial_days?: number; commercial_model?: 'monthly_subscription' | 'payg'; plan_version_id?: string; reason?: string; reconsent_required?: boolean }) => {
     const res = await apiClient<ApiResponse<{ id: string; name: string; approval_status: string; is_active: boolean; message: string }>>(
       `/superadmin/businesses/${id}/approve`,
       {
@@ -401,10 +433,20 @@ export const superAdminApi = {
     return res.data;
   },
 
-  purgeBusiness: async (id: string) => {
+  // A purge needs a recorded reason; a business with retained financial records is refused (409) and must be closed with anonymiseBusiness.
+  purgeBusiness: async (id: string, reason: string, totpCode?: string) => {
     const res = await apiClient<ApiResponse<{ message: string }>>(
       `/superadmin/businesses/${id}/purge`,
-      { method: 'DELETE' }
+      { method: 'DELETE', body: JSON.stringify({ reason, totp_code: totpCode }) }
+    );
+    return res.data;
+  },
+
+  // Close and anonymise: keeps the immutable financial ledger, removes or scrubs personal and operational data.
+  anonymiseBusiness: async (params: { id: string; reason: string; confirmName?: string; dryRun?: boolean; totpCode?: string }) => {
+    const res = await apiClient<ApiResponse<Record<string, unknown>>>(
+      `/superadmin/businesses/${params.id}/anonymise`,
+      { method: 'POST', body: JSON.stringify({ reason: params.reason, confirm_name: params.confirmName, dry_run: params.dryRun ?? false, totp_code: params.totpCode }) }
     );
     return res.data;
   },

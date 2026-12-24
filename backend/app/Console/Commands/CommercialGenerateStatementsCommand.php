@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Domain\CommercialBilling\CommercialModelScope;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
@@ -28,9 +29,9 @@ final class CommercialGenerateStatementsCommand extends Command
             return self::FAILURE;
         }
 
-        // Prepaid restaurants have no weekly statements, so the schedule never even looks at them.
-        $query = Business::query()->where('commercial_billing_status', 'active')->whereHas('commercialPricingVersions')
-            ->whereNotIn('id', DB::table('business_billing_modes')->where('mode', 'prepaid_payg')->select('business_id'));
+        // Only restaurants on the weekly model have weekly statements: PAYG and monthly restaurants are never even looked at.
+        $query = Business::query()->where('commercial_billing_status', 'active')->whereHas('commercialPricingVersions');
+        CommercialModelScope::whereLegacyWeekly($query, 'businesses.id');
         if ($businessId = $this->option('business')) {
             $query->whereKey($businessId);
         }

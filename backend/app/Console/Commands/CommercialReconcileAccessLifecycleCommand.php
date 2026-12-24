@@ -3,7 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Domain\CommercialBilling\Access\CommercialAccessLifecycle;
-use App\Models\BusinessBillingMode;
+use App\Domain\CommercialBilling\CommercialModelScope;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -28,9 +29,9 @@ class CommercialReconcileAccessLifecycleCommand extends Command
             return self::SUCCESS;
         }
 
-        $query = BusinessBillingMode::query()->where('mode', BusinessBillingMode::MODE_PREPAID)->select('business_id')->distinct()->orderBy('business_id');
+        $query = CommercialModelScope::wherePayg(DB::table('businesses')->select('businesses.id as business_id'), 'businesses.id')->orderBy('businesses.id');
         if ($this->option('business')) {
-            $query->where('business_id', (string) $this->option('business'));
+            $query->where('businesses.id', (string) $this->option('business'));
         }
 
         [$checked, $changed, $failed] = [0, 0, 0];

@@ -1,0 +1,41 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "cancel-period-end",
+      "result": "pass",
+      "detail": "Cancel at period end: the pending cancellation notice appears, the subscription stays Active."
+    },
+    {
+      "step": "uncancel",
+      "result": "pass",
+      "detail": "Uncancel: the notice is gone and the subscription continues."
+    },
+    {
+      "step": "pending-before",
+      "result": "pass",
+      "detail": "Before: the restaurant has a payment waiting for verification in the Pending queue."
+    },
+    {
+      "step": "auto-exception",
+      "result": "pass",
+      "detail": "After the immediate cancellation an exception row for the restaurant is open in the queue: \"ae7d665e Payment for an inactive subscriptionAutomatic Rs. 8,000 bank_transfer:SEEDB5TGD6CW Open Money was claimed for a subscription that can no longer be activated (subscription_cancelled). It is he\""
+    },
+    {
+      "step": "left-pending",
+      "result": "pass",
+      "detail": "The payment left the Pending queue (system-rejected as \"cannot activate\", held as an exception)."
+    },
+    {
+      "step": "upgrade",
+      "result": "pass",
+      "detail": "Upgrade scheduled to Pro: dialog showed \"Upgrade: +Rs. 7,000 per month.\", the scheduled change is shown on the subscription card."
+    },
+    {
+      "step": "downgrade",
+      "result": "pass",
+      "detail": "Downgrade scheduled to Basic: dialog showed \"Downgrade: -Rs. 7,000 per month.\", the scheduled change is shown on the subscription card."
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "excactive-state",
+      "result": "pass",
+      "detail": "Billing shows Active on the Basic plan."
+    },
+    {
+      "step": "excactive-analytics-ui",
+      "result": "pass",
+      "detail": "/analytics shows the locked screen (premium-locked): \"Analytics is locked This feature is not included in your current plan. Sales and order reports Customer and item insights Change plan Starts\""
+    },
+    {
+      "step": "excactive-knowledge-ui",
+      "result": "pass",
+      "detail": "/knowledge shows the locked screen (premium-locked): \"Knowledge is locked This feature is not included in your current plan. The assistant answers from your own documents and FAQs Change plan St\""
+    },
+    {
+      "step": "excactive-table-ui",
+      "result": "pass",
+      "detail": "Table & QR locked with FEATURE_NOT_IN_PLAN."
+    },
+    {
+      "step": "excactive-api",
+      "result": "pass",
+      "detail": "analytics 403 FEATURE_NOT_ENTITLED; knowledge GET 403 FEATURE_NOT_ENTITLED, POST 403 FEATURE_NOT_ENTITLED; flyer upload 403 FEATURE_NOT_IN_PLAN; table settings unavailable_reason=FEATURE_NOT_IN_PLAN."
+    },
+    {
+      "step": "excactive-included",
+      "result": "pass",
+      "detail": "Orders (included) open normally; New order is enabled."
+    },
+    {
+      "step": "exctrial-state",
+      "result": "pass",
+      "detail": "Billing shows Free trial on the Basic plan."
+    },
+    {
+      "step": "exctrial-analytics-ui",
+      "result": "pass",
+      "detail": "/analytics shows the locked screen (premium-locked): \"Analytics is locked This feature is not included in your current plan. Sales and order reports Customer and item insights Change plan Starts\""
+    },
+    {
+      "step": "exctrial-knowledge-ui",
+      "result": "pass",
+      "detail": "/knowledge shows the locked screen (premium-locked): \"Knowledge is locked This feature is not included in your current plan. The assistant answers from your own documents and FAQs Change plan St\""
+    },
+    {
+      "step": "exctrial-table-ui",
+      "result": "pass",
+      "detail": "Table & QR locked with FEATURE_NOT_IN_PLAN."
+    },
+    {
+      "step": "exctrial-api",
+      "result": "pass",
+      "detail": "analytics 403 FEATURE_NOT_ENTITLED; knowledge GET 403 FEATURE_NOT_ENTITLED, POST 403 FEATURE_NOT_ENTITLED; flyer upload 403 FEATURE_NOT_IN_PLAN; table settings unavailable_reason=FEATURE_NOT_IN_PLAN."
+    },
+    {
+      "step": "exctrial-included",
+      "result": "pass",
+      "detail": "Orders (included) open normally; New order is enabled."
+    },
+    {
+      "step": "pro-included",
+      "result": "pass",
+      "detail": "analytics 200, knowledge 200, flyer upload passes the plan gate (HTTP 201 ok); /analytics and /knowledge are not locked."
+    }
+  ]
+}

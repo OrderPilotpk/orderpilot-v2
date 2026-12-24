@@ -54,6 +54,11 @@ return [
         'requires_opt_in' => (bool) env('BAILEYS_REQUIRES_OPT_IN', true),
     ],
 
+    // Brevo (e-mail provider) webhook: the shared secret Brevo sends in the X-Webhook-Secret header. Empty means the webhook route is off.
+    'brevo' => [
+        'webhook_secret' => env('BREVO_WEBHOOK_SECRET', ''),
+    ],
+
     'meta' => [
         // No built-in default: the app must be the one this environment's secrets belong to (a wrong default made the
         // sign-in code and the server disagree about the app, so connecting never worked on its own).

@@ -8,6 +8,7 @@ use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\CommercialMoney;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\ReferenceClaimLock;
+use App\Domain\CommercialBilling\Subscriptions\Payments\ReferenceClaims;
 use App\Models\Business;
 use App\Models\CommercialPayment;
 use App\Models\User;
@@ -97,6 +98,7 @@ final class WalletTopUpService
 
                 // The same lock a weekly-statement payment takes on this reference: the two paths cannot both claim it.
                 $this->references->acquire($method, $reference);
+                $this->references->acquireProof($prepared['sha256']);   // the same screenshot lock a subscription payment takes (QA-BILL-1)
                 $this->assertNotAlreadyClaimed($referenceKey, $method, $reference, $prepared['sha256']);
 
                 $stored = $this->storage->store($prepared, (string) $business->id, $id);
@@ -163,7 +165,10 @@ final class WalletTopUpService
                 ['status' => WalletTopUp::STATUS_PENDING], ['status' => WalletTopUp::STATUS_VERIFIED, 'wallet_transaction_id' => $credit['transaction']->id],
             );
 
-            return $topUp->refresh();
+            $decided = $topUp->refresh();
+            DB::afterCommit(fn () => app(TopUpDecisionNotifier::class)->notify($decided, 'verified'));
+
+            return $decided;
         });
     }
 
@@ -191,7 +196,10 @@ final class WalletTopUpService
                 ['status' => WalletTopUp::STATUS_PENDING], ['status' => WalletTopUp::STATUS_REJECTED],
             );
 
-            return $topUp->refresh();
+            $decided = $topUp->refresh();
+            DB::afterCommit(fn () => app(TopUpDecisionNotifier::class)->notify($decided, 'rejected'));
+
+            return $decided;
         });
     }
 
@@ -231,7 +239,11 @@ final class WalletTopUpService
         // Deliberately generic: it must not reveal whether another restaurant used the reference or the file.
         $taken = WalletTopUp::withoutGlobalScopes()->where('reference_key', $referenceKey)->exists()
             || WalletTopUp::withoutGlobalScopes()->where('proof_key', $sha256)->exists()
-            || $this->usedByStatementPayment($method, $reference);
+            || $this->usedByStatementPayment($method, $reference)
+            // Monthly billing: a bank transfer behind a subscription payment, refund or payment exception can never fund a top-up too.
+            || app(ReferenceClaims::class)->claimedBySubscriptionSide($referenceKey)
+            // ...and its screenshot cannot back a top-up once it backs a live or verified subscription payment (QA-BILL-1).
+            || app(ReferenceClaims::class)->proofClaimedBySubscriptionSide($sha256);
         if ($taken) {
             throw new CommercialAccountingException('WALLET_TOPUP_DUPLICATE: This payment reference or proof was already submitted.');
         }

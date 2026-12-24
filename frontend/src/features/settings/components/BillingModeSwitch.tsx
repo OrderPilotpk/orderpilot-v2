@@ -3,6 +3,9 @@ import { useAccessStatus } from '../../../hooks/useAccessStatus';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { WalletBillingSettings } from './WalletBillingSettings';
+import { MonthlyBilling } from '../../billing/subscription/MonthlyBilling';
+import { ModelTransitionCard } from '../../billing/subscription/ModelTransitionCard';
+import { useWorkspaceStore } from '../../../store/workspace.store';
 
 /**
  * Shows the wallet for a restaurant whose verified billing mode is prepaid (pay-as-you-go), which is every restaurant now: weekly
@@ -11,6 +14,9 @@ import { WalletBillingSettings } from './WalletBillingSettings';
  */
 export function BillingModeSwitch() {
   const { access, refresh } = useAccessStatus();
+  const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
+  const timezone = useWorkspaceStore((s) => s.currentWorkspace.timezone) || 'Asia/Karachi';
+  const isOwner = String(useWorkspaceStore((s) => s.currentUser?.role) || '').toLowerCase() === 'owner';
   const [retrying, setRetrying] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -41,6 +47,9 @@ export function BillingModeSwitch() {
     );
   }
 
+  // A restaurant on a monthly subscription gets the subscription billing page; nothing else about the two branches below changes.
+  if (access.billing_mode === 'monthly') return <MonthlyBilling />;
+
   if (access.billing_mode !== 'prepaid') {
     return (
       <Card className="p-6 rounded-2xl border border-line bg-paper space-y-2" role="status" data-testid="weekly-billing-retired">
@@ -50,5 +59,11 @@ export function BillingModeSwitch() {
     );
   }
 
-  return <WalletBillingSettings />;
+  // A pay-as-you-go owner can also choose a monthly plan (the card shows itself only when the server offers it).
+  return (
+    <div className="space-y-4">
+      <WalletBillingSettings />
+      {isOwner && <ModelTransitionCard workspaceId={workspaceId} timezone={timezone} />}
+    </div>
+  );
 }

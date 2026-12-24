@@ -28,6 +28,38 @@ class AiCostReadContractTest extends TestCase
         ]);
     }
 
+    public function test_default_overview_window_includes_calls_recorded_in_the_current_second(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->createBusiness();
+
+        // Mid-second: created_at and the query bindings are both whole-second, so a call made "now" shares the request's second.
+        Carbon::setTestNow(Carbon::parse('2026-08-10T10:00:00.500000Z'));
+        try {
+            AiProviderCall::create([
+                'business_id' => $business->id,
+                'provider' => 'gemini',
+                'provider_mode' => 'managed',
+                'call_type' => 'generate_content',
+                'requested_model' => 'gemini-1.5-flash',
+                'status' => 'success',
+                'metering_state' => 'finalized',
+                'cost_status' => 'calculated',
+                'provider_cost_usd' => '1.000000000000',
+                'provider_cost_pkr' => '280.000000000000',
+                'started_at' => now(),
+                'completed_at' => now(),
+            ]);
+
+            $response = $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/overview');
+            $response->assertOk();
+            $this->assertSame(1, $response->json('data.calls.total'));
+            $this->assertSame(1, $response->json('data.provider_costs.calculated_call_count'));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_overview_provider_costs_separates_managed_byok_and_unclassified_costs(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);

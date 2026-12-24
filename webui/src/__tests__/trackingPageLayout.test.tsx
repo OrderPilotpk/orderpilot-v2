@@ -133,4 +133,15 @@ describe("order tracking page layout", () => {
     expect(within(payment).getByText("Rs. 1,250")).toBeTruthy()
     expect(payment.textContent).toContain("Pending")
   })
+
+  it("a rejected order shows the restaurant's reason, or a clear line when none was given", () => {
+    render(<CustomerOrderTrackingPage fulfillmentMode="pickup" items={items} orderId="#OP-9" status="cancelled" cancellationReason="Too busy right now" />)
+    expect(screen.getByTestId("cancellation-reason").textContent).toBe("Reason: Too busy right now")
+    cleanup()
+    render(<CustomerOrderTrackingPage isDineIn items={items} orderId="#OP-9" status="cancelled" />)
+    expect(screen.getByTestId("cancellation-reason").textContent).toBe("The restaurant could not accept this order.")
+    cleanup()
+    render(<CustomerOrderTrackingPage fulfillmentMode="pickup" items={items} orderId="#OP-9" status="preparing" />)
+    expect(screen.queryByTestId("cancellation-reason")).toBeNull()
+  })
 })

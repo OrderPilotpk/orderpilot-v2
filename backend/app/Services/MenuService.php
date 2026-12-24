@@ -534,6 +534,44 @@ class MenuService
         });
     }
 
+    /**
+     * Links add-ons named by "link" to the menu item of that name in this business (case-insensitive), at that item's own price. With no
+     * such item, the add-on is kept only with the price the owner gave (and saw); without one it is dropped, never saved at 0.
+     *
+     * @param  list<array{0: MenuItem, 1: list<array<string, mixed>>}>  $deferred
+     */
+    private function linkAddOnsByName(string $businessId, array $deferred): void
+    {
+        $byName = [];
+        foreach (MenuItem::where('business_id', $businessId)->orderBy('created_at')->get(['id', 'name', 'price']) as $menuItem) {
+            $byName[mb_strtolower(trim((string) $menuItem->name))] ??= $menuItem;
+        }
+
+        foreach ($deferred as [$item, $links]) {
+            $seen = [];
+            foreach ($item->addOns()->get(['name']) as $existing) {
+                $seen[mb_strtolower(trim((string) $existing->name))] = true;
+            }
+            foreach ($links as $a) {
+                $name = trim((string) ($a['name'] ?? ''));
+                $target = $byName[mb_strtolower($name)] ?? null;
+                if ($target !== null && $target->id !== $item->id) {
+                    $values = ['addon_item_id' => $target->id, 'name' => (string) $target->name, 'price' => (float) $target->price];
+                } elseif ($name !== '' && isset($a['price']) && $a['price'] !== '' && $a['price'] !== null) {
+                    $values = ['addon_item_id' => null, 'name' => $name, 'price' => (float) $a['price']];
+                } else {
+                    continue;
+                }
+                $key = mb_strtolower($values['name']);
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                $seen[$key] = true;
+                $item->addOns()->create($values + ['business_id' => $businessId, 'is_available' => $a['is_available'] ?? true]);
+            }
+        }
+    }
+
     public function bulkImportMenuItems(array $itemsData, ?string $idempotencyKey = null): array
     {
         $businessId = CurrentBusinessResolver::id()
@@ -546,11 +584,19 @@ class MenuService
                 ->first();
 
             if ($existingLog) {
-                return MenuItem::where('business_id', $businessId)
-                    ->whereIn('id', $existingLog->created_item_ids ?? [])
+                $loggedIds = $existingLog->created_item_ids ?? [];
+                $stillThere = MenuItem::where('business_id', $businessId)
+                    ->whereIn('id', $loggedIds)
                     ->with(['variants', 'addOns.addonItem', 'category'])
-                    ->get()
-                    ->all();
+                    ->get();
+                // A retry (double click, lost response) finds every item it created: return them, add nothing.
+                if ($stillThere->count() === count($loggedIds)) {
+                    return $stillThere->all();
+                }
+                // Some or all of those items were deleted since: this is a new import, not a retry. Without this, importing the
+                // same photos again after deleting the items "added 0" and called them duplicates. Name de-duplication below
+                // still keeps any item that remains from being doubled.
+                $existingLog->delete();
             }
         }
 
@@ -563,6 +609,7 @@ class MenuService
                 ->all();
 
             $createdItems = [];
+            $deferredLinks = [];
             foreach ($itemsData as $itemData) {
                 $cleanName = mb_strtolower(trim($itemData['name']));
                 // Disallow duplicate item creation: skip if already exists in catalog or earlier in this import
@@ -571,7 +618,24 @@ class MenuService
                 }
                 $existingItemNames[$cleanName] = true;
 
-                $createdItems[] = $this->createMenuItem($itemData);
+                // An add-on with "link" names another item, possibly one created later in this same import: linked once all exist.
+                $links = [];
+                if (! empty($itemData['add_ons']) && is_array($itemData['add_ons'])) {
+                    $isLink = fn ($a) => is_array($a) && ! empty($a['link']) && empty($a['addon_item_id']);
+                    $links = array_values(array_filter($itemData['add_ons'], $isLink));
+                    $itemData['add_ons'] = array_values(array_filter($itemData['add_ons'], fn ($a) => ! $isLink($a)));
+                }
+
+                $item = $this->createMenuItem($itemData);
+                $createdItems[] = $item;
+                if ($links !== []) {
+                    $deferredLinks[] = [$item, $links];
+                }
+            }
+
+            if ($deferredLinks !== []) {
+                $this->linkAddOnsByName($businessId, $deferredLinks);
+                $createdItems = array_map(fn (MenuItem $i) => $i->fresh(['variants', 'addOns.addonItem', 'category']), $createdItems);
             }
 
             if ($idempotencyKey && ! empty($createdItems)) {

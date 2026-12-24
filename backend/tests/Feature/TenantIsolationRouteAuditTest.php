@@ -60,6 +60,12 @@ class TenantIsolationRouteAuditTest extends TestCase
     private const SKIPPED = [
         'POST api/v1/billing/addons/{}/purchase' => 'global add-on catalogue SKU, not a tenant record',
         'POST api/v1/table-ordering/tables/{}/rotate-token' => 'a table number inside the caller\'s own settings, not a record id',
+        // Monthly subscription payments: attacked with real cross-tenant data in MonthlyPhase3/Payments/SubscriptionPaymentSubmissionTest.
+        'DELETE api/v1/billing/subscription/model-transition/{}' => 'attacked in OwnerTransitionApiTest (404 for another restaurant)',
+        'DELETE api/v1/billing/subscription/upgrade-requests/{}' => 'attacked in UpgradeRequestTest (404 for another restaurant)',
+        'GET api/v1/billing/subscription/payments/{}' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant)',
+        'GET api/v1/billing/subscription/payments/{}/proof' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant)',
+        'POST api/v1/billing/subscription/invoices/{}/payments' => 'attacked in SubscriptionPaymentSubmissionTest (404 for another restaurant\'s invoice)',
     ];
 
     /**
@@ -70,10 +76,14 @@ class TenantIsolationRouteAuditTest extends TestCase
     {
         $routes = [
             ['GET', 'ai/statements/{aiStatement}'],
+            ['DELETE', 'website-settings/banners/{banner}'],
             ['GET', 'billing/orders/{billingOrder}'],
             ['GET', 'billing/payments/{payment}'],
             ['GET', 'billing/payments/{payment}/proof'],
             ['POST', 'billing/payments/{payment}/proof', ['file' => '__upload__']],
+            ['GET', 'billing/subscription/invoices/{subscriptionInvoice}'],
+            ['GET', 'billing/subscription/invoices/{subscriptionInvoice}/pdf'],
+            ['GET', 'billing/subscription/payments/{subscriptionPayment}/receipt'],
             ['GET', 'billing/statements/{statement}'],
             ['GET', 'billing/statements/{statement}/pdf'],
             ['GET', 'billing/wallet/topups/{topUp}'],
@@ -118,6 +128,7 @@ class TenantIsolationRouteAuditTest extends TestCase
             ['POST', 'knowledge/sources/{source}/resync'],
 
             ['DELETE', 'restaurant/menu-flyers/{flyer}'],
+            ['GET', 'restaurant/menu-image-imports/{menuimport}'],
             ['PATCH', 'restaurant/menu/categories/{category}', ['name' => 'HIJACKED']],
             ['DELETE', 'restaurant/menu/categories/{category}'],
             ['PATCH', 'restaurant/menu/deals/{deal}', ['name' => 'HIJACKED', 'price' => 1]],

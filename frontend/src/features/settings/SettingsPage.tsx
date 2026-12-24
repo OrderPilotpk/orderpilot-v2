@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
 import { validatePassword } from '../../lib/validations';
 import { roleLabel } from '../../lib/roleAccess';
-import { useWorkspaceStore } from '../../store/workspace.store';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
 import { useInAppShell } from '../../components/layout/appShellContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { Button } from '../../components/ui/button';
@@ -56,11 +57,14 @@ import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
 import { BusinessLogoImage } from '../../components/shared/BusinessLogoImage';
+import { EmailPreferencesCard } from './EmailPreferencesCard';
 import { PasswordInput } from '../../components/ui/password-input';
 import { WeeklyHoursEditor } from '../../components/shared/WeeklyHoursEditor';
 import { buildWeek, weekProblem } from '../../lib/businessHours';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingModeSwitch } from './components/BillingModeSwitch';
+import { AiUsageIndicator } from '../billing/subscription/AiUsageIndicator';
+import { isMonthlyAccess, monthlyAiStatusLabel } from '../../lib/monthlyShell';
 import { DeliveryZonesManager } from './components/DeliveryZonesManager';
 import { PaymentMethodIcon } from './components/PaymentMethodIcon';
 import { readWebOnlinePayments, webMenuSummary, writeWebOnlinePayments } from './webPayments';
@@ -84,6 +88,7 @@ export function SettingsPage() {
   const inAppShell = useInAppShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
+  const currentAccess = useWorkspaceStore(selectCurrentAccess);
   const requestedTab = searchParams.get('tab') || 'profile';
   const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   // The old link target ?tab=billing is the billing tab (billing_usage); anyone who cannot see billing lands on the profile.
@@ -1208,6 +1213,7 @@ export function SettingsPage() {
 
         {/* 2. WHATSAPP */}
         <TabsContent value="whatsapp" className="mt-0 space-y-6">
+          <ModuleLockNotice feature="meta_cloud_api" />
           <Card className="p-6 sm:p-8 rounded-xl border border-line space-y-6 bg-paper">
             <div className="flex items-center justify-between pb-4 border-b border-line">
               <div className="flex items-center gap-3">
@@ -1486,7 +1492,7 @@ export function SettingsPage() {
                       : connection.status === 'connecting'
                       ? 'Connecting to WhatsApp gateway and preparing session...'
                       : connection.status === 'reconnecting'
-                      ? 'Attempting to restore existing WhatsApp session...'
+                      ? `Attempting to restore existing WhatsApp session...${connection.lastError ? ` ${connection.lastError}` : ''}`
                       : connection.status === 'failed' || connection.status === 'logged_out'
                       ? connection.lastError || 'Session expired. Please reconnect your WhatsApp account.'
                       : 'WhatsApp is currently not connected to OrderPilot.'}
@@ -2019,12 +2025,18 @@ export function SettingsPage() {
                           </span>
                         ) : (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-warning-soft text-warning">
-                            {aiStatusLabel(
-                              settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
-                              Boolean(settings?.plan ?? currentWorkspace.plan),
-                              Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
-                              aiActive,
-                            )}
+                            {isMonthlyAccess(currentAccess)
+                              ? monthlyAiStatusLabel(
+                                settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
+                                Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
+                                aiActive,
+                              )
+                              : aiStatusLabel(
+                                settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason ?? null,
+                                Boolean(settings?.plan ?? currentWorkspace.plan),
+                                Boolean(settings?.aiEntitled ?? currentWorkspace.aiEntitled),
+                                aiActive,
+                              )}
                           </span>
                         )}
                       </div>
@@ -2035,6 +2047,10 @@ export function SettingsPage() {
                   </div>
                   <Switch aria-label="WhatsApp assistant on" checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
                 </div>
+
+                <ModuleLockNotice feature="ai_bot" />
+                <ModuleLockNotice feature="order_placement" />
+                <AiUsageIndicator />
 
                 <div className="flex items-center justify-between gap-4 pt-3 border-t border-line">
                   <div className="flex items-start gap-3">
@@ -2234,6 +2250,7 @@ export function SettingsPage() {
               </div>
             </form>
           </Card>
+          <EmailPreferencesCard />
         </TabsContent>
 
         {!billingHasOwnPage && (

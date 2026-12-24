@@ -1,0 +1,56 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "addon-blocker",
+      "result": "pass",
+      "detail": "PAYG restaurant with a running add-on: the switch is disabled, the blocker names table_ordering and its end date."
+    },
+    {
+      "step": "short-addon-blocked",
+      "result": "pass",
+      "detail": "Same blocker, add-on ends in under a minute."
+    },
+    {
+      "step": "recovery",
+      "result": "pass",
+      "detail": "After the real add-on period ended the blocker is gone and the immediate PAYG to monthly switch succeeds."
+    },
+    {
+      "step": "payg-to-monthly",
+      "result": "pass",
+      "detail": "Immediate switch with a reason: current model and history updated."
+    },
+    {
+      "step": "schedule",
+      "result": "pass",
+      "detail": "Monthly to PAYG scheduled for the end of the paid period; renewal invoicing is suppressed (note shown)."
+    },
+    {
+      "step": "cancel-schedule",
+      "result": "pass",
+      "detail": "Cancelling it clears the pending change."
+    },
+    {
+      "step": "executor-job",
+      "result": "pass",
+      "detail": "commercial:execute-transitions: \u001b[32mDue 1: executed 0, blocked 1, superseded 0, failed 0.\u001b[39m"
+    },
+    {
+      "step": "blocked",
+      "result": "pass",
+      "detail": "Pending transition is Blocked with IN_PROGRESS_ORDERS; the recovery plan is shown and Retry is disabled while it still blocks."
+    },
+    {
+      "step": "owner-recovers",
+      "result": "pass",
+      "detail": "Owner cancels the order that was still in progress."
+    },
+    {
+      "step": "retry",
+      "result": "pass",
+      "detail": "SuperAdmin retries: the transition executes, the restaurant is now Pay as you go."
+    }
+  ]
+}

@@ -1,12 +1,6 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
-
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote')->hourly();
 
 // AI billing recovery work is deliberately conservative: the commands are
 // idempotent and preserve unresolved/incomplete records for manual handling.
@@ -33,6 +27,13 @@ Schedule::command('commercial:generate-statements')
     ->withoutOverlapping(60)
     ->onOneServer()
     ->name('commercial-closed-week-statement-recovery');
+
+// The e-mail log keeps 90 days (EmailLog::RETENTION_DAYS); older lines are removed.
+Schedule::command('model:prune', ['--model' => [\App\Models\EmailLog::class]])
+    ->dailyAt('02:30')
+    ->timezone(config('app.timezone'))
+    ->onOneServer()
+    ->name('email-log-pruning');
 
 Schedule::command('whatsapp:prune-gateway-events')
     ->dailyAt('02:00')
@@ -125,12 +126,38 @@ Schedule::command('commercial:process-payg-notifications')
     ->onOneServer()
     ->name('commercial-payg-notifications');
 
+// Monthly billing Phase 3: due reminders for open subscription invoices (3 and 1 days before due). A no-op unless servicing is enabled
+// and COMMERCIAL_MONTHLY_NOTICES_MODE is not off. Records outbox rows only; nothing is delivered.
+Schedule::command('subscriptions:notify-due')
+    ->everyThirtyMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(25)
+    ->onOneServer()
+    ->name('subscriptions-notify-due');
+
+// Monthly billing Phase 6: sends the recorded notices by e-mail. A no-op unless COMMERCIAL_MONTHLY_NOTICES_MODE=on AND
+// COMMERCIAL_MONTHLY_NOTICES_EMAIL_ENABLED=true, and only for copy the owner approved (COMMERCIAL_MONTHLY_NOTICES_APPROVED_COPY).
+Schedule::command('subscriptions:send-notices')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('subscriptions-send-notices');
+
 Schedule::command('bot:alert')
     ->everyFiveMinutes()
     ->timezone(config('app.timezone'))
     ->withoutOverlapping(10)
     ->onOneServer()
     ->name('bot-alert');
+
+// One summary a day for the platform owner (09:00 Pakistan time). A no-op unless ALERTS_DIGEST_ENABLED.
+Schedule::command('platform:digest')
+    ->dailyAt('09:00')
+    ->timezone('Asia/Karachi')
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('platform-digest');
 
 // FIN-002 / MON-004: re-derive every wallet from its ledger once a day and alert on any difference. Read-only.
 Schedule::command('wallet:verify-integrity')
@@ -146,3 +173,47 @@ Schedule::command('queue:prune-failed --hours=168')
     ->timezone(config('app.timezone'))
     ->onOneServer()
     ->name('failed-jobs-pruning');
+
+// Storefront banners that were uploaded but never saved into the Website settings (the owner left the page).
+Schedule::command('website:purge-banners')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('website-purge-abandoned-banners');
+
+// Menu import from image: stuck runs time out and uploaded pictures are deleted (finished runs at once, anything else after 24 h).
+Schedule::command('menu:purge-image-imports')
+    ->everyFifteenMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('menu-purge-image-imports');
+
+// Monthly billing Phase 3 (invoices): initial, renewal and reactivation invoices, issued inside the lead window. A no-op unless
+// COMMERCIAL_MONTHLY_SERVICING_ENABLED; idempotent and keyed per logical issuance, so overlapping runs never duplicate an invoice.
+Schedule::command('subscriptions:issue-invoices')
+    ->everyFifteenMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(15)
+    ->onOneServer()
+    ->name('subscriptions-issue-invoices');
+
+// Monthly billing Phase 3: record subscription state changes (grace, expired, reactivated, cancelled) once each. The state is derived
+// from coverage periods and the clock, so this job never decides access; it is a no-op while COMMERCIAL_MONTHLY_SERVICING_ENABLED is off.
+Schedule::command('subscriptions:reconcile')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('subscriptions-reconcile');
+
+// Monthly billing Phase 4: executes the scheduled monthly -> PAYG transitions whose paid period has ended. A no-op unless BOTH
+// COMMERCIAL_MONTHLY_TRANSITIONS_ENABLED and COMMERCIAL_MONTHLY_SERVICING_ENABLED are on (rows then simply stay scheduled). Every minute so
+// the gap between the end of the paid period and the switch stays short. A transition that cannot run becomes `blocked`: never retried here.
+Schedule::command('commercial:execute-transitions')
+    ->everyMinute()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-execute-transitions');

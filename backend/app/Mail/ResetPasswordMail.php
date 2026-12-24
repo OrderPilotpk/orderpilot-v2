@@ -4,25 +4,41 @@ namespace App\Mail;
 
 use App\Services\AuthService;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
-class ResetPasswordMail extends Mailable
+class ResetPasswordMail extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
+
+    /** Sent by the queue worker, never inside the web request; three tries, a pause between them, and only after the database commit. */
+    public int $tries = 3;
+
+    /** @var list<int> */
+    public array $backoff = [30, 120];
 
     public function __construct(
         public string $resetCode,
         public string $userName,
         public string $userEmail = ''
-    ) {}
+    ) {
+        $this->afterCommit = true;
+    }
+
+    /** Called by the queue when every try failed: the e-mail log keeps a line so SuperAdmin can see it. */
+    public function failed(\Throwable $e): void
+    {
+        \App\Models\EmailLog::recordFailed(static::class, $this->userEmail, $e);
+    }
 
     public function envelope(): Envelope
     {
         return new Envelope(
             subject: 'Reset your OrderPilot password',
+            replyTo: [new \Illuminate\Mail\Mailables\Address((string) config('commercial_notifications.support_email'), 'OrderPilot Support')],
         );
     }
 
@@ -50,6 +66,7 @@ class ResetPasswordMail extends Mailable
                     $note,
                 ])),
                 'heading' => 'Reset your password',
+                'bold' => array_values(array_filter([(string) $this->userName])),
                 'greeting' => 'Hi '.$this->userName.',',
                 'paragraphs' => [$paragraph],
                 'code' => $this->resetCode,

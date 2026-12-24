@@ -4,6 +4,8 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuItemForm } from './MenuItemForm';
 import { CSVImportDialog } from './CSVImportDialog';
+import { MenuImageImportDialog } from './MenuImageImportDialog';
+import { useFeatureAvailable } from '../../hooks/useFeatureLock';
 import { MenuFlyerUploader } from './MenuFlyerUploader';
 import { CategoryFormModal } from './CategoryFormModal';
 import { AddOnsManagementModal } from './AddOnsManagementModal';
@@ -13,10 +15,10 @@ import { Switch } from '../../components/ui/switch';
 import { TouchCheckbox } from '../../components/ui/touch-checkbox';
 import { formatPKR, cn } from '../../lib/utils';
 import { DealsManagementSection } from './DealsManagementSection';
-import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText, UtensilsCrossed } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, MoreHorizontal, AlertTriangle, FolderTree, ListPlus, Upload, FileText, UtensilsCrossed, ImagePlus, Lock } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { ListPagination } from '../../components/shared/ListPagination';
-import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { useInAppShell } from '../../components/layout/appShellContext';
 
 function MenuItemThumb({ src }: { src: string }) {
@@ -44,7 +46,7 @@ type SortDir = 'asc' | 'desc';
 /** Dishes shown per page: a long menu is shown ten at a time so the page stays quick. */
 export const MENU_PAGE_SIZE = 10;
 
-/** Sort choices, in the words an owner uses. `newest` keeps the API order (created first, newest on top). */
+/** Sort choices, in the words an owner uses. `newest` sorts by the date a dish was added, newest on top. */
 const SORT_OPTIONS: Array<{ value: string; label: string; key: SortKey | null; dir: SortDir }> = [
   { value: 'newest', label: 'Newest first', key: null, dir: 'desc' },
   { value: 'name-asc', label: 'Name A to Z', key: 'name', dir: 'asc' },
@@ -101,6 +103,7 @@ export function MenuPage() {
     toggleAvailability,
     deleteItemAsync,
     bulkDeleteItems,
+    bulkDeleteCategories,
   } = useCatalog();
   const ids = useId();
 
@@ -117,10 +120,12 @@ export function MenuPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
+  const [photoImportOpen, setPhotoImportOpen] = useState(false);
+  const photoImportAvailable = useFeatureAvailable('menu_image_import');
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [addOnsModalOpen, setAddOnsModalOpen] = useState(false);
 
-  // Sort state. Default: newest first (null = API order, which is created_at desc)
+  // Sort state. Default: newest first (null = by the date the dish was added, newest on top)
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const sortValue = SORT_OPTIONS.find((o) => o.key === sortKey && (o.key === null || o.dir === sortDir))?.value ?? 'newest';
@@ -133,8 +138,10 @@ export function MenuPage() {
   // Deletion and selection
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [hiddenItemIds, setHiddenItemIds] = useState<Set<string>>(new Set());
-  const [deletingItemId] = useState<string | null>(null);
-  const [isBulkDeleting] = useState(false);
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  // What the warning asks about: one dish, or the selected dishes. Nothing is deleted until the owner confirms.
+  const [pendingDelete, setPendingDelete] = useState<{ kind: 'one'; item: MenuItem } | { kind: 'many'; ids: string[] } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     if (type === 'success') toast.success(message);
@@ -153,6 +160,17 @@ export function MenuPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, categories, hiddenItemIds]);
   const soldOutCount = dishes.filter((d) => !d.isAvailable).length;
+  // Categories holding no item at all (add-on items count: the server refuses to delete a category that has any).
+  const emptyCategories = realCategories.filter((c) => !items.some((i) => inCategory(i, c.id)));
+  const removeEmptyCategories = async () => {
+    try {
+      await bulkDeleteCategories(emptyCategories.map((c) => c.id));
+      setSelectedCategory('cat_all');
+      showToast(`Removed ${emptyCategories.length} empty ${emptyCategories.length === 1 ? 'category' : 'categories'}.`);
+    } catch {
+      showToast('Some categories could not be removed. Open Categories to remove them one by one.', 'error');
+    }
+  };
 
   const filteredItems = dishes.filter((item) => {
     if (selectedCategory !== 'cat_all' && !inCategory(item, selectedCategory)) return false;
@@ -165,20 +183,29 @@ export function MenuPage() {
     );
   });
 
-  // Sort: if no sortKey, keep API order (newest first)
-  const sortedItems = sortKey
-    ? [...filteredItems].sort((a, b) => {
-        let aVal: string | number = '';
-        let bVal: string | number = '';
-        if (sortKey === 'name') { aVal = a.name.toLowerCase(); bVal = b.name.toLowerCase(); }
-        else if (sortKey === 'category') { aVal = (a.categoryName || '').toLowerCase(); bVal = (b.categoryName || '').toLowerCase(); }
-        else if (sortKey === 'price') { aVal = Number(a.price); bVal = Number(b.price); }
-        else if (sortKey === 'stock') { aVal = a.isAvailable ? 1 : 0; bVal = b.isAvailable ? 1 : 0; }
-        if (aVal < bVal) return sortDir === 'asc' ? -1 : 1;
-        if (aVal > bVal) return sortDir === 'asc' ? 1 : -1;
-        return 0;
-      })
-    : filteredItems;
+  // Sort. "Newest first" sorts by when the dish was added: the API lists dishes by position and name, not by date, so a new dish
+  // used to land in the alphabet. Ties (dishes added together, as in an import) go by name, so the order never jumps.
+  const byName = (a: MenuItem, b: MenuItem) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  const addedAt = (item: MenuItem) => {
+    const t = item.created_at ? Date.parse(item.created_at) : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+  // The price a row shows: the dish price, or its cheapest size when it is sold by size only (so "From Rs 900" is not sorted as 0).
+  const sortPrice = (item: MenuItem) => {
+    const base = Number(item.price);
+    if (base > 0) return base;
+    const sizes = variantPrices(item);
+    return sizes.length > 0 ? Math.min(...sizes) : 0;
+  };
+  const compare = (a: MenuItem, b: MenuItem): number => {
+    const dir = sortDir === 'asc' ? 1 : -1;
+    if (sortKey === null) return addedAt(b) - addedAt(a); // ties (added together, or no date) keep the API order: the sort is stable
+    if (sortKey === 'name') return dir * byName(a, b);
+    if (sortKey === 'category') return dir * (a.categoryName || '').localeCompare(b.categoryName || '', undefined, { sensitivity: 'base' }) || byName(a, b);
+    if (sortKey === 'price') return dir * (sortPrice(a) - sortPrice(b)) || byName(a, b);
+    return dir * ((a.isAvailable ? 1 : 0) - (b.isAvailable ? 1 : 0)) || byName(a, b);
+  };
+  const sortedItems = [...filteredItems].sort(compare);
 
   // Only the current page is drawn. Back to page 1 when the filter, search or sort changes; and never past the last page
   // (for example after the last dish of a page was deleted).
@@ -200,36 +227,49 @@ export function MenuPage() {
     setFormOpen(true);
   };
 
-  // Single item delete with instant optimistic UI and a 10 second undo toast
-  const handleDeleteSingle = (item: MenuItem) => {
-    setHiddenItemIds((prev) => new Set(prev).add(item.id));
-    setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
+  // Deleting asks first, then deletes at once: it used to wait ten seconds for an undo, and a page refresh in those seconds cancelled it.
+  const handleDeleteSingle = (item: MenuItem) => setPendingDelete({ kind: 'one', item });
 
-    showDeleteUndoToast({
-      itemName: item.name,
-      itemType: 'Menu item',
-      durationSeconds: 10,
-      onUndo: () => {
-        setHiddenItemIds((prev) => {
-          const next = new Set(prev);
-          next.delete(item.id);
-          return next;
-        });
-      },
-      onCommit: async () => {
-        try {
-          await deleteItemAsync(item.id);
-        } catch (err: any) {
-          console.error('Failed to delete menu item:', err);
-          showToast(err?.response?.data?.message || err?.message || `Failed to delete "${item.name}". Please try again.`, 'error');
-          setHiddenItemIds((prev) => {
-            const next = new Set(prev);
-            next.delete(item.id);
-            return next;
-          });
-        }
-      },
+  const hide = (ids: string[]) => setHiddenItemIds((prev) => new Set([...prev, ...ids]));
+  const unhide = (ids: string[]) =>
+    setHiddenItemIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.delete(id));
+      return next;
     });
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.kind === 'one') {
+      const { item } = pendingDelete;
+      setDeletingItemId(item.id);
+      try {
+        await deleteItemAsync(item.id);
+        hide([item.id]);
+        setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
+        showToast(`Deleted "${item.name}".`);
+      } catch (err: any) {
+        unhide([item.id]);
+        showToast(err?.response?.data?.message || err?.message || `Failed to delete "${item.name}". Please try again.`, 'error');
+      } finally {
+        setDeletingItemId(null);
+        setPendingDelete(null);
+      }
+      return;
+    }
+    const { ids } = pendingDelete;
+    setIsBulkDeleting(true);
+    try {
+      await bulkDeleteItems(ids);
+      hide(ids);
+      setSelectedItemIds([]);
+      showToast(`Deleted ${ids.length} ${ids.length === 1 ? 'item' : 'items'}.`);
+    } catch (err: any) {
+      showToast(err?.response?.data?.message || err?.message || 'Failed to delete the selected items.', 'error');
+    } finally {
+      setIsBulkDeleting(false);
+      setPendingDelete(null);
+    }
   };
 
   // Visible item IDs based on active filter
@@ -241,53 +281,17 @@ export function MenuPage() {
     setSelectedItemIds([]);
   }, [selectedCategory, searchQuery]);
 
-  // Bulk delete with instant optimistic UI and a 10 second undo toast
   const handleBulkDelete = () => {
     const idsToDelete = selectedItemIds.filter((id) => visibleItemIds.includes(id));
-    if (idsToDelete.length === 0) return;
-    const count = idsToDelete.length;
-
-    setHiddenItemIds((prev) => {
-      const next = new Set(prev);
-      idsToDelete.forEach((id) => next.add(id));
-      return next;
-    });
-    setSelectedItemIds([]);
-
-    showDeleteUndoToast({
-      itemName: `${count} menu items`,
-      itemType: 'Selected',
-      durationSeconds: 10,
-      onUndo: () => {
-        setHiddenItemIds((prev) => {
-          const next = new Set(prev);
-          idsToDelete.forEach((id) => next.delete(id));
-          return next;
-        });
-        setSelectedItemIds(idsToDelete);
-      },
-      onCommit: async () => {
-        try {
-          await bulkDeleteItems(idsToDelete);
-        } catch (err: any) {
-          console.error('Failed bulk delete:', err);
-          showToast(err?.response?.data?.message || err?.message || 'Failed to delete selected items.', 'error');
-          setHiddenItemIds((prev) => {
-            const next = new Set(prev);
-            idsToDelete.forEach((id) => next.delete(id));
-            return next;
-          });
-          setSelectedItemIds(idsToDelete);
-        }
-      },
-    });
+    if (idsToDelete.length > 0) setPendingDelete({ kind: 'many', ids: idsToDelete });
   };
 
   const toggleSelectItem = (id: string) => {
     setSelectedItemIds((prev) => (prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]));
   };
 
-  // "Select all" means the dishes on this page, so what is deleted is what the owner can see.
+  // The checkbox selects the dishes on this page; the selection bar then offers every dish in the list (all pages).
+  const allVisibleSelected = visibleItemIds.length > 0 && visibleItemIds.every((id) => selectedItemIds.includes(id));
   const allFilteredSelected = pageItemIds.length > 0 && pageItemIds.every((id) => selectedItemIds.includes(id));
 
   const toggleSelectAll = () => {
@@ -310,8 +314,6 @@ export function MenuPage() {
 
   const segment =
     'flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9';
-  const chip =
-    'inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-9';
 
   return (
     <div className={cn('relative', inAppShell ? 'space-y-3' : 'space-y-5')}>
@@ -363,11 +365,22 @@ export function MenuPage() {
                   <FolderTree className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   Categories
                 </DropdownMenu.Item>
+                {emptyCategories.length > 0 && (
+                  <DropdownMenu.Item className={menuItemClass} onSelect={() => void removeEmptyCategories()} data-testid="menu-remove-empty-categories">
+                    <Trash2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                    Remove {emptyCategories.length} empty {emptyCategories.length === 1 ? 'category' : 'categories'}
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Item className={menuItemClass} onSelect={() => setAddOnsModalOpen(true)}>
                   <ListPlus className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   Add-ons
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Item className={menuItemClass} onSelect={() => setPhotoImportOpen(true)} data-testid="menu-import-photos">
+                  <ImagePlus className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  Import from photos
+                  {!photoImportAvailable && <Lock className="ml-auto h-3.5 w-3.5 text-ink-muted" aria-label="Not in your plan" />}
+                </DropdownMenu.Item>
                 <DropdownMenu.Item className={menuItemClass} onSelect={() => setCsvOpen(true)}>
                   <Upload className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                   Import from CSV
@@ -448,31 +461,29 @@ export function MenuPage() {
         />
       ) : (
         <section aria-label="Dishes" className="space-y-3">
-          {/* Categories, search and sort on one compact bar */}
-          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-none pb-0.5 lg:flex-wrap lg:overflow-visible" role="group" aria-label="Categories" data-testid="menu-categories">
-              {isLoading && categories.length === 0
-                ? Array.from({ length: 4 }).map((_, idx) => <div key={idx} className="h-11 w-24 shrink-0 rounded-lg bg-counter sm:h-9" />)
-                : categories.map((cat) => {
-                    const isActive = selectedCategory === cat.id;
-                    const count = cat.id === 'cat_all' ? dishes.length : categoryCounts.get(cat.id) ?? 0;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        aria-pressed={isActive}
-                        onClick={() => setSelectedCategory(cat.id)}
-                        className={cn(chip, isActive ? 'border-ink bg-ink text-paper' : 'border-line bg-paper text-ink hover:bg-counter')}
-                      >
-                        {cat.id === 'cat_all' ? 'All' : cat.name}
-                        <span className={cn('tabular-nums', isActive ? 'text-paper/80' : 'text-ink-muted')}>{count}</span>
-                      </button>
-                    );
-                  })}
-            </div>
+          {/* Category dropdown on left, search and sort aligned right */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              disabled={isLoading && categories.length === 0}
+              className="control mt-0 w-full shrink-0 sm:w-44"
+              aria-label="Filter category"
+              data-testid="menu-category-select"
+            >
+              {categories.map((cat) => {
+                // "All categories" counts the categories; a category counts its dishes. The dish total is under the list.
+                const count = categoryCounts.get(cat.id) ?? 0;
+                return (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.id === 'cat_all' ? `All categories (${realCategories.length})` : `${cat.name} (${count})`}
+                  </option>
+                );
+              })}
+            </select>
 
-            <div className="flex items-center gap-2 lg:shrink-0">
-              <div className="min-w-0 flex-1 lg:w-56 lg:flex-none">
+            <div className="flex flex-col gap-2 sm:ml-auto sm:flex-row sm:items-center">
+              <div className="w-full min-w-0 sm:w-64">
                 <SearchInput
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -480,12 +491,13 @@ export function MenuPage() {
                   aria-label="Search dishes"
                 />
               </div>
+
               <label className="flex shrink-0 items-center gap-2 text-sm text-ink-muted">
                 <span className="sr-only sm:not-sr-only shrink-0">Sort</span>
                 <select
                   value={sortValue}
                   onChange={(e) => chooseSort(e.target.value)}
-                  className="control mt-0 w-36 sm:w-44"
+                  className="control mt-0 w-full sm:w-44"
                   aria-label="Sort dishes"
                   data-testid="menu-sort"
                 >
@@ -500,9 +512,22 @@ export function MenuPage() {
           {/* Selection bar: appears only when something is selected */}
           {selectedItemIds.length > 0 && (
             <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-strong bg-paper px-4 py-2 shadow-raised" data-testid="menu-selection-bar">
-              <p className="text-sm font-semibold text-ink">
-                {selectedItemIds.length} {selectedItemIds.length === 1 ? 'item' : 'items'} selected
-              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p className="text-sm font-semibold text-ink">
+                  {selectedItemIds.length} {selectedItemIds.length === 1 ? 'item' : 'items'} selected
+                </p>
+                {!allVisibleSelected && visibleItemIds.length > pageItemIds.length && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedItemIds(visibleItemIds)}
+                    disabled={isBulkDeleting}
+                    data-testid="menu-select-all-pages"
+                  >
+                    Select all {visibleItemIds.length} {selectedCategory === 'cat_all' && !searchQuery ? 'dishes' : 'dishes in this list'}
+                  </Button>
+                )}
+              </div>
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setSelectedItemIds([])} disabled={isBulkDeleting}>
                   Clear selection
@@ -674,8 +699,24 @@ export function MenuPage() {
       )}
 
       {csvOpen && <CSVImportDialog isOpen={csvOpen} onClose={() => setCsvOpen(false)} />}
+      {photoImportOpen && <MenuImageImportDialog isOpen={photoImportOpen} onClose={() => setPhotoImportOpen(false)} />}
       {categoryModalOpen && <CategoryFormModal isOpen={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} />}
       {addOnsModalOpen && <AddOnsManagementModal isOpen={addOnsModalOpen} onClose={() => setAddOnsModalOpen(false)} />}
+      <ConfirmModal
+        isOpen={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+        title={
+          pendingDelete?.kind === 'one'
+            ? `Delete "${pendingDelete.item.name}"?`
+            : `Delete ${pendingDelete?.ids.length ?? 0} ${pendingDelete?.ids.length === 1 ? 'item' : 'items'}?`
+        }
+        description="This deletes permanently. It cannot be brought back; you would have to add it again. The assistant and the storefront stop offering it at once."
+        confirmText="Delete permanently"
+        loadingText="Deleting..."
+        isLoading={deletingItemId !== null || isBulkDeleting}
+      />
+
     </div>
   );
 }

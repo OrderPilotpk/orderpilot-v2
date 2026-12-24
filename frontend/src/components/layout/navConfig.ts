@@ -15,6 +15,7 @@ import {
   Tag,
   ChefHat,
   QrCode,
+  Globe,
 } from 'lucide-react';
 import type { NavItemConfig, VerticalConfig } from '../../verticals/types';
 
@@ -35,13 +36,15 @@ export const navIconMap: Record<string, any> = {
   Package,
   Tag,
   QrCode,
+  Globe,
 };
 
 export const FALLBACK_PAGE_TITLES: Record<string, string> = {
   '/orders': 'Orders',
   '/kitchen': 'Kitchen',
   '/menu': 'Menu',
-  '/tables': 'Table Ordering',
+  '/tables': 'Table & QR',
+  '/website': 'Website',
   '/products': 'Products',
   '/bookings': 'Bookings',
   '/appointments': 'Appointments',
@@ -64,6 +67,7 @@ export function resolvePageTitle(
   cleanPath: string,
   config: VerticalConfig,
   firstName: string,
+  access?: { billing_mode?: string } | null,
 ): string {
   const isDashboard = cleanPath === '/' || cleanPath === '/dashboard';
   if (isDashboard) {
@@ -72,6 +76,8 @@ export function resolvePageTitle(
   const navMatch = config.navItems.find(
     (item) => cleanPath === item.href || cleanPath.startsWith(`${item.href}/`),
   );
+  // A monthly restaurant has no wallet: its billing page is simply "Billing".
+  if (access?.billing_mode === 'monthly' && (cleanPath === '/billing' || cleanPath.startsWith('/billing/'))) return 'Billing';
   return navMatch?.label ?? FALLBACK_PAGE_TITLES[cleanPath] ?? 'Dashboard';
 }
 

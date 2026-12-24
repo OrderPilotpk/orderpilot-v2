@@ -7,6 +7,7 @@ use App\Domain\Agent\ConversationLanguage;
 use App\Domain\Agent\Integration\AgentKernelConversationHandler;
 use App\Domain\Agent\Integration\AgentKernelRouting;
 use App\Domain\Agent\Integration\AgentUsageLimits;
+use App\Domain\Agent\Integration\AiDailyRunQuota;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
@@ -134,7 +135,7 @@ class ProcessConversationMessage implements ShouldQueue
         ]);
     }
 
-    /** "typing…" for a real Meta Cloud chat; never for test chats, other transports, or when switched off. */
+    /** "typing…" and a read receipt for a real Meta Cloud or QR-linked (Baileys) chat; never for test chats, or when switched off. */
     private function showTyping(Conversation $conversation, Message $message): void
     {
         if (! (bool) Config::get('services.meta.typing_indicator', true) || $conversation->isTest() || empty($message->whatsapp_message_id)) {
@@ -152,6 +153,9 @@ class ProcessConversationMessage implements ShouldQueue
             $connection = $connections->count() === 1 ? $connections->first() : null;
             if ($connection !== null && $connection->isMetaCloud()) {
                 app(MetaCloudGateway::class)->showTyping($connection, (string) $message->whatsapp_message_id);
+            } elseif ($connection !== null && $connection->transport === 'baileys') {
+                // The QR-linked number: read receipt (blue ticks) and "typing..." through the gateway.
+                app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class)->showTyping($connection, (string) $message->whatsapp_message_id);
             } else {
                 Log::info('Typing indicator not applicable', ['conversation_id' => (string) $conversation->id, 'connections' => $connections->count(), 'transport' => $connection?->transport]);
             }
@@ -281,8 +285,8 @@ class ProcessConversationMessage implements ShouldQueue
             // Agent kernel: owns pinned test conversations, and real Meta Cloud conversations
             // assigned by the staging pilot (flag-gated, off by default, never in production).
             // Runs after the lock, block, takeover, AI-enabled and duplicate checks above.
-            AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation));
-            AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation));
+            AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation), $message);
+            AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation), $message);
             if (AgentKernelRouting::handles($conversation)) {
                 app(AgentKernelConversationHandler::class)->handle($conversation, $message);
 
@@ -310,6 +314,10 @@ class ProcessConversationMessage implements ShouldQueue
                     'intent' => 'reset_cart',
                     'is_deterministic' => true,
                 ]);
+
+                // The reset left nothing in progress: a conversation the kernel would cover moves to it here.
+                AgentKernelRouting::assignPilot($conversation, AgentKernelRouting::pilotConnection($conversation));
+                AgentKernelRouting::assignRollout($conversation, AgentKernelRouting::rolloutConnection($conversation));
 
                 return;
             }
@@ -1356,7 +1364,9 @@ class ProcessConversationMessage implements ShouldQueue
             return true;
         }
 
-        if ($conversation->business && $limits->businessBudgetReached($conversation->business)) {
+        // Platform safety limit first (counts nothing), then the plan's `ai_daily_runs` limit, which takes its unit atomically at
+        // execution time (so a queued job is judged when it runs, not when it was queued). A refused turn consumes no unit.
+        if ($conversation->business && ($limits->businessBudgetReached($conversation->business) || ! app(AiDailyRunQuota::class)->reserve($conversation->business))) {
             Log::warning("ProcessConversationMessage: business {$conversation->business_id} reached its daily bot budget; the bot is not run.");
             $conversation->update(['ai_status' => 'needs_attention']);
             if (! $limits->noticeAlreadySent($conversation, AgentUsageLimits::NOTICE_BUDGET, 60)) {

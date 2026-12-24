@@ -1,7 +1,9 @@
+import { useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutGrid, Lock, LogOut, Store, X } from 'lucide-react';
-import { useWorkspaceStore } from '../../store/workspace.store';
+import { selectCurrentAccess, useWorkspaceStore } from '../../store/workspace.store';
+import { billingNavLabel } from '../../lib/monthlyShell';
 import { useNotificationStore } from '../../store/notification.store';
 import { getVerticalConfig } from '../../verticals/registry';
 import { PREMIUM_FEATURE_BY_PATH, premiumLockFor } from '../../lib/premiumAccess';
@@ -33,6 +35,8 @@ export function MobileBottomNav() {
   );
 
   const config = getVerticalConfig(currentWorkspace.vertical);
+  const access = useWorkspaceStore(selectCurrentAccess);
+  const navLabel = (item: { label: string; href: string }) => billingNavLabel(item.label, item.href, access);
   const accessibleItems = getAccessibleNavItems(config.navItems, currentUser?.role);
   const primaryTabs = getMobilePrimaryTabs(accessibleItems);
   const primaryHrefs = new Set(primaryTabs.map((item) => item.href));
@@ -43,6 +47,7 @@ export function MobileBottomNav() {
     (item) => cleanPath === item.href || cleanPath.startsWith(`${item.href}/`),
   );
 
+  const waInPlan = useWhatsAppInPlan();
   const waConnected = Boolean(currentWorkspace.whatsappConnected);
   const waDotClass = waConnected ? 'bg-success' : 'bg-danger';
 
@@ -68,7 +73,7 @@ export function MobileBottomNav() {
         <div className="grid h-16 grid-cols-5 items-stretch px-1">
           {primaryTabs.map((item) => {
             const Icon = navIconMap[item.icon] || Store;
-            const tabLabel = item.href === '/dashboard' ? 'Home' : item.label;
+            const tabLabel = item.href === '/dashboard' ? 'Home' : navLabel(item);
             return (
               <NavLink
                 key={item.href}
@@ -101,7 +106,12 @@ export function MobileBottomNav() {
                         </span>
                       )}
                     </span>
-                    <span className="max-w-full truncate">{tabLabel}</span>
+                    <span className="flex max-w-full items-center gap-0.5">
+                      <span className="truncate">{tabLabel}</span>
+                      {PREMIUM_FEATURE_BY_PATH[item.href] && premiumLockFor(PREMIUM_FEATURE_BY_PATH[item.href], currentWorkspace.features, Boolean(currentUser?.is_superadmin), currentWorkspace.entitlements) !== null && (
+                        <Lock aria-label="Locked" data-testid={`lock-${item.href.slice(1)}`} className="h-3 w-3 shrink-0 text-ink-subtle" />
+                      )}
+                    </span>
                   </>
                 )}
               </NavLink>
@@ -218,7 +228,7 @@ export function MobileBottomNav() {
                   >
                     <span className="relative inline-flex">
                       <Icon className="h-5 w-5 stroke-[1.8]" aria-hidden="true" />
-                      {item.href === '/inbox' && (
+                      {item.href === '/inbox' && waInPlan && (
                         <span
                           className={cn('absolute -right-1.5 -top-1 h-2 w-2 rounded-full ring-2 ring-counter', waDotClass)}
                           aria-hidden="true"
@@ -227,11 +237,12 @@ export function MobileBottomNav() {
                       {locked && (
                         <Lock
                           aria-label="Locked"
+                          data-testid={`lock-${item.href.slice(1)}`}
                           className="absolute -right-2 -top-1.5 h-3.5 w-3.5 text-ink-subtle"
                         />
                       )}
                     </span>
-                    <span className="text-xs leading-tight">{item.label}</span>
+                    <span className="text-xs leading-tight">{navLabel(item)}</span>
                   </NavLink>
                 );
               })}

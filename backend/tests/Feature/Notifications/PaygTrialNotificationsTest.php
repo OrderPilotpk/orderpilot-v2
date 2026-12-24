@@ -42,9 +42,10 @@ class PaygTrialNotificationsTest extends TestCase
     {
         parent::setUp();
         config(['commercial_billing.prepaid_enabled' => true]);
-        // Always in the future. Rows are stamped with the real clock while the tests move "now" back to a few days before this
-        // moment; a fixed date went stale (the real clock passed it) and every send/sweep test stopped finding anything due.
-        $this->ends = CarbonImmutable::now('UTC')->addDays(30)->setTime(9, 0);
+        $this->ends = CarbonImmutable::parse('2026-12-15 09:00:00', 'UTC');
+        // The scenario is fixed on this date: freeze the clock inside it so rows created by a test are never "from the future" once the real date passes it.
+        CarbonImmutable::setTestNow($this->ends->subHours(100));
+        \Carbon\Carbon::setTestNow($this->ends->subHours(100));
     }
 
     // ---- defaults and modes ------------------------------------------------------------------------------------------------
@@ -587,6 +588,9 @@ class PaygTrialNotificationsTest extends TestCase
 
     public function test_the_completeness_repair_reaches_every_event_even_with_more_than_500(): void
     {
+        // The trial end is a fixed date, so the clock is fixed too: the run below (one day on) must fall BEFORE the D-4 window, or the
+        // detector records the seed event itself and the repair count drops by its two rows (this started failing once the real date got there).
+        Carbon::setTestNow($this->ends->subDays(8));
         config(['commercial_notifications.mode' => 'on']);
         $business = $this->restaurant();
         $seed = $this->recordDraft($business, TrialNoticeDetector::D4);
@@ -607,6 +611,7 @@ class PaygTrialNotificationsTest extends TestCase
         $newest = Event::query()->orderByDesc('created_at')->first();
         $this->assertSame(2, Delivery::query()->where('event_id', $newest->id)->count(), 'the NEWEST event is repaired too');
         $this->assertSame(0, app(PaygNotificationProcessor::class)->run(CarbonImmutable::now()->addDay())['repaired_deliveries'], 'idempotent');
+        Carbon::setTestNow();
     }
 
     // ---- the API follows the current mode (review finding 3) ----------------------------------------------------------------------------------

@@ -1,0 +1,41 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "billing-page",
+      "result": "pass",
+      "detail": "Owner billing shows the current plan Basic v1 and an open renewal invoice."
+    },
+    {
+      "step": "dialog-notice",
+      "result": "pass",
+      "detail": "Pay dialog names the new plan (Pro, Rs. 15,000) and shows the changed-terms notice plus the extra acknowledgement checkbox."
+    },
+    {
+      "step": "ack-required-ui",
+      "result": "pass",
+      "detail": "Submitting without the changed-terms acknowledgement shows \"Confirm that you accept the changed plan terms.\" and sends nothing."
+    },
+    {
+      "step": "ack-required-api",
+      "result": "pass",
+      "detail": "Direct POST without terms_acknowledged is refused: HTTP 409 SUBSCRIPTION_TERMS_CHANGED."
+    },
+    {
+      "step": "accepted",
+      "result": "pass",
+      "detail": "With both checkboxes the payment is accepted and waits for verification."
+    },
+    {
+      "step": "admin-detail",
+      "result": "pass",
+      "detail": "SuperAdmin payment detail: \"Plan terms changed since last period\" badge, \"Accepted Rs. 15,000.00 per month for Pro v1\" and \"Matches the invoice\"."
+    },
+    {
+      "step": "verified",
+      "result": "pass",
+      "detail": "SuperAdmin verifies Rs. 15,000: coverage period created for the new plan."
+    }
+  ]
+}

@@ -42,6 +42,9 @@ const WhatsAppMonitoringPage = lazy(() =>
 const AiUsageLegacyRedirect = lazy(() =>
   import('../features/superadmin/pages/AiUsageLegacyRedirect').then((m) => ({ default: m.AiUsageLegacyRedirect }))
 );
+const EmailLogPage = lazy(() =>
+  import('../features/superadmin/pages/EmailLogPage').then((m) => ({ default: m.EmailLogPage }))
+);
 const AiUsageMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
 );
@@ -82,6 +85,9 @@ const MenuPage = lazy(() =>
 );
 const TableOrderingPage = lazy(() =>
   import('../features/tables/TableOrderingPage').then((m) => ({ default: m.TableOrderingPage }))
+);
+const WebsitePage = lazy(() =>
+  import('../features/website/WebsitePage').then((m) => ({ default: m.WebsitePage }))
 );
 const RestaurantAnalytics = lazy(() =>
   import('../features/analytics/RestaurantAnalytics').then((m) => ({ default: m.RestaurantAnalytics }))
@@ -375,6 +381,10 @@ export function PublicOnlyGuard({ children }: { children: React.ReactElement }) 
     if (currentUser?.is_superadmin && !isImpersonating) {
       return <Navigate to="/admin" replace />;
     }
+    // A pricing link (?plan= or ?model=) followed by someone who is already signed in goes to Billing (Change plan), never to a second sign-up.
+    if (typeof window !== 'undefined' && window.location.pathname === '/signup' && /[?&](plan|model)=/.test(window.location.search)) {
+      return <Navigate to="/billing" replace />;
+    }
     return <Navigate to="/dashboard" replace />;
   }
   return children;
@@ -490,6 +500,14 @@ export const router = createBrowserRouter([{
         element: (
           <CapabilityGuard requiredCapability="menu">
             <TableOrderingPage />
+          </CapabilityGuard>
+        ),
+      },
+      {
+        path: 'website',
+        element: (
+          <CapabilityGuard requiredCapability="menu">
+            <PremiumFeatureGuard feature="website_customization"><WebsitePage /></PremiumFeatureGuard>
           </CapabilityGuard>
         ),
       },
@@ -622,6 +640,14 @@ export const router = createBrowserRouter([{
             element: (
               <CapabilityGuard requiredCapability="menu">
                 <TableOrderingPage />
+              </CapabilityGuard>
+            ),
+          },
+          {
+            path: 'website',
+            element: (
+              <CapabilityGuard requiredCapability="menu">
+                <PremiumFeatureGuard feature="website_customization"><WebsitePage /></PremiumFeatureGuard>
               </CapabilityGuard>
             ),
           },
@@ -777,6 +803,14 @@ export const router = createBrowserRouter([{
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
             <AiUsageLegacyRedirect />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'email-log',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <EmailLogPage />
           </Suspense>
         ),
       },

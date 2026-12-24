@@ -38,7 +38,15 @@ class BusinessAccessPolicy
 
     public const REASON_LEGACY_TRIAL_EXPIRED = 'TRIAL_EXPIRED';
 
+    /** A monthly restaurant seen by a build without monthly enforcement: access stays open (rollback safety net, not a customer policy). */
+    public const REASON_MONTHLY_COMPATIBILITY = 'MONTHLY_COMPATIBILITY';
+
     public const REASON_ACTIVE = 'ACTIVE';
+
+    /** Monthly subscription states that change what the restaurant may do (spec §10.3). Login, billing and inbox stay open in both. */
+    public const REASON_SUBSCRIPTION_GRACE = 'SUBSCRIPTION_GRACE';
+
+    public const REASON_SUBSCRIPTION_INACTIVE = 'SUBSCRIPTION_INACTIVE';
 
     /** PAYG after the trial, but the restaurant's pricing cannot be read: topping up would not help, so it is not "top up". */
     public const REASON_PRICING_UNAVAILABLE = 'PRICING_UNAVAILABLE';
@@ -79,6 +87,54 @@ class BusinessAccessPolicy
         return $this->modes->isPrepaid((string) $business->id);
     }
 
+    public function isMonthly(Business $business): bool
+    {
+        return $business->exists && $this->modes->isMonthly((string) $business->id);
+    }
+
+    /** The derived subscription state of a monthly restaurant, or null (not monthly, or no subscription: the Phase 1 compatibility behaviour). */
+    public function subscriptionStatus(Business $business): ?\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatus
+    {
+        return $this->isMonthly($business) ? app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader::class)->statusFor($business) : null;
+    }
+
+    /** Premium features whose stored history stays readable (never writable) after a monthly subscription ends (spec §10.3). */
+    public const HISTORY_READ_FEATURES = ['analytics', 'knowledge_faqs'];
+
+    /**
+     * Whether an expired or cancelled monthly restaurant may still READ the stored data of a premium feature its last plan included
+     * (analytics history, knowledge sources). Writes and every AI use of that data stay refused by the entitlement.
+     */
+    public function monthlyHistoryReadable(Business $business, string $feature): bool
+    {
+        $status = $this->subscriptionStatus($business);
+        if ($status === null || ! $status->inactive() || ! in_array($feature, self::HISTORY_READ_FEATURES, true) || ! $this->isOperational($business)) {
+            return false;
+        }
+        $features = \App\Models\SubscriptionPlanVersion::query()->whereKey($status->entitledVersionId)->value('features');
+
+        return in_array($feature, (array) (is_string($features) ? json_decode($features, true) : $features), true);
+    }
+
+    /**
+     * Spec §10.3: an expired or cancelled monthly subscription stops NEW orders on every channel, including manual dashboard orders.
+     * Never true for PAYG, legacy weekly, a monthly restaurant without a subscription, or any order that was already accepted.
+     */
+    public function monthlyNewOrdersStopped(Business $business): bool
+    {
+        return $this->subscriptionStatus($business)?->inactive() === true;
+    }
+
+    /**
+     * A monthly restaurant seen by a build that does not enforce plans (the Phase 1 rollback floor): access stays open after the trial
+     * so that no customer is locked out by a rollback. It is a technical safety net, never a normal access policy: it needs an approved,
+     * active restaurant (suspension and security restrictions always win) and it grants nothing the entitlement layer denies.
+     */
+    public function monthlyCompatibilityOpen(Business $business): bool
+    {
+        return $this->isOperational($business) && $this->modes->isMonthly((string) $business->id);
+    }
+
     /** Whether the owner's dashboard, billing, wallet, orders and inbox are open. */
     public function canUseDashboard(Business $business): bool
     {
@@ -86,7 +142,7 @@ class BusinessAccessPolicy
             return false;
         }
 
-        return ! $business->isTrialExpired() || $this->isPrepaid($business);
+        return ! $business->isTrialExpired() || $this->isPrepaid($business) || $this->monthlyCompatibilityOpen($business);
     }
 
     /** Whether the public web menu and table QR ordering are open (still subject to every other storefront rule). */
@@ -96,7 +152,7 @@ class BusinessAccessPolicy
             return true;
         }
 
-        return $this->isOperational($business) && $this->isPrepaid($business);
+        return $this->isOperational($business) && ($this->isPrepaid($business) || $this->monthlyCompatibilityOpen($business));
     }
 
     /**
@@ -164,6 +220,40 @@ class BusinessAccessPolicy
         }
 
         return $this->entitlements->allows($business, $feature) ? null : self::DENIED_NOT_ENTITLED;
+    }
+
+    /**
+     * Why a paid feature is closed, as one of four distinct causes (null when it is open): `subscription_inactive` (the paid period
+     * ended), `not_in_plan` (the plan never included it), `admin_restricted` (the account is restricted or OrderPilot switched it off)
+     * or `unavailable` (not built). The dashboard words each differently; the HTTP code stays the stable one.
+     */
+    public function denialCause(Business $business, string $feature): ?string
+    {
+        if (! $this->isOperational($business)) {
+            return 'admin_restricted';
+        }
+        $e = $this->entitlements->resolve($business, $feature);
+        if ($e->allowed()) {
+            return null;
+        }
+
+        return match ($e->reasonCode) {
+            EntitlementResolver::REASON_SUBSCRIPTION_INACTIVE => 'subscription_inactive',
+            EntitlementResolver::REASON_ADMIN_DISABLED, EntitlementResolver::REASON_NOT_OPERATIONAL => 'admin_restricted',
+            EntitlementResolver::REASON_NOT_IMPLEMENTED, EntitlementResolver::REASON_UNKNOWN => 'unavailable',
+            default => 'not_in_plan',
+        };
+    }
+
+    /**
+     * The public restaurant page is closed for guests when the plan does not include it or OrderPilot switched it off. A lapsed
+     * subscription does NOT close it: the menu stays readable and new orders are paused by their own rules.
+     */
+    public function publicStorefrontClosed(Business $business): bool
+    {
+        $cause = $this->denialCause($business, 'public_storefront');
+
+        return $cause !== null && $cause !== 'subscription_inactive';
     }
 
     /** Whether this feature is a core feature of this restaurant: it is approved and active, prepaid, and the feature is on the core list. */
@@ -241,6 +331,7 @@ class BusinessAccessPolicy
     public function status(Business $business): array
     {
         $prepaid = $this->isPrepaid($business);
+        $monthly = ! $prepaid && $this->modes->isMonthly((string) $business->id);
         $operational = $this->isOperational($business);
         $expired = $business->isTrialExpired();
         $trialState = $business->trial_ends_at === null ? 'none' : ($expired ? 'expired' : 'active');
@@ -252,6 +343,7 @@ class BusinessAccessPolicy
             ($business->approval_status ?? 'approved') === 'pending' => self::REASON_PENDING,
             ($business->approval_status ?? 'approved') === 'rejected' => self::REASON_REJECTED,
             ! $business->is_active => self::REASON_SUSPENDED,
+            $monthly && $expired => self::REASON_MONTHLY_COMPATIBILITY,
             $prepaid && $expired && ! $priced => self::REASON_PRICING_UNAVAILABLE,
             $prepaid && $expired => $funded ? self::REASON_PREPAID_FUNDED : self::REASON_PREPAID_NEEDS_TOPUP,
             $expired => self::REASON_LEGACY_TRIAL_EXPIRED,
@@ -259,13 +351,21 @@ class BusinessAccessPolicy
             default => self::REASON_ACTIVE,
         };
         $dashboard = $this->canUseDashboard($business);
+        $subscription = $monthly ? $this->subscriptionStatus($business) : null;
+        if ($subscription !== null && $operational && $reason !== self::REASON_PENDING) {
+            $reason = match (true) {
+                $subscription->state === \App\Domain\CommercialBilling\Subscriptions\SubscriptionState::GRACE => self::REASON_SUBSCRIPTION_GRACE,
+                $subscription->inactive() => self::REASON_SUBSCRIPTION_INACTIVE,
+                default => $reason,
+            };
+        }
 
         return [
-            'billing_mode' => $prepaid ? 'prepaid' : 'weekly',
+            'billing_mode' => $prepaid ? 'prepaid' : ($monthly ? 'monthly' : 'weekly'),
             'trial_state' => $trialState,
             'wallet_state' => $walletState,
             'new_ai_orders_permitted' => $dashboard && $business->isAiEnabled(),
-            'paid_features_restricted' => ! $operational || ! $dashboard || ($prepaid && $expired && ! $funded),
+            'paid_features_restricted' => ! $operational || ! $dashboard || ($prepaid && $expired && ! $funded) || ($subscription?->inactive() === true),
             'reason_code' => $reason,
         ];
     }

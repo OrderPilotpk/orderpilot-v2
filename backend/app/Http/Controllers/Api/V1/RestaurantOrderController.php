@@ -56,8 +56,10 @@ class RestaurantOrderController extends Controller
             'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
         ]);
 
+        // The list carries no status history (37% of its payload, polled every few seconds): only the order drawer shows it, and it
+        // reads it from GET /orders/{id}.
         $query = RestaurantOrder::where('business_id', $business->id)
-            ->with(['customer', 'items', 'statusEvents']);
+            ->with(['customer', 'items']);
 
         if ($status && $status !== 'all') {
             if ($status === 'active' || $status === 'open') {
@@ -96,7 +98,7 @@ class RestaurantOrderController extends Controller
             $perPage = $perPage ?: 25;
             $paginator = $query->latest()->paginate($perPage);
             $this->preloadLatestConversations($business->id, collect($paginator->items()));
-            $data = collect($paginator->items())->map(fn ($order) => $this->transformOrder($order))->values()->all();
+            $data = collect($paginator->items())->map(fn ($order) => $this->transformOrder($order, withEvents: false))->values()->all();
 
             return ApiResponse::success($data, [
                 'current_page' => $paginator->currentPage(),
@@ -113,7 +115,7 @@ class RestaurantOrderController extends Controller
             $this->preloadLatestConversations($business->id, $orders);
 
             return ApiResponse::success(
-                $orders->map(fn ($order) => $this->transformOrder($order))->values()->all(),
+                $orders->map(fn ($order) => $this->transformOrder($order, withEvents: false))->values()->all(),
                 ['total' => $orders->count(), 'has_more' => false],
             );
         }
@@ -139,7 +141,7 @@ class RestaurantOrderController extends Controller
         }
 
         $this->preloadLatestConversations($business->id, $orders);
-        $data = $orders->map(fn ($order) => $this->transformOrder($order))->values()->all();
+        $data = $orders->map(fn ($order) => $this->transformOrder($order, withEvents: false))->values()->all();
 
         return ApiResponse::success($data, ['total' => $total, 'has_more' => $hasMore]);
     }
@@ -696,6 +698,8 @@ class RestaurantOrderController extends Controller
             $order = $orderService->createManualOrder($business->id, $validated, $authContext);
 
             return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])), [], 201);
+        } catch (\App\Domain\CommercialBilling\Subscriptions\SubscriptionException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
         } catch (\InvalidArgumentException $e) {
             $msg = $e->getMessage();
             $code = 'DOMAIN_VALIDATION_ERROR';
@@ -732,7 +736,7 @@ class RestaurantOrderController extends Controller
     /**
      * Transform database model to frontend Order structure.
      */
-    private function transformOrder(RestaurantOrder $order): array
+    private function transformOrder(RestaurantOrder $order, bool $withEvents = true): array
     {
         $items = $order->items->map(function ($item) {
             return [
@@ -772,7 +776,7 @@ class RestaurantOrderController extends Controller
             }
         }
 
-        $events = $order->relationLoaded('statusEvents')
+        $events = $withEvents && $order->relationLoaded('statusEvents')
             ? $order->statusEvents->map(fn ($e) => [
                 'id' => $e->id,
                 'fromStatus' => $e->from_status,
@@ -785,7 +789,7 @@ class RestaurantOrderController extends Controller
             ])->values()->all()
             : [];
 
-        return [
+        $data = [
             'id' => $order->id,
             'orderNumber' => $order->order_number,
             'customerId' => $order->customer_id,
@@ -817,11 +821,13 @@ class RestaurantOrderController extends Controller
             'cancellationReason' => $order->cancellation_reason,
             'conversationId' => $conversationId,
             'hasConversation' => $hasConversation,
-            'statusEvents' => $events,
             'createdAt' => $order->created_at ? $order->created_at->toISOString() : now()->toISOString(),
             'updatedAt' => $order->updated_at ? $order->updated_at->toISOString() : now()->toISOString(),
             'notes' => $order->notes,
             'source' => $source,
         ];
+
+        // A single order (detail, action answers) keeps its history; the list leaves the key out.
+        return $withEvents ? $data + ['statusEvents' => $events] : $data;
     }
 }

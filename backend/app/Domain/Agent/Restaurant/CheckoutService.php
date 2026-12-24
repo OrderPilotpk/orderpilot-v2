@@ -5,6 +5,7 @@ namespace App\Domain\Agent\Restaurant;
 use App\Domain\Agent\Tools\ToolContext;
 use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
+use App\Domain\CommercialBilling\Entitlements\FeatureRefusal;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\AgentConfirmationRequest;
 use App\Models\AgentTransaction;
@@ -200,6 +201,16 @@ class CheckoutService
                 $this->reopen($transaction);
 
                 return $this->closedRejection($context);
+            }
+
+            // The plan (or a platform switch) no longer includes WhatsApp AI ordering: only NEW order creation stops. The draft is kept,
+            // nothing is consumed, and the customer is told the safe message. Orders already accepted are untouched.
+            if (! $context->business->hasFeature('order_placement')) {
+                $this->reopen($transaction);
+
+                return new DraftChangeRejected('ORDER_PLACEMENT_DISABLED', 'Automated ordering is currently unavailable for this store, so nothing was placed. Tell the customer the restaurant team will help them directly.', [
+                    'reason' => FeatureRefusal::forBusiness($context->business, 'order_placement'),
+                ]);
             }
 
             // A selection that was disabled or deleted after the summary: the summary is

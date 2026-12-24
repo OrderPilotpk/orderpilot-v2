@@ -9,6 +9,8 @@ import { FinanceTransactions } from '../finance/FinanceTransactions';
 import { FinanceWalletTopUps } from '../finance/FinanceWalletTopUps';
 import { FINANCE_SECTIONS, resolveFinanceRedirect, type FinanceSection } from '../finance/financeRoutes';
 import { FinanceWhatsApp } from '../finance/FinanceWhatsApp';
+import { PlanBuilder } from '../finance/plans/PlanBuilder';
+import { SubscriptionPayments } from '../finance/subscriptions/SubscriptionPayments';
 import { PaygIncidents } from '../finance/payg/PaygIncidents';
 
 /**
@@ -32,8 +34,10 @@ export function FinancePage() {
         {section === 'restaurants' && <FinanceRestaurantsDirectory />}
         {section === 'wallets' && <FinanceWalletTopUps />}
         {section === 'transactions' && <FinanceTransactions />}
+        {section === 'subscriptions' && <SubscriptionPayments />}
         {section === 'whatsapp' && <FinanceWhatsApp />}
         {section === 'ai-costs' && <FinanceCosts />}
+        {section === 'plans' && <PlanBuilder />}
         {section === 'settings' && <FinanceSettings />}
         {section === 'incidents' && <PaygIncidents />}
       </div>

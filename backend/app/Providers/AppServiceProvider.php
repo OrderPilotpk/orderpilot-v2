@@ -31,7 +31,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(\App\Domain\CommercialBilling\Entitlements\PlanEntitlementSource::class, \App\Domain\CommercialBilling\Subscriptions\SubscriptionPlanEntitlementSource::class);
+        $this->app->singleton(\App\Domain\CommercialBilling\Subscriptions\SubscriptionPeriodWriter::class, \App\Domain\CommercialBilling\Subscriptions\DatabaseSubscriptionPeriodWriter::class);
+        // Monthly onboarding approval starts the subscription through P4a's MonthlyEnrollmentService (the seam is an interface so tests can substitute).
+        $this->app->bind(\App\Domain\CommercialBilling\Onboarding\MonthlyEnrollment::class, \App\Domain\CommercialBilling\Onboarding\ServiceMonthlyEnrollment::class);
         $this->app->bind(\App\Domain\CommercialBilling\Notifications\PaygNoticeTransport::class, \App\Domain\CommercialBilling\Notifications\MailPaygNoticeTransport::class);
+        // Monthly payments (W3): the invoice reversal seam. bindIf: the invoice workstream's own binding (if registered first) wins.
+        $this->app->singleton(\App\Domain\CommercialBilling\Subscriptions\Payments\InvoiceReversalPort::class, \App\Domain\CommercialBilling\Subscriptions\Payments\InvoiceServiceReversal::class);
+
+        // Monthly SuperAdmin controls (Phase 4): the pending billing-model transition seam. bindIf: the transitions workstream may bind its own.
+        $this->app->bindIf(\App\Domain\CommercialBilling\Subscriptions\Admin\PendingTransitionGuard::class, \App\Domain\CommercialBilling\Subscriptions\Admin\TableBackedPendingTransitionGuard::class);
 
         // Every PostgreSQL connection is opened through the guarded connector (a pass-through outside test contexts).
         $this->app->bind('db.connector.pgsql', fn () => new \App\Support\Testing\GuardedPostgresConnector);
@@ -95,6 +104,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // The e-mail log: one line for every mail the transport accepted (never the body, link or code).
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Mail\Events\MessageSent::class, \App\Models\EmailLog::recordSent(...));
+
         // Schema/destructive commands (migrate*, db:wipe, db:seed) run, in a test context or against the dedicated test database,
         // only against the connection they will REALLY use (--database or the default), and only if that is a verified
         // throw-away container or SQLite :memory: (see DisposableDatabaseGuard).
@@ -114,8 +126,14 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\RateLimiter::for('api', function (\Illuminate\Http\Request $request) {
             $token = $request->bearerToken();
 
+            // A bearer string is not checked here, so a per-token bucket alone let anyone rotate made-up tokens for unlimited
+            // budget. Tokens keep their own 600 a minute, under a ceiling per address across every token (about 30 busy
+            // dashboards behind one restaurant wifi).
             return $token
-                ? \Illuminate\Cache\RateLimiting\Limit::perMinute(600)->by('token:'.sha1($token))
+                ? [
+                    \Illuminate\Cache\RateLimiting\Limit::perMinute(600)->by('token:'.sha1($token)),
+                    \Illuminate\Cache\RateLimiting\Limit::perMinute(3000)->by('ip-tokens:'.$request->ip()),
+                ]
                 : \Illuminate\Cache\RateLimiting\Limit::perMinute(1200)->by('ip:'.$request->ip());
         });
 
@@ -127,6 +145,46 @@ class AppServiceProvider extends ServiceProvider
             return $token !== ''
                 ? \Illuminate\Cache\RateLimiting\Limit::perMinute(60)->by('table-hub-token:'.sha1($token))
                 : \Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by('table-hub-ip:'.$request->ip());
+        });
+
+        // Public storefront menu reads, delivery quotes and order submission. Customers on one mobile network (CGNAT) or one
+        // restaurant wifi share an address, and unnamed `throttle:N,1` limits share ONE counter per address, so menu browsing used
+        // up the order budget and real orders were refused. Each of these has its own counter, per restaurant AND address, so one
+        // restaurant's traffic never uses another's budget. A refusal is logged with the restaurant slug only (no personal data, no database lookup).
+        // Keyed on the slug as the restaurant lookup normalises it, so padding or case never opens a fresh bucket; every slug that
+        // can never resolve shares one bucket per address.
+        $storefrontKey = static fn (\Illuminate\Http\Request $request, string $scope): string => $scope.':'
+            .sha1(\App\Services\StorefrontTenantResolver::normalizeSlug((string) $request->route('slug')) ?? '#invalid').'|'.$request->ip();
+        $storefrontRefusal = static fn (string $scope): \Closure => static function (\Illuminate\Http\Request $request, array $headers) use ($scope) {
+            $slug = (string) \App\Services\StorefrontTenantResolver::normalizeSlug((string) $request->route('slug'));
+            \Illuminate\Support\Facades\Log::warning('storefront.rate_limited', [
+                'limiter' => $scope,
+                // The slug, not a database lookup: a flood of refused requests must not cost a query each.
+                'restaurant_slug' => $slug !== '' ? $slug : null,
+                'route' => $request->route()?->uri(),
+            ]);
+
+            throw new \Illuminate\Http\Exceptions\ThrottleRequestsException('Too Many Attempts.', null, $headers);
+        };
+        \Illuminate\Support\Facades\RateLimiter::for('storefront-menu', fn (\Illuminate\Http\Request $request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(240)
+            ->by($storefrontKey($request, 'sf-menu'))->response($storefrontRefusal('storefront-menu')));
+        \Illuminate\Support\Facades\RateLimiter::for('storefront-quote', fn (\Illuminate\Http\Request $request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(120)
+            ->by($storefrontKey($request, 'sf-quote'))->response($storefrontRefusal('storefront-quote')));
+        // Orders (table QR and web): 120 a minute per restaurant and address (was 30, shared with menu loads); a table visit that
+        // presents its session token is also held to 30 a minute of its own, so one visit cannot use up the address's budget.
+        \Illuminate\Support\Facades\RateLimiter::for('storefront-order', function (\Illuminate\Http\Request $request) use ($storefrontKey, $storefrontRefusal) {
+            $limits = [
+                \Illuminate\Cache\RateLimiting\Limit::perMinute(120)->by($storefrontKey($request, 'sf-order'))->response($storefrontRefusal('storefront-order')),
+                // Ceiling per address across all restaurants: one address can never spray orders over many restaurants or slugs.
+                \Illuminate\Cache\RateLimiting\Limit::perMinute(300)->by('sf-order-ip:'.$request->ip())->response($storefrontRefusal('storefront-order-ip')),
+            ];
+            $session = (string) $request->header('X-Table-Session-Token', '');
+            if ($session !== '') {
+                $limits[] = \Illuminate\Cache\RateLimiting\Limit::perMinute(30)
+                    ->by($storefrontKey($request, 'sf-order-session').'|'.sha1($session))->response($storefrontRefusal('storefront-order-session'));
+            }
+
+            return $limits;
         });
 
         // Payment screenshot uploads on the public storefront. Customers on one restaurant wifi share an IP address, so the main limit

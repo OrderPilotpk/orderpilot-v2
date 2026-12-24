@@ -74,6 +74,8 @@ export interface Business360PlanAccess {
   requested_plan: string | null;
   business_trial_ends_at: string | null;
   trial_expired: boolean;
+  /** Present for a monthly restaurant: the derived subscription state (docs/billing). */
+  monthly_subscription?: import('../features/superadmin/finance/subscriptions/subscriptionTypes').MonthlySubscriptionSummary;
 }
 
 export interface Business360FeatureAccess {

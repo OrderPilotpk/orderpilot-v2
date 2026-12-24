@@ -307,6 +307,8 @@ class RestaurantOrderService
                 // Create Restaurant Order
                 $order = RestaurantOrder::create([
                     'business_id' => $businessId,
+                    // The commercial model in force now, pinned for the life of the order (read under the business lock held here).
+                    'commercial_model' => app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $businessId),
                     'order_number' => $orderNumber,
                     'customer_id' => $cart->customer_id,
                     'conversation_id' => $conversationId,
@@ -445,6 +447,11 @@ class RestaurantOrderService
                 if ($existingOrder) {
                     return $existingOrder;
                 }
+            }
+
+            // A monthly subscription that is expired or cancelled takes no NEW manual orders (spec §10.3); accepted orders are untouched.
+            if (app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->monthlyNewOrdersStopped($business)) {
+                throw new \App\Domain\CommercialBilling\Subscriptions\SubscriptionException('SUBSCRIPTION_INACTIVE', 'The subscription is not active, so new orders cannot be created. Existing orders can still be completed.', 403);
             }
 
             $context = $authContext ?? OrderAuthorizationContext::unauthorized();
@@ -671,6 +678,8 @@ class RestaurantOrderService
             try {
                 $order = RestaurantOrder::create([
                     'business_id' => $businessId,
+                    // The commercial model in force now, pinned for the life of the order (read under the business lock held here).
+                    'commercial_model' => app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $businessId),
                     'order_number' => $orderNumber,
                     'idempotency_key' => $idempotencyKey,
                     'customer_id' => $customerId,

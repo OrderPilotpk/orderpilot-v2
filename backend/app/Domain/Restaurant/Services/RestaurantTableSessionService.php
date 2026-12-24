@@ -3,6 +3,9 @@
 namespace App\Domain\Restaurant\Services;
 
 use App\Models\Business;
+use App\Models\RestaurantOrder;
+use App\Models\RestaurantOrderChangeRequest;
+use App\Models\RestaurantTableServiceRequest;
 use App\Models\RestaurantTableSession;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -36,10 +39,16 @@ class RestaurantTableSessionService
         return DB::transaction(function () use ($business, $tableNumber, $customerId, $presentedToken) {
             $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
             $active = $this->findActive($business->id, $tableNumber);
-            if ($active) {
-                if (! $this->validateCredential($active, $presentedToken, $business->id, $tableNumber)) {
+            if ($active && ! $this->validateCredential($active, $presentedToken, $business->id, $tableNumber)) {
+                // A visit whose orders were all rejected or cancelled no longer holds the table: it is closed and the next party
+                // starts a new visit. A visit with any live order still blocks (the guest must resume it with its token).
+                if ($this->holdsTable($active)) {
                     throw new \RuntimeException('TABLE_SESSION_ACTIVE_REQUIRES_RESUME');
                 }
+                $this->releaseWithoutLiveOrders($active);
+                $active = null;
+            }
+            if ($active) {
 
                 $updates = ['last_activity_at' => now()];
                 if (! $active->primary_customer_id && $customerId) {
@@ -69,6 +78,33 @@ class RestaurantTableSessionService
 
             return ['session' => $session, 'token' => $token, 'created' => true];
         });
+    }
+
+    /** Whether the visit still holds its table: it has at least one order that is not cancelled (rejected orders are cancelled). */
+    public function holdsTable(RestaurantTableSession $session): bool
+    {
+        return RestaurantOrder::withoutGlobalScopes()
+            ->where('business_id', $session->business_id)
+            ->where('table_session_id', $session->id)
+            ->where('status', '!=', 'cancelled')
+            ->exists();
+    }
+
+    /** Closes a visit that has no live order (called under the business row lock) and resolves its open requests. */
+    private function releaseWithoutLiveOrders(RestaurantTableSession $session): void
+    {
+        $now = now();
+        RestaurantOrderChangeRequest::withoutGlobalScopes()
+            ->where('business_id', $session->business_id)
+            ->where('table_session_id', $session->id)
+            ->whereIn('status', ['requested', 'acknowledged'])
+            ->update(['status' => 'resolved', 'active_slot' => null, 'resolved_at' => $now, 'resolution_note' => 'The table visit ended with no live orders.']);
+        RestaurantTableServiceRequest::withoutGlobalScopes()
+            ->where('business_id', $session->business_id)
+            ->where('table_session_id', $session->id)
+            ->whereIn('status', ['requested', 'acknowledged'])
+            ->update(['status' => 'resolved', 'active_slot' => null, 'resolved_at' => $now]);
+        $session->update(['status' => 'closed', 'active_slot' => null, 'closed_at' => $now, 'last_activity_at' => $now]);
     }
 
     public function recoverToken(RestaurantTableSession $session): string

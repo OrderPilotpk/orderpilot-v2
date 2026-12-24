@@ -6,7 +6,7 @@ import type {
   TableOrderRequest,
 } from "@/lib/api"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
-import { TABLE_PROGRESS_STEPS, tableProgressReached } from "./trackingCopy"
+import { cancellationReasonLine, TABLE_PROGRESS_STEPS, tableProgressReached } from "./trackingCopy"
 
 const statusCopy: Record<string, [string, string?]> = {
   new: ["Order received", "Waiting for restaurant confirmation"],
@@ -364,6 +364,11 @@ export function CustomerTableHubPage({
                         {placed ? <span className="font-normal text-ink-muted"> · {placed}</span> : null}
                       </p>
                       {detail && <p className="mt-0.5 text-sm text-ink-muted">{detail}</p>}
+                      {order.status === "cancelled" && (
+                        <p className="mt-0.5 text-sm text-ink-muted" data-testid="order-cancellation-reason">
+                          {cancellationReasonLine(order.cancellationReason)}
+                        </p>
+                      )}
                     </div>
                     <p className="shrink-0 text-xl font-bold">{money(order.total)}</p>
                   </div>

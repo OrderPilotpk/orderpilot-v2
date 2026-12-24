@@ -1,3 +1,4 @@
+import { useWhatsAppInPlan } from '../../hooks/useFeatureLock';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, AlertCircle, RefreshCw, ArrowLeft, Settings, Store } from 'lucide-react';
@@ -10,6 +11,9 @@ import { BusinessLogoImage } from '../shared/BusinessLogoImage';
 import { HeaderDateFilter } from './HeaderDateFilter';
 import { NotificationPopover } from './NotificationPopover';
 import { NotificationsModal } from './NotificationsModal';
+import { MonthlyValidityChip } from './MonthlySubscriptionShell';
+import { useAccessStatus } from '../../hooks/useAccessStatus';
+import { isMonthlyAccess } from '../../lib/monthlyShell';
 import {
   isPrimaryMobileTabPath,
   normalizeAppPath,
@@ -26,10 +30,11 @@ export function Topbar() {
   const { sidebarCollapsed } = useUIStore();
   const { currentUser, currentWorkspace } = useWorkspaceStore();
   const { connection } = useWhatsAppConnection();
+  const { access } = useAccessStatus();
 
   const config = getVerticalConfig(currentWorkspace.vertical);
   const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
-  const pageTitle = resolvePageTitle(cleanPath, config, firstName);
+  const pageTitle = resolvePageTitle(cleanPath, config, firstName, access);
   const isPrimaryMobileTab = isPrimaryMobileTabPath(cleanPath, config.navItems, currentUser?.role);
 
   const showDateFilter =
@@ -66,6 +71,7 @@ export function Topbar() {
     navigate('/dashboard');
   };
 
+  const waInPlan = useWhatsAppInPlan();
   const renderWhatsAppBadge = () => {
     const status = connection.status;
 
@@ -173,7 +179,10 @@ export function Topbar() {
               <HeaderDateFilter />
             </div>
           )}
-          {showWhatsAppBadge && renderWhatsAppBadge()}
+          {/* A page can put its own buttons here (the Website page's Reset and Save). */}
+          <div className="hidden items-center gap-2 empty:hidden lg:flex" id="topbar-actions" />
+          {showWhatsAppBadge && waInPlan && renderWhatsAppBadge()}
+          {isMonthlyAccess(access) && <MonthlyValidityChip />}
           <button
             type="button"
             onClick={() => void handleRefreshContent()}

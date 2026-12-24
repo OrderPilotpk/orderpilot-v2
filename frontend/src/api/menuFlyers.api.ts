@@ -38,6 +38,7 @@ export const menuFlyersApi = {
 
     const headers: Record<string, string> = {
       'Accept': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
     };
 
     if (businessId) {

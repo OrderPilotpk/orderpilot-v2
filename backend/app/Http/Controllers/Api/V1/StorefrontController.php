@@ -29,6 +29,7 @@ use App\Models\RestaurantOrderItem;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\BusinessProfileService;
+use App\Services\WebsiteSettingsService;
 use App\Services\DeliveryZoneService;
 use App\Services\StorefrontDomainProvisioningService;
 use App\Services\StorefrontTenantResolver;
@@ -59,6 +60,9 @@ class StorefrontController extends Controller
     ) {
     }
 
+    /** The preset reasons of the staff "reject order" dialog (OrderAlertCenter), written for the customer. */
+    private const PUBLIC_CANCELLATION_REASONS = ['Item not available', 'Too busy right now', 'Restaurant is closed'];
+
     private const DEFAULT_TABLE_ORDERING_SETTINGS = [
         'enabled' => false,
         'tables' => [],
@@ -85,6 +89,11 @@ class StorefrontController extends Controller
         $business = $this->storefrontTenantResolver->resolve(request(), $slug);
 
         if (! $business) {
+            return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        }
+        // Phase 7: a plan without the public page (for example WhatsApp-only) has no public page. The same answer as an unknown slug,
+        // so nothing about the restaurant's plan is exposed. A lapsed subscription does not close it (the menu stays readable).
+        if (app(BusinessAccessPolicy::class)->publicStorefrontClosed($business)) {
             return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         }
 
@@ -134,7 +143,7 @@ class StorefrontController extends Controller
             'paymentInstructions' => $payments['instructions'],
             'bankDetails' => $bankDetails,
             'webOnlinePayments' => BusinessPaymentMethodService::webOnlinePaymentsEnabled($business),
-            'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
+            'tableOrderingEnabled' => $this->tableOrderingAvailability->isAvailable($business, $tableOrdering) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
             'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
             'deliveryZones' => $this->publicDeliveryZones($meta['delivery_zones'] ?? null),
             'takeawayEnabled' => array_key_exists('takeaway_enabled', $meta)
@@ -148,7 +157,9 @@ class StorefrontController extends Controller
         // is never paused by an empty wallet. The guest only ever sees "paused", never why.
         $payg = app(BusinessAccessPolicy::class);
         $tableQrOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_TABLE_QR, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_TABLE_QR));
-        $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB));
+        $tableQrOpen = $tableQrOpen && ! $payg->monthlyNewOrdersStopped($business);   // a lapsed monthly subscription pauses new table orders (open sessions can still settle)
+        $webOpen = $payg->publicChannelOpen($business, CommercialAccessPolicySettings::CHANNEL_WEB, $access->channelOpen(CommercialAccessPolicySettings::CHANNEL_WEB))
+            && $business->hasFeature('web_ordering');
         $restaurant['onlineOrdering'] = [
             'tableQr' => $tableQrOpen,
             'web' => $webOpen,
@@ -165,7 +176,7 @@ class StorefrontController extends Controller
             'categories' => $catalog['categories'],
             'products' => $catalog['products'],
             'deals' => $catalog['deals'],
-        ])->header('Cache-Control', 'public, max-age=15');
+        ] + app(WebsiteSettingsService::class)->publicPayload($business))->header('Cache-Control', 'public, max-age=15');
     }
 
     /**
@@ -703,6 +714,7 @@ class StorefrontController extends Controller
                 // Table QR orders always require an operator to explicitly confirm them.
                 $order = RestaurantOrder::create([
                     'business_id' => $business->id,
+                    'commercial_model' => app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $business->id),
                     'order_number' => $orderNumber,
                     'customer_id' => $customerId,
                     'conversation_id' => null,
@@ -831,11 +843,13 @@ class StorefrontController extends Controller
 
         $service = app(RestaurantTableSessionService::class);
         $session = $service->findActive($business->id, $validated['table_number']);
-        if (! $session) {
+        $authorized = $session && $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number']);
+        // A visit whose orders were all rejected or cancelled does not hold the table: the next party may order (the order closes it).
+        if (! $session || (! $authorized && ! $service->holdsTable($session))) {
             return ApiResponse::success(['state' => 'available', 'tableNumber' => $validated['table_number']]);
         }
 
-        if (! $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) {
+        if (! $authorized) {
             return ApiResponse::success(['state' => 'active_requires_recovery', 'tableNumber' => $validated['table_number']]);
         }
 
@@ -1010,6 +1024,10 @@ class StorefrontController extends Controller
                 if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
                     $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
                 }
+                // Plan / platform entitlement for NEW web orders only (a retry of an accepted order returned above; tracking never lands here).
+                if (! $business->hasFeature('web_ordering')) {
+                    throw new CommercialAccessPausedException(CommercialAccessPolicySettings::CHANNEL_WEB);
+                }
                 $meta = $business->metadata ?? [];
                 if ($data['fulfillment_type'] === 'delivery') {
                     $enabled = array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true;
@@ -1038,7 +1056,7 @@ class StorefrontController extends Controller
                 if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
                 $customer->save();
                 $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
-                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'commercial_model'=>app(\App\Domain\CommercialBilling\BillingModeService::class)->modelOrNull((string) $business->id),'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>$needsReceipt ? 'awaiting_receipt' : 'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
                 foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
                 app(RestaurantOrderService::class)->holdCommissionForPublicOrder($order); // only when the web channel is charged; paused when the wallet cannot cover it
                 CustomerMetricsService::recalculate($customer); return $order;
@@ -1199,16 +1217,18 @@ class StorefrontController extends Controller
         $tableOrderingAvailable = $this->tableOrderingAvailability->isAvailable($business, $tableOrdering);
         $canManageCredentials = $this->canManageTableCredentials($request);
 
-        // Generate tokens only while the effective feature is available.
+        // The configured tables are always listed, also while table ordering is off or unavailable: an owner who switches it off
+        // and on again must see (and save back) the same tables, so their printed QR codes keep working. QR credentials (token
+        // and link) are only generated while the effective feature is available.
         $tables = [];
         try {
-            foreach ($tableOrderingAvailable ? ($tableOrdering['tables'] ?? []) : [] as $tableNum) {
+            foreach ($tableOrdering['tables'] ?? [] as $tableNum) {
                 $tableStr = (string) $tableNum;
                 if (! TableIdentifier::isValid($tableStr)) {
                     return ApiResponse::error('INVALID_TABLE_CONFIGURATION', 'A saved table identifier is invalid. Update the table configuration before generating QR codes.', 422);
                 }
-                $table = ['number' => $tableStr, 'persisted' => true, 'active' => true];
-                if ($canManageCredentials) {
+                $table = ['number' => $tableStr, 'persisted' => true, 'active' => $tableOrderingAvailable];
+                if ($canManageCredentials && $tableOrderingAvailable) {
                     $tokenVersion = $this->tableTokenVersion($tableOrdering, $tableStr);
                     $tableToken = TableToken::generate($business->id, $tableStr, $tokenVersion);
                     $table['tableToken'] = $tableToken;
@@ -1222,6 +1242,9 @@ class StorefrontController extends Controller
 
         return ApiResponse::success([
             'enabled' => (bool) ($tableOrdering['enabled'] ?? false),
+            // Which layer makes table ordering unavailable (null while it is available): the UI says "not in your plan" only for
+            // FEATURE_NOT_IN_PLAN and never for OWNER_SETTING_OFF.
+            'unavailable_reason' => $this->tableOrderingAvailability->refusalCode($business, $tableOrdering),
             'tables' => $tables,
             'require_customer_name' => (bool) ($tableOrdering['require_customer_name'] ?? false),
             'require_customer_phone' => (bool) ($tableOrdering['require_customer_phone'] ?? false),
@@ -1385,6 +1408,8 @@ class StorefrontController extends Controller
             'require_customer_name' => 'nullable|boolean',
             'require_customer_phone' => 'nullable|boolean',
             'auto_confirm' => 'nullable|boolean',
+            // Removing saved tables revokes their printed QR codes, so it must be asked for explicitly (never a side effect).
+            'confirm_table_removal' => 'nullable|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -1400,8 +1425,9 @@ class StorefrontController extends Controller
             return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'Table ordering is not available for this restaurant.', 403);
         }
 
+        $removedTables = [];
         try {
-            $updated = DB::transaction(function () use ($business, $validated) {
+            $updated = DB::transaction(function () use ($business, $validated, &$removedTables) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 $existingSettings = $this->tableOrderingSettings($business);
                 if ($validated['enabled'] && ! $this->tableOrderingAvailability->isAvailable(
@@ -1427,6 +1453,12 @@ class StorefrontController extends Controller
 
                 if (count($cleanTables) !== count(array_unique($cleanTables, SORT_STRING))) {
                     throw new \InvalidArgumentException('DUPLICATE_TABLE_IDENTIFIER: Table identifiers must be unique within this business.');
+                }
+
+                // A save that drops saved tables (for example a stale page that shows no tables) must never delete them silently.
+                $removedTables = array_values(array_diff($existingTables, $cleanTables));
+                if ($removedTables !== [] && ! ($validated['confirm_table_removal'] ?? false)) {
+                    throw new \RuntimeException('TABLE_REMOVAL_NOT_CONFIRMED');
                 }
 
                 $tokenVersions = [];
@@ -1459,6 +1491,16 @@ class StorefrontController extends Controller
                 return [$business, $meta['table_ordering']];
             });
         } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'TABLE_REMOVAL_NOT_CONFIRMED') {
+                $count = count($removedTables);
+
+                return ApiResponse::error(
+                    'TABLE_REMOVAL_NOT_CONFIRMED',
+                    "This save would remove {$count} ".($count === 1 ? 'table' : 'tables').' and their printed QR codes would stop working. Confirm the removal to continue.',
+                    409,
+                    ['removed_tables' => $removedTables, 'removed_count' => $count]
+                );
+            }
             if ($e->getMessage() === 'TABLE_ORDERING_UNAVAILABLE') {
                 return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'Table ordering is not available for this restaurant.', 403);
             }
@@ -1740,6 +1782,7 @@ class StorefrontController extends Controller
             'paymentMethod' => in_array(strtolower((string) $order->payment_method), ['cod', 'cash'], true) ? 'pay_at_table' : $order->payment_method,
             'placedAt' => $order->placed_at?->toIso8601String(),
             'total' => (float) $order->total,
+            'cancellationReason' => $this->publicCancellationReason($order),
             'items' => $order->items->map(fn ($item) => [
                 'name' => $item->item_name_snapshot,
                 'quantity' => (int) $item->quantity,
@@ -1755,6 +1798,25 @@ class StorefrontController extends Controller
         return ['id' => $request->id, 'type' => $request->type, 'status' => $request->status, 'reason' => $request->reason,
             'requestedAt' => $request->requested_at?->toIso8601String(), 'acknowledgedAt' => $request->acknowledged_at?->toIso8601String(),
             'resolvedAt' => $request->resolved_at?->toIso8601String()];
+    }
+
+    /**
+     * Why the restaurant cancelled (rejected) the order, for the guest. Only the customer-safe preset reasons of the staff reject
+     * dialog are shown; a free-text reason is a staff note and is never shown (the page then says the restaurant could not accept it).
+     */
+    private function publicCancellationReason(RestaurantOrder $order): ?string
+    {
+        if ($order->status !== 'cancelled') {
+            return null;
+        }
+        $reason = trim((string) $order->cancellation_reason);
+        foreach (self::PUBLIC_CANCELLATION_REASONS as $preset) {
+            if (strcasecmp($reason, $preset) === 0) {
+                return $preset;
+            }
+        }
+
+        return null;
     }
 
     private function transformPublicTrackingOrder(RestaurantOrder $order): array
@@ -1789,6 +1851,8 @@ class StorefrontController extends Controller
             $response['deliveryAddress'] = $order->delivery_address;
             $response['area'] = $order->area;
         }
+
+        $response['cancellationReason'] = $this->publicCancellationReason($order);
 
         // Payment follow-up for the customer: why a receipt was refused, and where to pay while it is still owed.
         $response['paymentRejectionReason'] = $order->payment_status === 'rejected' && trim((string) $order->payment_rejection_reason) !== ''

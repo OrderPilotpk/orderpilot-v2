@@ -19,7 +19,8 @@ export function NotificationsModal() {
     clearAll,
   } = useNotificationStore();
   const { openOrderDetail } = useUIStore();
-  const { orders } = useOrders({ limit: 20 });
+  // Reads the shared orders list polled by the alert center (no second poll); only used to find the clicked order.
+  const { orders } = useOrders({ pollingInterval: false });
   const { resetFilter } = useDateFilterStore();
 
   const [activeTab, setActiveTab] = useState<'all' | 'unread'>('all');
@@ -35,6 +36,12 @@ export function NotificationsModal() {
 
   const handleItemClick = (item: AppNotification) => {
     markAsRead(item.id);
+
+    if (item.link) {
+      navigate(item.link);
+      setModalOpen(false);
+      return;
+    }
 
     if (item.orderId || item.orderNumber) {
       // 1. Navigate to Orders screen
@@ -64,6 +71,8 @@ export function NotificationsModal() {
 
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
+      case 'billing':
+        return <Receipt className="w-4 h-4 text-accent" />;
       case 'payment_verification':
         return <Receipt className="w-5 h-5 text-warning" />;
       case 'order_received':

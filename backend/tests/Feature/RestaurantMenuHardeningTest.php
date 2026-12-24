@@ -671,6 +671,7 @@ class RestaurantMenuHardeningTest extends TestCase
         $this->assertNotNull($reloadedBiryani);
         $this->assertEquals($raita->id, $reloadedBiryani['add_ons'][0]['addon_item_id']);
         $this->assertEquals(60.00, (float) $reloadedBiryani['add_ons'][0]['price']);
+        $this->assertNotEmpty($reloadedBiryani['created_at'], 'the dashboard sorts "Newest first" by it');
     }
 
     /** 17. UNATTACHED ADD-ON REJECTED IN CART */
@@ -863,6 +864,47 @@ class RestaurantMenuHardeningTest extends TestCase
 
         $res3->assertStatus(200);
         $this->assertEquals(1, MenuItem::where('business_id', $this->businessA->id)->where('name', 'Rasmalai')->count());
+    }
+
+    /** A key whose items were all deleted is no longer a retry: importing again creates the items (owner report, 22 Dec). */
+    public function test_reimport_after_deleting_the_imported_items_creates_them_again(): void
+    {
+        $category = MenuCategory::create(['business_id' => $this->businessA->id, 'name' => 'Desserts']);
+        $payload = ['idempotency_key' => 'menu_image_same_key', 'items' => [
+            ['name' => 'Gulab Jamun', 'price' => 150, 'category_id' => $category->id],
+            ['name' => 'Kheer', 'price' => 200, 'category_id' => $category->id],
+        ]];
+        $import = fn () => $this->withHeaders($this->authHeaders($this->businessA->id))->postJson('/api/v1/restaurant/menu/bulk-import', $payload);
+
+        $import()->assertStatus(200);
+        MenuItem::where('business_id', $this->businessA->id)->delete();
+
+        $again = $import()->assertStatus(200);
+        $this->assertCount(2, $again->json('data.items'), 'the deleted items are created again, not "skipped"');
+        $this->assertSame(2, MenuItem::where('business_id', $this->businessA->id)->count());
+
+        // A real retry right after (all items still exist) still adds nothing.
+        $this->assertCount(2, $import()->assertStatus(200)->json('data.items'));
+        $this->assertSame(2, MenuItem::where('business_id', $this->businessA->id)->count());
+    }
+
+    /** Some imported items deleted: the key is stale, the deleted ones come back and the kept ones are not doubled. */
+    public function test_reimport_after_deleting_some_imported_items_restores_only_those(): void
+    {
+        $category = MenuCategory::create(['business_id' => $this->businessA->id, 'name' => 'Desserts']);
+        $payload = ['idempotency_key' => 'menu_image_partial_key', 'items' => [
+            ['name' => 'Gulab Jamun', 'price' => 150, 'category_id' => $category->id],
+            ['name' => 'Kheer', 'price' => 200, 'category_id' => $category->id],
+        ]];
+        $import = fn () => $this->withHeaders($this->authHeaders($this->businessA->id))->postJson('/api/v1/restaurant/menu/bulk-import', $payload);
+
+        $import()->assertStatus(200);
+        MenuItem::where('business_id', $this->businessA->id)->where('name', 'Kheer')->delete();
+
+        $again = $import()->assertStatus(200);
+        $this->assertSame(['Kheer'], array_column($again->json('data.items'), 'name'));
+        $this->assertSame(1, MenuItem::where('business_id', $this->businessA->id)->where('name', 'Gulab Jamun')->count());
+        $this->assertSame(1, MenuItem::where('business_id', $this->businessA->id)->where('name', 'Kheer')->count());
     }
 
     /** 20. DATABASE-LEVEL UNIQUE CONSTRAINT ON [ITEM_ID, ADDON_ITEM_ID] */

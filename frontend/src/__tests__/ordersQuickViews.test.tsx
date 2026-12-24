@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OrdersPage } from '../features/orders/OrdersPage';
 import { useOrders } from '../hooks/useOrders';
 import type { Order } from '../types';
@@ -17,8 +18,15 @@ vi.mock('../store/dateFilter.store', () => ({ useDateFilterStore: () => ({ isDat
 vi.mock('../features/orders/OrdersKanban', () => ({ OrdersKanban: ({ quickView }: { quickView: string }) => <div data-testid="kanban-view">{quickView}</div> }));
 vi.mock('../features/orders/OrdersTable', () => ({ OrdersTable: () => <div /> }));
 vi.mock('../features/orders/QuickOrderModal', () => ({ QuickOrderModal: () => null }));
-vi.mock('../features/orders/TableRequestsPanel', () => ({ TableRequestsPanel: () => null }));
-vi.mock('../features/orders/OpenTablesPanel', () => ({ OpenTablesPanel: () => null }));
+vi.mock('../features/orders/TableRequestsPanel', () => ({
+  TableRequestsPanel: () => null,
+  tableRequestsQuery: () => ({ queryKey: ['table-service-requests'], queryFn: async () => [] }),
+  orderChangeRequestsQuery: () => ({ queryKey: ['order-change-requests'], queryFn: async () => [] }),
+}));
+vi.mock('../features/orders/OpenTablesPanel', () => ({ OpenTablesPanel: () => null, openTablesQuery: () => ({ queryKey: ['open-table-sessions'], queryFn: async () => [] }) }));
+
+// The page reads the table panels' queries (it draws the board after their first answer), so it needs a query client.
+const renderPage = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><OrdersPage /></QueryClientProvider>);
 
 describe('Orders quick views', () => {
   const mockUseOrders = vi.mocked(useOrders);
@@ -30,18 +38,24 @@ describe('Orders quick views', () => {
     mockUseOrders.mockReturnValue({ orders, isLoading: false, error: null, refetch: vi.fn() } as unknown as ReturnType<typeof useOrders>);
   });
 
-  it('has no quick view tabs: payment lanes live on the board, rarer lists sit in one View menu', () => {
-    render(<OrdersPage />);
+  it('draws the board only after the table panels above it have answered, so they cannot push it down (layout shift)', async () => {
+    renderPage();
+    expect(screen.queryByTestId('kanban-view')).toBeNull();
+    expect(await screen.findByTestId('kanban-view')).toBeTruthy();
+  });
+
+  it('has no quick view tabs: payment lanes live on the board, rarer lists sit in one View menu', async () => {
+    renderPage();
 
     expect(screen.queryByText('Quick Views')).toBeNull();
     expect(screen.queryByRole('button', { name: /awaiting receipt/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /verify payment/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Show more quick views' })).toBeNull();
-    expect(screen.getByTestId('kanban-view').textContent).toBe('all');
+    expect((await screen.findByTestId('kanban-view')).textContent).toBe('all');
   });
 
-  it('keeps filters behind one Filters button, lists Cancelled and the payment problems with counts, and says what is active', () => {
-    render(<OrdersPage />);
+  it('keeps filters behind one Filters button, lists Cancelled and the payment problems with counts, and says what is active', async () => {
+    renderPage();
 
     // Closed by default: nothing narrows the board and no filter control is on screen.
     expect(screen.queryByRole('group', { name: 'Order filters' })).toBeNull();
@@ -52,7 +66,7 @@ describe('Orders quick views', () => {
     expect(Array.from(show.options).map((option) => option.textContent)).toEqual(['Active board', 'Cancelled (1)', 'Payment rejected (0)', 'Payment failed (0)']);
 
     fireEvent.change(show, { target: { value: 'cancelled' } });
-    expect(screen.getByTestId('kanban-view').textContent).toBe('cancelled');
+    expect((await screen.findByTestId('kanban-view')).textContent).toBe('cancelled');
     // The closed panel must not hide an active filter: it is summarised in words and counted on the button.
     expect(screen.getByTestId('orders-active-filters').textContent).toContain('Cancelled');
     expect(screen.getByRole('button', { name: 'Filters (1)' })).toBeTruthy();
@@ -63,7 +77,7 @@ describe('Orders quick views', () => {
   });
 
   it('counts source and type filters together and clears them in one press', () => {
-    render(<OrdersPage />);
+    renderPage();
 
     fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'web' } });
@@ -78,7 +92,7 @@ describe('Orders quick views', () => {
   });
 
   it('passes the selected Orders date range to the canonical list query', () => {
-    render(<OrdersPage />);
+    renderPage();
 
     expect(mockUseOrders).toHaveBeenCalledWith(expect.objectContaining({
       startDate: '2026-10-01',

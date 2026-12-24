@@ -18,6 +18,10 @@ export interface GoLiveInput {
   /** Number of dishes on the menu; null while it is unknown (loading or failed). */
   menuItemCount: number | null;
   whatsappConnected: boolean;
+  /** False when the plan has no WhatsApp (the step is left out). Defaults to true. */
+  whatsappInPlan?: boolean;
+  /** False when the plan has no public page (the first-order step stops pointing at a store link). Defaults to true. */
+  storefrontInPlan?: boolean;
   /** Number of orders the restaurant has ever received; null while unknown. */
   orderCount: number | null;
   /** Number of dine-in tables; null while unknown, or when the owner cannot see them. */
@@ -40,20 +44,28 @@ export interface GoLiveSummary {
 export function buildGoLive(input: GoLiveInput): GoLiveSummary {
   const ready = input.menuItemCount !== null && input.orderCount !== null;
 
+  const whatsappInPlan = input.whatsappInPlan !== false;
+  const storefrontInPlan = input.storefrontInPlan !== false;
   const steps: GoLiveStep[] = [
     {
       id: 'menu', title: 'Add your menu', done: (input.menuItemCount ?? 0) > 0,
       detail: 'Add at least one dish with a price, so customers have something to order.', to: '/menu', cta: 'Add dishes',
     },
     {
-      id: 'whatsapp', title: 'Connect WhatsApp', done: input.whatsappConnected,
-      detail: 'Link the number your customers message. The assistant then takes orders and sends updates.', to: '/settings?tab=whatsapp', cta: 'Connect WhatsApp',
-    },
-    {
       id: 'order', title: 'Get your first order', done: (input.orderCount ?? 0) > 0,
-      detail: 'Open your store link on your phone and place a test order, or use New order. It will show up in Orders.', to: '/orders', cta: 'Open Orders',
+      detail: storefrontInPlan
+        ? 'Open your store link on your phone and place a test order, or use New order. It will show up in Orders.'
+        : 'Use New order to place a test order. It will show up in Orders.',
+      to: '/orders', cta: 'Open Orders',
     },
   ];
+
+  if (whatsappInPlan) {
+    steps.splice(1, 0, {
+      id: 'whatsapp', title: 'Connect WhatsApp', done: input.whatsappConnected,
+      detail: 'Link the number your customers message. The assistant then takes orders and sends updates.', to: '/settings?tab=whatsapp', cta: 'Connect WhatsApp',
+    });
+  }
 
   if (input.dineInEnabled && input.tableCount !== null) {
     steps.push({

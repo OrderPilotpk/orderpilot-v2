@@ -2,6 +2,7 @@ import { MessageSquare } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Card } from '../../../components/ui/card';
 import { useWorkspaceStore } from '../../../store/workspace.store';
+import { useWhatsAppConnection } from '../../../hooks/useWhatsAppConnection';
 import { effectiveUsageMode, useCurrentWhatsAppUsage, useNumberLabel, usageMode, usageModeNotice } from './BillingWhatsAppUsage';
 import { utcMonthKey } from '../api/whatsappUsageApi';
 
@@ -11,12 +12,14 @@ import { utcMonthKey } from '../api/whatsappUsageApi';
  */
 export function WhatsAppUsageSummary({ onOpen }: { onOpen: () => void }) {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
+  const { connection } = useWhatsAppConnection();
   const usage = useCurrentWhatsAppUsage(workspaceId);
   const numberLabel = useNumberLabel();
   const data = usage.data;
   const mode = data ? effectiveUsageMode(usageMode(data.evidence_coverage), data.numbers, true) : 'unavailable';
   const key = data ? utcMonthKey(data.period.start) : null;
   const month = data ? new Intl.DateTimeFormat('en-PK', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(data.period.start)) : '';
+  const onMeta = connection?.transport === 'meta_cloud' && connection?.status === 'connected';
 
   return (
     <Card className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3" data-testid="whatsapp-usage-summary" aria-label="WhatsApp message usage">
@@ -32,7 +35,7 @@ export function WhatsAppUsageSummary({ onOpen }: { onOpen: () => void }) {
         {data && (mode === 'provisional' || mode === 'incomplete' || mode === 'complete') && data.numbers.length === 0 && (
           <p className="text-sm text-ink-muted" data-testid="usage-summary-none">No WhatsApp messages delivered so far this month{mode === 'complete' ? '' : ' (not a final zero)'}.</p>
         )}
-        {data && (mode === 'provisional' || mode === 'incomplete' || mode === 'complete') && data.numbers.length > 0 && (
+        {data && (mode === 'provisional' || mode === 'incomplete' || mode === 'complete') && data.numbers.length > 0 && onMeta && (
           <ul className="space-y-0.5" data-testid="usage-summary-numbers" data-mode={mode}>
             {data.numbers.map((n) => {
               const allowance = key ? n.free_service_allowance[key] : undefined;
@@ -58,7 +61,14 @@ export function WhatsAppUsageSummary({ onOpen }: { onOpen: () => void }) {
             })}
           </ul>
         )}
-        <p className="text-sm text-ink-muted">Meta&apos;s charges for messages are separate from your OrderPilot wallet.</p>
+        {data && (mode === 'provisional' || mode === 'incomplete' || mode === 'complete') && data.numbers.length > 0 && !onMeta && (
+          <p className="text-sm text-ink-muted" data-testid="usage-summary-baileys">
+            {connection?.transport === 'baileys' && connection?.status === 'connected'
+              ? `${data.numbers.reduce((sum, n) => sum + n.delivered, 0).toLocaleString('en-PK')} messages delivered through WhatsApp Web (QR connection). Meta does not charge per message on this connection.`
+              : 'Connect your WhatsApp number to see usage details.'}
+          </p>
+        )}
+        {onMeta && <p className="text-sm text-ink-muted">Meta&apos;s charges for messages are separate from your OrderPilot wallet.</p>}
       </div>
       <Button variant="outline" size="sm" onClick={onOpen} data-testid="open-whatsapp-usage">View usage</Button>
     </Card>

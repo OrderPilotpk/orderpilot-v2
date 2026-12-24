@@ -71,8 +71,9 @@ describe('signup page: Terms and Privacy links', () => {
   it('links to the real Terms of Service and Privacy Policy pages, opening in a new tab', () => {
     render(<MemoryRouter><SignupPage /></MemoryRouter>);
 
-    const terms = screen.getByRole('link', { name: 'Terms of Service' }) as HTMLAnchorElement;
-    const privacy = screen.getByRole('link', { name: 'Privacy Policy' }) as HTMLAnchorElement;
+    // The agreement is on the last step of the sign-up (not shown yet, but in the page).
+    const terms = screen.getByRole('link', { name: 'Terms of Service', hidden: true }) as HTMLAnchorElement;
+    const privacy = screen.getByRole('link', { name: 'Privacy Policy', hidden: true }) as HTMLAnchorElement;
     expect(terms.href).toBe('https://www.orderpilot.pk/terms');
     expect(privacy.href).toBe('https://www.orderpilot.pk/privacy');
     for (const link of [terms, privacy]) {
@@ -85,7 +86,7 @@ describe('signup page: Terms and Privacy links', () => {
     const { container } = render(<MemoryRouter><SignupPage /></MemoryRouter>);
     const box = container.querySelector('#terms') as HTMLInputElement;
 
-    fireEvent.click(screen.getByRole('link', { name: 'Privacy Policy' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Privacy Policy', hidden: true }));
 
     expect(box.checked).toBe(false);
   });
@@ -299,7 +300,8 @@ describe('alerts say which table a dine-in order is for', () => {
       mount();
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
-      expect(alertData.ordersOptions.at(-1)).toMatchObject({ pollingInterval: 5000, pollInBackground: true });
+      // The one owner of the shared orders poll: every 3 s on screen, every 5 s in a background tab (no slower than before).
+      expect(alertData.ordersOptions.at(-1)).toMatchObject({ limit: 100, pollingInterval: 3000, backgroundPollingInterval: 5000, pollInBackground: true });
       expect(alertData.inboxOptions.at(-1)).toMatchObject({ polling: true, pollInBackground: true });
     });
 

@@ -227,6 +227,7 @@ function MetaPaymentCard({ numbers, freeLimit, urgency }: { numbers: WhatsAppNum
 export function BillingWhatsAppUsage() {
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace.id);
   const current = useCurrentWhatsAppUsage(workspaceId);
+  const { connection } = useWhatsAppConnection();
   const numberLabel = useNumberLabel();
   const [pinned, setPinned] = useState<UtcMonth | null>(null);
   const pinnedUsage = useQuery({
@@ -326,7 +327,7 @@ export function BillingWhatsAppUsage() {
               </div>
             </div>
 
-            {usable && allowance && (
+            {usable && allowance && connection?.transport === 'meta_cloud' && (
               <div className="space-y-2" data-testid="free-allowance">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="text-sm font-semibold text-ink">Free service messages{isCurrentMonth ? ' this month' : ` in ${label}`}</p>
@@ -358,12 +359,14 @@ export function BillingWhatsAppUsage() {
               ))}
             </div>
 
-            <p className="text-sm text-ink flex flex-wrap gap-x-1">
-              <span className="text-ink-muted">Billed by Meta:</span>
-              <strong className="tabular-nums" data-testid="billable">{usable ? n.billable.toLocaleString('en-PK') : 'Unavailable'}</strong>
-              <span className="text-ink-muted">·</span>
-              <span data-testid="estimate">{charge}</span>
-            </p>
+            {connection?.transport === 'meta_cloud' && (
+              <p className="text-sm text-ink flex flex-wrap gap-x-1">
+                <span className="text-ink-muted">Billed by Meta:</span>
+                <strong className="tabular-nums" data-testid="billable">{usable ? n.billable.toLocaleString('en-PK') : 'Unavailable'}</strong>
+                <span className="text-ink-muted">·</span>
+                <span data-testid="estimate">{charge}</span>
+              </p>
+            )}
             {usable && entryPoint > 0 && <p className="text-xs text-ink-muted" data-testid="free-entry-point">{entryPoint.toLocaleString('en-PK')} message{entryPoint === 1 ? '' : 's'} sent in a free window opened by an ad or a page button (free).</p>}
             {n.delivery_reports && isCurrentMonth && (
               <p
@@ -390,12 +393,28 @@ export function BillingWhatsAppUsage() {
         );
       })}
 
-      {data && isCurrentMonth && (
+      {data && isCurrentMonth && connection?.transport === 'meta_cloud' && connection?.status === 'connected' && (
         <MetaPaymentCard
           numbers={data.numbers}
           freeLimit={freeLimit}
           urgency={paymentUrgency(data.numbers.map((n) => (monthKey ? n.free_service_allowance[monthKey] : undefined)).filter((a): a is NonNullable<typeof a> => Boolean(a)))}
         />
+      )}
+
+      {data && isCurrentMonth && connection?.transport === 'baileys' && connection?.status === 'connected' && (
+        <Card className="p-4 sm:p-5" data-testid="baileys-connection-info">
+          <p className="text-sm text-ink-muted">
+            Your WhatsApp is linked by QR (WhatsApp Web). Meta does not charge per message on this connection, so there is no free-message allowance or Meta payment method to manage.
+          </p>
+        </Card>
+      )}
+
+      {data && isCurrentMonth && (!connection || connection.status !== 'connected') && (
+        <Card className="p-4 sm:p-5" data-testid="no-connection-info">
+          <p className="text-sm text-ink-muted">
+            To manage WhatsApp billing, connect your WhatsApp number in <strong>Settings → WhatsApp</strong>.
+          </p>
+        </Card>
       )}
 
       <details className="rounded-xl border border-line bg-paper p-4 text-xs leading-5 text-ink" data-testid="usage-disclaimer">

@@ -56,7 +56,7 @@ class EmailVerificationTest extends TestCase
         $this->assertTrue((bool) $user->email_verification_required);
         $this->assertNull($user->email_verified_at);
 
-        Mail::assertSent(VerifyEmailMail::class, function ($mail) use ($user) {
+        Mail::assertQueued(VerifyEmailMail::class, function ($mail) use ($user) {
             $this->assertEquals($user->id, $mail->user->id);
             $this->assertStringContainsString('/verify-email?id='.$user->id, $mail->verificationUrl);
             $this->assertStringContainsString('hash='.sha1($user->email), $mail->verificationUrl);
@@ -315,7 +315,7 @@ class EmailVerificationTest extends TestCase
             'If an unverified account exists for this email, a verification link has been sent.',
             $realRes->json('data.message')
         );
-        Mail::assertSent(VerifyEmailMail::class);
+        Mail::assertQueued(VerifyEmailMail::class);
 
         Mail::fake();
 
@@ -329,7 +329,7 @@ class EmailVerificationTest extends TestCase
             'If an unverified account exists for this email, a verification link has been sent.',
             $fakeRes->json('data.message')
         );
-        Mail::assertNothingSent();
+        Mail::assertNothingQueued();
     }
 
     public function test_resend_verification_email_is_rate_limited(): void
@@ -456,10 +456,11 @@ class EmailVerificationTest extends TestCase
         );
 
         // 3. Assert the correct user's verification email is dispatched
-        Mail::assertSent(VerifyEmailMail::class, function ($mail) use ($registeredUser) {
+        Mail::assertQueued(VerifyEmailMail::class, function ($mail) use ($registeredUser) {
             $this->assertEquals($registeredUser->id, $mail->user->id);
             $this->assertEquals('Owner@Restaurant.com', $mail->user->email);
             $this->assertStringContainsString('/verify-email?id='.$registeredUser->id, $mail->verificationUrl);
+            $this->assertSame('Case Sensitive Bistro', $mail->businessName);
             $this->assertStringContainsString('hash='.sha1('Owner@Restaurant.com'), $mail->verificationUrl);
 
             return true;
@@ -556,7 +557,7 @@ class EmailVerificationTest extends TestCase
 
         // Assert reset mail is sent STRICTLY to stored email Owner@Restaurant.com, never redirecting to caller casing
         $capturedCode = null;
-        Mail::assertSent(ResetPasswordMail::class, function ($mail) use (&$capturedCode) {
+        Mail::assertQueued(ResetPasswordMail::class, function ($mail) use (&$capturedCode) {
             $this->assertTrue($mail->hasTo('Owner@Restaurant.com'));
             $this->assertFalse($mail->hasTo('owner@restaurant.com'));
             $capturedCode = $mail->resetCode;
@@ -670,7 +671,7 @@ class EmailVerificationTest extends TestCase
             DB::table('password_reset_tokens')->where('email', 'RepeatReset@Example.com')->count(),
             'Exactly one reset record must exist under the stored account email.'
         );
-        Mail::assertSent(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
+        Mail::assertQueued(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
         Mail::fake();
 
         // Second request — upsert must overwrite, never insert a second row.
@@ -682,7 +683,7 @@ class EmailVerificationTest extends TestCase
             DB::table('password_reset_tokens')->where('email', 'RepeatReset@Example.com')->count(),
             'Repeated reset request must overwrite the token record, not insert a duplicate.'
         );
-        Mail::assertSent(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
+        Mail::assertQueued(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
     }
 
     /**
@@ -778,7 +779,7 @@ class EmailVerificationTest extends TestCase
 
         app(AuthService::class)->sendVerificationEmail($user);
 
-        Mail::assertSent(VerifyEmailMail::class, function ($mail) use ($user) {
+        Mail::assertQueued(VerifyEmailMail::class, function ($mail) use ($user) {
             $this->assertStringStartsWith('https://staging.orderpilot.pk/verify-email?', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
             $this->assertStringNotContainsString('127.0.0.1', $mail->verificationUrl);
@@ -808,7 +809,7 @@ class EmailVerificationTest extends TestCase
 
         app(AuthService::class)->sendVerificationEmail($user);
 
-        Mail::assertSent(VerifyEmailMail::class, function ($mail) {
+        Mail::assertQueued(VerifyEmailMail::class, function ($mail) {
             $this->assertStringStartsWith('https://staging.orderpilot.pk/verify-email?', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost:3000', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
@@ -835,7 +836,7 @@ class EmailVerificationTest extends TestCase
         app(AuthService::class)->sendVerificationEmail($user);
 
         $sentMail = null;
-        Mail::assertSent(VerifyEmailMail::class, function ($mail) use (&$sentMail) {
+        Mail::assertQueued(VerifyEmailMail::class, function ($mail) use (&$sentMail) {
             $sentMail = $mail;
 
             return true;
@@ -879,7 +880,7 @@ class EmailVerificationTest extends TestCase
 
         app(AuthService::class)->sendVerificationEmail($user);
 
-        Mail::assertSent(VerifyEmailMail::class, function ($mail) {
+        Mail::assertQueued(VerifyEmailMail::class, function ($mail) {
             $this->assertStringStartsWith('https://app.orderpilot.pk/verify-email?', $mail->verificationUrl);
             $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
 

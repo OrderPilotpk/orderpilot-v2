@@ -26,7 +26,11 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { hideCloseButton?: boolean }
->(({ className, children, hideCloseButton = false, onPointerDownOutside, onInteractOutside, ...props }, ref) => (
+>(({ className, children, hideCloseButton = false, onPointerDownOutside, onInteractOutside, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+  // Dialogs here are opened by ordinary buttons (not DialogTrigger), so Radix has no trigger to hand focus back to and it would fall to the
+  // page body. Remember who opened the dialog and give focus back to them on close, so keyboard users land where they were.
+  const opener = React.useRef<HTMLElement | null>(null);
+  return (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -35,6 +39,19 @@ const DialogContent = React.forwardRef<
         'fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto overscroll-contain rounded-xl border border-line bg-paper p-6 shadow-modal duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-2xl',
         className
       )}
+      onOpenAutoFocus={(e) => {
+        opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        onOpenAutoFocus?.(e);
+      }}
+      onCloseAutoFocus={(e) => {
+        onCloseAutoFocus?.(e);
+        const back = opener.current;
+        opener.current = null;
+        if (!e.defaultPrevented && back && back.isConnected && back !== document.body) {
+          e.preventDefault();
+          back.focus();
+        }
+      }}
       onPointerDownOutside={(e) => {
         const target = (e.detail?.originalEvent?.target || (e as any).target) as HTMLElement | null;
         if (target?.closest?.('[data-sonner-toaster], [data-sonner-toast], [data-toast]')) {
@@ -62,7 +79,8 @@ const DialogContent = React.forwardRef<
       )}
     </DialogPrimitive.Content>
   </DialogPortal>
-));
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({

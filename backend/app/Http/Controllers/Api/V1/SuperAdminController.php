@@ -1,7 +1,11 @@
 <?php
 
 namespace App\Http\Controllers\Api\V1;
+
+use App\Domain\Business\TenantRetentionService;
 use App\Support\LikeSearch;
+use App\Domain\CommercialBilling\CommercialAuditService;
+use App\Domain\CommercialBilling\Entitlements\FeatureOverridePolicy;
 
 use App\Domain\Agent\BotHealthReport;
 use App\Domain\Agent\Integration\AgentKernelRouting;
@@ -14,6 +18,11 @@ use App\Domain\Business\Services\BusinessApprovalException;
 use App\Domain\Business\Services\BusinessApprovalService;
 use App\Domain\CommercialBilling\Access\BusinessAccessPolicy;
 use App\Domain\CommercialBilling\CommercialPricingProvisioner;
+use App\Domain\CommercialBilling\Onboarding\MonthlyBusinessApprovalService;
+use App\Domain\CommercialBilling\Onboarding\OnboardingException;
+use App\Domain\CommercialBilling\Onboarding\SignupPlanConsentService;
+use App\Domain\CommercialBilling\Onboarding\SignupTermsReconsentService;
+use App\Models\BusinessCommercialModel;
 use App\Domain\CommercialBilling\Entitlements\EntitlementResolver;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
@@ -265,7 +274,18 @@ class SuperAdminController extends Controller
 
         $businesses = $query->latest()->paginate(20);
 
-        $items = collect($businesses->items())->map(function ($b) {
+        // Monthly restaurants: the list must show the monthly plan they are on (and its state), not the legacy plan field / "Business Plan".
+        $monthlySubs = \App\Models\BusinessSubscription::query()->whereIn('business_id', collect($businesses->items())->pluck('id'))->get()->keyBy('business_id');
+        $monthlyVersions = \App\Models\SubscriptionPlanVersion::query()->whereIn('id', $monthlySubs->pluck('plan_version_id'))->get()->keyBy('id');
+        $statusReader = app(\App\Domain\CommercialBilling\Subscriptions\SubscriptionStatusReader::class);
+
+        $items = collect($businesses->items())->map(function ($b) use ($monthlySubs, $monthlyVersions, $statusReader) {
+            $monthly = $monthlySubs[$b->id] ?? null;
+            $monthlyPlan = $monthly ? [
+                'name' => $monthlyVersions[$monthly->plan_version_id]->name ?? null,
+                'state' => $statusReader->statusOf($monthly)->state,
+                'scheduled_plan_pending' => $monthly->scheduled_plan_version_id !== null,
+            ] : null;
             $owner = $b->users->first();
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
@@ -286,7 +306,8 @@ class SuperAdminController extends Controller
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
                 'is_trial_expired' => $b->isTrialExpiredForDisplay(),
                 'is_trial_active' => $b->isTrialActive(),
-                'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
+                'plan' => $monthlyPlan['name'] ?? $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business').' Plan'),
+                'monthly_plan' => $monthlyPlan,
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
                     'id' => $owner->id,
@@ -477,17 +498,36 @@ class SuperAdminController extends Controller
             'business_trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
             'trial_expired' => $business->isTrialExpiredForDisplay(),
         ];
+        // A monthly restaurant: the derived subscription state (spec §8.8), never the legacy trial flags or weekly row.
+        $monthlyStatus = app(\App\Domain\CommercialBilling\Access\BusinessAccessPolicy::class)->subscriptionStatus($business);
+        if ($monthlyStatus !== null) {
+            $planAccess['monthly_subscription'] = $monthlyStatus->toArray() + ['subscription_id' => $monthlyStatus->subscriptionId, 'plan_version_id' => $monthlyStatus->entitledVersionId];
+            $planAccess['trial_expired'] = false;
+            // The plan a monthly restaurant is really on (the entitled published version), not the legacy subscription row or "No active plan".
+            $entitledVersion = \App\Models\SubscriptionPlanVersion::query()->find($monthlyStatus->entitledVersionId);
+            if ($entitledVersion !== null) {
+                $planAccess['active_subscription'] = [
+                    'id' => (string) $monthlyStatus->subscriptionId, 'plan_id' => (string) $entitledVersion->plan_id,
+                    'plan_name' => $entitledVersion->name.' (version '.$entitledVersion->version.')', 'status' => $monthlyStatus->state,
+                    'billing_cycle' => 'monthly', 'amount' => $entitledVersion->price_minor / 100, 'currency' => $entitledVersion->currency ?? 'PKR',
+                    'starts_at' => $monthlyStatus->since?->toIso8601String(), 'trial_ends_at' => $monthlyStatus->state === 'trialing' ? $monthlyStatus->coveredUntil?->toIso8601String() : null,
+                    'current_period_ends_at' => $monthlyStatus->coveredUntil?->toIso8601String(),
+                ];
+            }
+        }
 
         $computedStatus = match ($business->approval_status) {
             'pending' => 'pending',
             'rejected' => 'rejected',
             default => ! $business->is_active
                 ? 'suspended'
-                : ($business->isTrialExpiredForDisplay()
-                    ? 'trial_expired'
-                    : ($business->isTrialActive()
-                        ? 'trial_active'
-                        : 'active')),
+                : ($monthlyStatus !== null
+                    ? ['trialing' => 'trial_active', 'active' => 'active', 'grace' => 'subscription_grace', 'expired' => 'subscription_expired', 'cancelled' => 'subscription_cancelled'][$monthlyStatus->state]
+                    : ($business->isTrialExpiredForDisplay()
+                        ? 'trial_expired'
+                        : ($business->isTrialActive()
+                            ? 'trial_active'
+                            : 'active'))),
         };
 
         if ($business->approval_status === 'pending') {
@@ -740,6 +780,85 @@ class SuperAdminController extends Controller
     }
 
     /**
+     * Fresh consent: approval is refused (409 FRESH_CONSENT_REQUIRED) while the customer has not accepted the terms approval would apply.
+     * A model/package different from what the customer accepted is stored as a proposal (needs a reason, as before); terms that moved on
+     * their own (PAYG terms version, consent text) are derived. A proposal can be withdrawn explicitly (`withdraw_proposal` + reason).
+     *
+     * @param  array<string, mixed>  $selection
+     */
+    private function freshConsentGate(Request $request, Business $pending, array $selection, string $model): ?JsonResponse
+    {
+        $svc = app(SignupTermsReconsentService::class);
+        $actor = (string) $request->user()?->id;
+        $reason = trim((string) $request->input('reason', ''));
+
+        if (isset($selection['proposal']) && filter_var($request->input('withdraw_proposal'), FILTER_VALIDATE_BOOLEAN)) {
+            if (mb_strlen($reason) < 3) {
+                return ApiResponse::error('VALIDATION_ERROR', 'Give a reason for withdrawing the proposed terms.', 422, ['reason' => ['Give a reason for withdrawing the proposed terms.']]);
+            }
+            $svc->withdraw((string) $pending->id, $reason, $actor);
+            $pending = $pending->fresh();
+            $selection = $svc->selection($pending) ?? $selection;
+            $model = (string) ($selection['model'] ?? $model);
+        }
+
+        // What the request asks approval to apply (the customer's own accepted terms by default).
+        $askedVersion = $request->input('plan_version_id');
+        $askedVersion = is_string($askedVersion) && $askedVersion !== '' ? $askedVersion : null;
+        $reqVersion = $askedVersion ?? ($model === ($selection['model'] ?? null) ? ($selection['plan_version_id'] ?? null) : null);
+        // Choosing monthly without a plan version: the monthly approval reports that itself (422).
+        if ($model === BusinessCommercialModel::MODEL_MONTHLY && $reqVersion === null) {
+            // Only when the customer's own accepted model is already monthly. Otherwise the approval would fall back to a stale plan the
+            // customer accepted earlier (before they moved to PAYG), skipping their latest acceptance.
+            if (($selection['model'] ?? null) === BusinessCommercialModel::MODEL_MONTHLY) {
+                return null;
+            }
+
+            return ApiResponse::error('VALIDATION_ERROR', 'Choose the monthly plan to propose to the customer.', 422, ['plan_version_id' => ['Choose the monthly plan to propose to the customer.']]);
+        }
+        $same = fn (array $terms): bool => $model === ($terms['model'] ?? null) && ($model === BusinessCommercialModel::MODEL_PAYG || (string) $reqVersion === (string) ($terms['plan_version_id'] ?? ''));
+        $stored = is_array($selection['proposal'] ?? null) ? $selection['proposal'] : null;
+
+        if ($stored !== null && $same($stored)) {
+            return $this->freshConsentResponse($pending, 'Waiting for the customer to accept the updated terms. This restaurant cannot be approved until they do.');
+        }
+        if ($same($selection)) {
+            if ($stored !== null) {
+                return $this->freshConsentResponse($pending, 'A change to the terms is waiting for the customer to accept it. Withdraw it first to approve the terms they accepted.');
+            }
+            if ($svc->pending($pending) !== null) {
+                return $this->freshConsentResponse($pending, 'Waiting for the customer to accept the updated terms. This restaurant cannot be approved until they do.');
+            }
+
+            return null;
+        }
+
+        $reconsent = $request->has('reconsent_required') ? filter_var($request->input('reconsent_required'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) : null;
+        if (mb_strlen($reason) < 3 || $reconsent === null) {
+            return ApiResponse::error('VALIDATION_ERROR', 'The customer accepted different terms. Give a reason and say whether they must accept the new terms again.', 422, ['reason' => ['Give a reason for choosing terms the applicant did not accept.'], 'reconsent_required' => ['Say whether the owner must accept the new terms again.']]);
+        }
+        try {
+            $target = $svc->termsFor($model, $reqVersion);
+        } catch (OnboardingException $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+        if ($target === null) {
+            return ApiResponse::error('PAYG_NOT_AVAILABLE', 'Pay-as-you-go is not available right now.', 422);
+        }
+        $svc->propose((string) $pending->id, $target, $reason, $reconsent, $actor);
+        $this->consentProposalStored = true;
+
+        return $this->freshConsentResponse($pending->fresh(), 'The customer must accept the new terms before this restaurant can be approved. They were asked to review them.');
+    }
+
+    private function freshConsentResponse(Business $pending, string $message): JsonResponse
+    {
+        $view = app(SignupTermsReconsentService::class)->view($pending);
+
+        return ApiResponse::error(SignupTermsReconsentService::REQUIRED, $message, 409, ['previous' => $view['previous'], 'proposed' => $view['proposed'], 'reason' => $view['reason']]  /* objects first: the client keeps the message when the first detail is not a sentence */);
+    }
+
+    /**
      * Approve a pending business registration: the one approval instant starts the free trial (exactly 14 days for a new
      * PAYG restaurant) and its pricing, all in one transaction (BusinessApprovalService). A business that is not pending
      * is a 409 and nothing changes; a trial length other than the allowed one is a 422; a business that cannot be priced
@@ -747,7 +866,94 @@ class SuperAdminController extends Controller
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
-        Business::findOrFail($id);
+        if (! app(SignupPlanConsentService::class)->enabled()) {
+            return $this->approveBusinessUnderGate($request, $id);
+        }
+
+        // Fresh consent is validated under the same lock propose() and accept() take (the business row), inside the approval transaction:
+        // a concurrent propose/accept waits for this transaction (or we wait for it), so approval never applies terms the customer has not
+        // accepted. The gate and the approval read the locked row; nothing is read from before the lock.
+        $this->consentProposalStored = false;
+        $refused = null;
+        try {
+            return DB::transaction(function () use ($request, $id, &$refused): JsonResponse {
+                Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+
+                $response = $this->approveBusinessUnderGate($request, $id);
+                // A refused approval rolls back everything done in this request, including a proposal withdrawal. The one thing that must
+                // persist with its 409 is a new proposal (that refusal exists precisely to record it).
+                if ($response->getStatusCode() >= 400 && ! $this->consentProposalStored) {
+                    $refused = $response;
+                    throw new \RuntimeException('approval refused: rolling back');
+                }
+
+                return $response;
+            });
+        } catch (\RuntimeException $e) {
+            if ($refused !== null) {
+                // Outside the rolled-back transaction: a pricing-text change that blocked this approval is audited once per business and version.
+                $business = Business::find($id);
+                if ($business !== null) {
+                    app(SignupTermsReconsentService::class)->auditTextChange($business);
+                }
+
+                return $refused;
+            }
+            throw $e;
+        }
+    }
+
+    private bool $consentProposalStored = false;
+
+    private function approveBusinessUnderGate(Request $request, string $id): JsonResponse
+    {
+        $pending = Business::findOrFail($id);
+        $selection = null;
+        $paygMismatchReason = null;
+
+        // Monthly onboarding control ON: the SuperAdmin must confirm the commercial model. With the control OFF this block is skipped
+        // entirely and the request is handled exactly as before.
+        if (app(SignupPlanConsentService::class)->enabled()) {
+            // The customer's own selection at sign-up is the default: approval never silently replaces it.
+            $selection = is_array($pending->metadata['signup_selection'] ?? null) ? $pending->metadata['signup_selection'] : null;
+            $model = $request->input('commercial_model') ?: ($selection['model'] ?? null);
+            if ($selection !== null) {
+                $blocked = $this->freshConsentGate($request, $pending, $selection, (string) $model);
+                if ($blocked !== null) {
+                    return $blocked;
+                }
+                // A withdrawn proposal changes the stored selection.
+                $selection = is_array($pending->fresh()->metadata['signup_selection'] ?? null) ? $pending->fresh()->metadata['signup_selection'] : $selection;
+                $model = $request->input('commercial_model') ?: ($selection['model'] ?? null);
+            }
+            if (! in_array($model, [BusinessCommercialModel::MODEL_MONTHLY, BusinessCommercialModel::MODEL_PAYG], true)) {
+                return ApiResponse::error('VALIDATION_ERROR', 'Confirm the commercial model for this restaurant: monthly subscription or pay-as-you-go.', 422, ['commercial_model' => ['Choose monthly_subscription or payg.']]);
+            }
+            if ($model === BusinessCommercialModel::MODEL_MONTHLY) {
+                try {
+                    $done = app(MonthlyBusinessApprovalService::class)->approve($id, $request->only(['plan_version_id', 'reason', 'reconsent_required', 'trial_days']), (string) $request->user()?->id);
+                } catch (BusinessApprovalException $e) {
+                    return ApiResponse::error($e->errorCode, $e->getMessage(), 409);
+                } catch (OnboardingException $e) {
+                    return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+                }
+                $business = $done['business'];
+
+                return ApiResponse::success([
+                    'id' => $business->id,
+                    'name' => $business->name,
+                    'approval_status' => 'approved',
+                    'is_active' => true,
+                    'commercial_model' => BusinessCommercialModel::MODEL_MONTHLY,
+                    'trial_started_at' => $business->trial_started_at?->toIso8601String(),
+                    'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
+                    'commercial_pricing' => 'not_applicable',
+                    'subscription' => ['id' => $done['subscription']->id, 'plan_version_id' => $done['version']->id, 'plan' => $done['version']->name, 'version' => (int) $done['version']->version, 'price_minor' => (int) $done['version']->price_minor],
+                    'message' => "Registration approved for {$business->name} on the monthly {$done['version']->name} plan. ".($done['trial_kept'] ? 'Its original free trial dates were kept.' : '14-day free trial started.'),
+                ]);
+            }
+            // payg: the existing approval below, unchanged.
+        }
 
         try {
             $result = app(BusinessApprovalService::class)
@@ -757,6 +963,16 @@ class SuperAdminController extends Controller
         }
 
         $business = $result->business;
+        if ($selection !== null) {
+            // Record what approval did with the customer's selection. Terms that changed before approval were accepted by the customer
+            // first (fresh consent), so what changed is read from the consent history, not from a flag the SuperAdmin typed.
+            $accepted = collect($selection['history'] ?? [])->where('type', 'accepted')->last();
+            $changed = $accepted !== null && in_array($accepted['reason_code'] ?? null, ['model_changed', 'package_changed'], true);
+            $selection['confirmed'] = ['model' => BusinessCommercialModel::MODEL_PAYG, 'at' => now()->toIso8601String(), 'by' => (string) $request->user()?->id,
+                'changed_from_selection' => $changed, 'reconsent_required' => $accepted !== null, 'terms_changed_since_consent' => false,
+                'reason' => $changed ? ($accepted['proposal_reason'] ?? null) : null];
+            $business->forceFill(['metadata' => array_merge($business->metadata ?? [], ['signup_selection' => $selection])])->save();
+        }
         $pricingNote = $result->pricing === CommercialPricingProvisioner::APPLIED ? ' Commercial pricing was applied.' : ' Its existing commercial pricing was kept.';
         $trialNote = $result->trialKept
             ? 'Its original free trial dates were kept.'
@@ -851,6 +1067,30 @@ class SuperAdminController extends Controller
         $name = $business->name;
         $force = $request->boolean('force');
 
+        // P4d: a purge needs a recorded reason, and a business with retained financial records can never be hard-deleted by code.
+        $data = $request->validate(['reason' => 'required|string|min:10|max:500', 'dry_run' => 'sometimes|boolean', 'totp_code' => 'nullable|string|max:32']);
+        $retention = app(TenantRetentionService::class);
+        $actorId = (string) $request->user()?->id;
+        $retained = $retention->retainedRecords((string) $business->id);
+        if ($retained !== []) {
+            $retention->event((string) $business->id, (string) $name, 'purge_refused', 'refused', $actorId, $data['reason'], ['retained' => $retained]);
+
+            return ApiResponse::error(
+                'BUSINESS_PURGE_RETAINED_FINANCIAL_RECORDS',
+                "Business '{$name}' has retained financial records and cannot be hard-deleted. Close and anonymise it instead (POST /superadmin/businesses/{id}/anonymise).",
+                409,
+                ['retained_records' => $retained],
+            );
+        }
+        if ($request->boolean('dry_run')) {
+            $retention->event((string) $business->id, (string) $name, 'dry_run_purge', 'dry_run', $actorId, $data['reason'], ['retained' => []]);
+
+            return ApiResponse::success(['dry_run' => true, 'would_purge' => true, 'retained_records' => []]);
+        }
+        if ($denied = $this->destructiveStepUp($request, $data['totp_code'] ?? null, 'purge', $business, $data['reason'])) {
+            return $denied;
+        }
+
         // DB-005: money must not vanish silently. A wallet with a balance or an active hold needs an explicit force.
         $wallet = Schema::hasTable('business_wallets')
             ? BusinessWallet::withoutGlobalScopes()->where('business_id', $business->id)->first()
@@ -867,6 +1107,8 @@ class SuperAdminController extends Controller
                 ['balance_minor' => $balanceMinor, 'active_holds' => $activeHolds],
             );
         }
+
+        $orphanedHistory = Schema::hasTable('business_commercial_models') ? DB::table('business_commercial_models')->where('business_id', $business->id)->count() : 0;
 
         // Files are removed only after the database transaction has committed, so a rollback never leaves a business
         // whose rows survive but whose files are gone.
@@ -1062,6 +1304,9 @@ class SuperAdminController extends Controller
 
             // CommercialAuditService rows reference the business and are cascade-deleted with it, so the trail of a purge
             // lives in the application log (who, what was left in the wallet, forced or not).
+            // Commercial-model history is append-only (trigger) and has no foreign key: its rows outlive the purge by design. They are
+            // counted here so the orphans are accounted for in the append-only lifecycle trail instead of silently left behind.
+            $retention->event((string) $id, (string) $name, 'purge', 'completed', $actorId, $data['reason'], ['forced' => $force, 'wallet_balance_minor' => $balanceMinor, 'orphaned_model_history_rows' => $orphanedHistory]);
             Log::warning('Business purged by SuperAdmin', [
                 'business_id' => $id,
                 'business_name' => $name,
@@ -1089,6 +1334,57 @@ class SuperAdminController extends Controller
                 500,
             );
         }
+    }
+
+    /** Fresh TOTP for a destructive tenant action; a refusal is written to the append-only lifecycle trail and returned as the response. */
+    private function destructiveStepUp(Request $request, ?string $code, string $action, Business $business, string $reason): ?JsonResponse
+    {
+        $user = $request->user();
+        $error = app(\App\Services\SuperAdminTwoFactorService::class)->stepUp($user, $code);
+        if ($error === null) {
+            return null;
+        }
+        app(TenantRetentionService::class)->event((string) $business->id, (string) $business->name, $action.'_step_up_refused', 'refused', (string) $user?->id, $reason, ['error' => $error]);
+        $status = $error === 'STEP_UP_LOCKED' ? 429 : 403;
+
+        return ApiResponse::error($error, 'A fresh authenticator code is required for this destructive action (field totp_code).', $status);
+    }
+
+    /**
+     * Close and anonymise a business (P4d): deactivate, archive, remove or scrub personal and operational data, and keep the
+     * immutable financial ledger and invoice/receipt snapshots. This is the only supported way to end a tenant that has
+     * retained financial records. `dry_run` lists what would happen without changing anything.
+     */
+    public function anonymiseBusiness(Request $request, string $id): JsonResponse
+    {
+        $business = Business::withTrashed()->findOrFail($id);
+        $data = $request->validate([
+            'reason' => 'required|string|min:10|max:500',
+            'dry_run' => 'sometimes|boolean',
+            'confirm_name' => 'required_unless:dry_run,true,1|nullable|string|max:255',
+            'totp_code' => 'nullable|string|max:32',
+        ]);
+        $dryRun = $request->boolean('dry_run');
+        $retention = app(TenantRetentionService::class);
+
+        if (! $dryRun && ($denied = $this->destructiveStepUp($request, $data['totp_code'] ?? null, 'anonymise', $business, $data['reason']))) {
+            return $denied;
+        }
+
+        if (! $dryRun && ! $retention->isAnonymised($business) && trim(mb_strtolower((string) $data['confirm_name'])) !== trim(mb_strtolower((string) $business->name))) {
+            return ApiResponse::error('CONFIRMATION_MISMATCH', 'Type the exact business name to confirm.', 422);
+        }
+
+        try {
+            $result = $retention->anonymise($business, (string) $request->user()?->id, $data['reason'], $dryRun);
+        } catch (\Throwable $e) {
+            Log::error("Anonymise business error for business {$id}: ".$e->getMessage(), ['exception' => get_class($e)]);
+            $retention->event((string) $id, (string) $business->name, 'anonymise', 'failed', (string) $request->user()?->id, $data['reason'], []);
+
+            return ApiResponse::error('BUSINESS_ANONYMISE_FAILED', 'Failed to anonymise the business; nothing was changed.', 500);
+        }
+
+        return ApiResponse::success($result);
     }
 
     /**
@@ -1307,10 +1603,10 @@ class SuperAdminController extends Controller
             $dbStatus = 'down: '.$e->getMessage();
         }
 
-        // 2. Gateway service check (port 3001)
+        // 2. Gateway service check: the same address the app uses to reach the gateway (on ECS a separate service), and its real health route.
         $gatewayStatus = 'down';
         try {
-            $res = Http::timeout(2)->get('http://127.0.0.1:3001/health');
+            $res = Http::timeout(2)->get(rtrim((string) config('services.whatsapp_gateway.url'), '/').'/internal/health');
             if ($res->successful()) {
                 $gatewayStatus = 'healthy';
             }
@@ -1337,7 +1633,7 @@ class SuperAdminController extends Controller
                     'driver' => config('database.default'),
                 ],
                 'wa_gateway' => [
-                    'name' => 'Baileys WhatsApp Gateway (port 3001)',
+                    'name' => 'Baileys WhatsApp Gateway',
                     'status' => $gatewayStatus,
                 ],
                 'ai_engine' => [
@@ -1917,28 +2213,46 @@ class SuperAdminController extends Controller
             return ApiResponse::error('Business not found', 404);
         }
 
+        // Phase 2 hardening (spec §7.6): a known key, an explicit decision and a real reason, every time; each change is audited.
         $validated = $request->validate([
-            'feature_key' => 'required|string',
-            'admin_override' => 'nullable|boolean',
-            'reason' => 'nullable|string',
+            'feature_key' => 'required|string|max:100',
+            'admin_override' => 'present|nullable|boolean',
+            // Setting an override needs a real reason; clearing one (back to the default) is audited with a default reason.
+            'reason' => ($request->input('admin_override') === null ? 'nullable' : 'required').'|string|min:'.FeatureOverridePolicy::MIN_REASON_LENGTH.'|max:500',
         ]);
+        $validated['reason'] ??= 'Override cleared';
+        $key = $validated['feature_key'];
 
         $metadata = $business->metadata ?? [];
         $overrides = $metadata['feature_overrides'] ?? [];
+        $previous = $overrides[$key] ?? null;
+
+        // A stale key (stored before this check, no longer a feature) can be CLEARED but never written again.
+        if (! FeatureOverridePolicy::allowed($key) && ! ($validated['admin_override'] === null && array_key_exists($key, $overrides))) {
+            return ApiResponse::error('FEATURE_NOT_OVERRIDABLE', 'This is not a feature a restaurant override can change.', 422, ['allowed' => FeatureOverridePolicy::allowedKeys()]);
+        }
 
         if ($validated['admin_override'] === null) {
-            unset($overrides[$validated['feature_key']]);
+            unset($overrides[$key]);
+            $newValue = null;
         } else {
-            $overrides[$validated['feature_key']] = [
+            $newValue = [
                 'enabled' => (bool) $validated['admin_override'],
-                'reason' => $validated['reason'] ?? '',
+                'reason' => $validated['reason'],
                 'updated_at' => now()->toIso8601String(),
             ];
+            $overrides[$key] = $newValue;
         }
 
         $metadata['feature_overrides'] = $overrides;
         $business->metadata = $metadata;
         $business->save();
+
+        // Immutable record of who changed what, when and why (old and new values).
+        app(CommercialAuditService::class)->record(
+            (string) $business->id, 'feature_override.'.($validated['admin_override'] === null ? 'cleared' : 'set'), $business, 'superadmin',
+            (string) $request->user()?->id, $validated['reason'], $key, $previous === null ? null : (array) (is_array($previous) ? $previous : ['enabled' => (bool) $previous]), $newValue,
+        );
 
         if ($validated['feature_key'] === 'baileys_gateway' && $validated['admin_override'] === false) {
             try {

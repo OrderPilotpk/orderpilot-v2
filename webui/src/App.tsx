@@ -48,10 +48,12 @@ import {
 import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
 import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
 import { applyTheme, readThemeFromPayload } from "@/lib/theme"
+import { isPreviewMode, subscribePreview, type PreviewDraft } from "@/lib/previewMode"
 import { clearCart, loadCart, reconcileCartWithCatalog, saveCart } from "@/lib/cartStorage"
 import { loadCheckoutDraft, saveCheckoutDraft } from "@/lib/checkoutDraft"
 import { getLastTrackedOrderId, readOrderTrackingToken, saveOrderTracking } from "@/lib/trackingStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
+import { trackingHeading } from "@/features/storefront/trackingCopy"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
 import { ONLINE_ORDERING_PAUSED_FALLBACK, onlineOrderingPausedMessage } from "@/lib/onlineOrdering"
 import {
@@ -277,12 +279,14 @@ function InvalidTableQr({ temporary, onRetry, code }: { temporary: boolean; onRe
 
 function LiveOrderTrackingRoute({
   currencyLabel,
+  restaurantLogoUrl,
   restaurantName,
   restaurantPhone,
   tableNumber,
   searchParams,
 }: {
   currencyLabel: string
+  restaurantLogoUrl?: string | null
   restaurantName?: string
   restaurantPhone?: string
   tableNumber?: string | null
@@ -299,6 +303,9 @@ function LiveOrderTrackingRoute({
   const [error, setError] = useState<string | null>(
     activeOrderId ? null : "No order ID specified.",
   )
+  // Which order the person chose to open from the completion card. Keyed by order id, so another order starts on the card again.
+  const [lastOrderOpenedFor, setLastOrderOpenedFor] = useState<string | null>(null)
+  const showLastOrder = lastOrderOpenedFor !== null && lastOrderOpenedFor === activeOrderId
 
   useEffect(() => {
     let active = true
@@ -395,6 +402,31 @@ function LiveOrderTrackingRoute({
 
   const isDineIn = orderData.fulfillmentType === "dine_in"
   const displayTable = orderData.tableNumber || tableNumber
+  const fulfillmentMode = orderData.fulfillmentType as "delivery" | "pickup" | "dine_in" | undefined
+
+  if (!isDineIn && trackingStatus.status === "completed" && !showLastOrder) {
+    return (
+      <TableVisitMessage
+        actions={
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button onClick={() => setLastOrderOpenedFor(activeOrderId ?? null)} variant="outline">
+              Last order
+            </Button>
+            <Button onClick={() => navigate(withTenantQuery("/", searchParams))}>
+              Next order
+            </Button>
+          </div>
+        }
+        logoUrl={restaurantLogoUrl}
+        restaurantName={restaurantName}
+        testId="storefront-order-completed"
+        title={trackingHeading("completed", fulfillmentMode, "Order delivered")}
+      >
+        <p>Order #{orderData.orderNumber} is complete.</p>
+        <p>Thanks for ordering with us. Enjoy your meal.</p>
+      </TableVisitMessage>
+    )
+  }
 
   return (
     <CustomerOrderTrackingPage
@@ -406,7 +438,7 @@ function LiveOrderTrackingRoute({
       totalAmount={orderData.total}
       estimatedArrival={isDineIn ? "Coming to your table" : "Status updates are shown here"}
       isDineIn={isDineIn}
-      fulfillmentMode={orderData.fulfillmentType as "delivery" | "pickup" | "dine_in" | undefined}
+      fulfillmentMode={fulfillmentMode}
       isOpeningWhatsApp={false}
       items={trackingItems}
       onMobileTabChange={(tab) => {
@@ -418,6 +450,7 @@ function LiveOrderTrackingRoute({
       restaurantPhone={restaurantPhone}
       paymentMethod={orderData.paymentMethod}
       paymentStatus={orderData.paymentStatus}
+      cancellationReason={orderData.cancellationReason}
       paymentRejectionReason={orderData.paymentRejectionReason}
       paymentInstructions={orderData.paymentInstructions}
       onUploadReceipt={trackingToken ? sendReceipt : undefined}
@@ -438,6 +471,29 @@ function StoreApp() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [storeCatalog, setStoreCatalog] = useState<StorefrontCatalog | null>(null)
+  // Preview mode (the dashboard's Website tab shows this page in a frame). Read once: later navigation drops the ?preview=1.
+  const [previewActive] = useState(isPreviewMode)
+  const [previewDraft, setPreviewDraft] = useState<PreviewDraft>({})
+  // A phone has no visible scrollbars, so the framed preview shows none either.
+  useEffect(() => {
+    if (!previewActive) return
+    document.documentElement.classList.add("preview-frame")
+    return () => document.documentElement.classList.remove("preview-frame")
+  }, [previewActive])
+  useEffect(() => {
+    if (!previewActive) return
+    return subscribePreview((draft) => setPreviewDraft((current) => ({ ...current, ...draft })))
+  }, [previewActive])
+  // In preview nothing may reach the restaurant or a customer's phone: WhatsApp and phone links do nothing.
+  useEffect(() => {
+    if (!previewActive) return
+    const block = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a") : null
+      if (link && /^(https?:\/\/(wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)|whatsapp:|tel:)/i.test(link.getAttribute("href") ?? "")) event.preventDefault()
+    }
+    document.addEventListener("click", block, true)
+    return () => document.removeEventListener("click", block, true)
+  }, [previewActive])
   const [tenantState, setTenantState] = useState<TenantState>("loading")
   // Set when the server says this restaurant's free trial has ended (from the menu, a table QR, an order or a visit).
   const [trialExpired, setTrialExpired] = useState<TrialExpiredInfo | null>(null)
@@ -545,8 +601,8 @@ function StoreApp() {
 
   // The restaurant's own look (accent, font, corners). Until the server sends a theme every store uses OrderPilot's default.
   useEffect(() => {
-    applyTheme(readThemeFromPayload(storeCatalog))
-  }, [storeCatalog])
+    applyTheme(previewDraft.theme ?? readThemeFromPayload(storeCatalog))
+  }, [storeCatalog, previewDraft.theme])
 
   // The browser tab icon is the restaurant's own logo (different for every restaurant). A restaurant without an
   // uploaded logo gets no icon at all, never a default one.
@@ -953,6 +1009,10 @@ function StoreApp() {
     paymentMethod?: string
     notes?: string
   }) {
+    if (previewActive) {
+      setOrderError("Orders are switched off in the preview.")
+      return
+    }
     if (isDineInMode && (!tableNumber || (!isSessionOrdering && !tableToken))) return
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
     if (cartReviewRequired) return
@@ -1214,6 +1274,8 @@ function StoreApp() {
               )}
               <CustomerMenuPage
                 activeMobileTab="menu"
+                announcement={previewDraft.announcement !== undefined ? previewDraft.announcement : (storeCatalog?.announcement ?? null)}
+                banners={previewDraft.banners ?? storeCatalog?.banners}
                 cartItems={cartItems}
                 categories={storeCatalog?.categories ?? []}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
@@ -1419,6 +1481,7 @@ function StoreApp() {
             <LiveOrderTrackingRoute
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
               restaurantName={storeCatalog?.restaurant.name}
               restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}
@@ -1432,6 +1495,7 @@ function StoreApp() {
             <LiveOrderTrackingRoute
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               isDineInMode={isDineInMode}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl}
               restaurantName={storeCatalog?.restaurant.name}
               restaurantPhone={storeCatalog?.restaurant.phone}
               searchParams={searchParams}

@@ -15,10 +15,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ConfiguresCommercialPricingTemplate;
+use Tests\Support\SuperAdminStepUp;
 use Tests\TestCase;
 
 class SuperAdminTest extends TestCase
 {
+    use SuperAdminStepUp;
     use ConfiguresCommercialPricingTemplate;
     use RefreshDatabase;
 
@@ -59,6 +61,15 @@ class SuperAdminTest extends TestCase
 
         $healthRes->assertStatus(200)
             ->assertJsonPath('data.services.backend_api.status', 'healthy');
+    }
+
+    public function test_system_health_asks_the_configured_gateway_on_its_real_health_route(): void
+    {
+        config(['services.whatsapp_gateway.url' => 'http://whatsapp-gateway-staging.orderpilot.internal:3001']);
+        \Illuminate\Support\Facades\Http::fake(['whatsapp-gateway-staging.orderpilot.internal:3001/internal/health' => \Illuminate\Support\Facades\Http::response(['status' => 'healthy'])]);
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $this->actingAs($admin)->getJson('/api/v1/superadmin/system-health')->assertOk()->assertJsonPath('data.services.wa_gateway.status', 'healthy');
     }
 
     public function test_superadmin_can_toggle_business_status_and_ai(): void
@@ -305,6 +316,7 @@ class SuperAdminTest extends TestCase
     public function test_superadmin_can_archive_restore_and_purge_business(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
+        $this->withTwoFactor($admin);
         $business = Business::create([
             'name' => 'Archive Target Store',
             'slug' => 'archive-target-store',
@@ -347,7 +359,7 @@ class SuperAdminTest extends TestCase
         $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}");
 
         $purgeRes = $this->actingAs($admin)
-            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['totp_code' => $this->freshCode($admin), "reason" => "test purge reason"]);
 
         $purgeRes->assertStatus(200);
 
@@ -408,6 +420,7 @@ class SuperAdminTest extends TestCase
     public function test_superadmin_purging_business_permanently_removes_all_data_records_and_users(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
+        $this->withTwoFactor($admin);
         $owner = User::factory()->create([
             'email' => 'unique_owner_to_purge@orderpilot.pk',
             'is_superadmin' => false,
@@ -452,7 +465,7 @@ class SuperAdminTest extends TestCase
 
         // Purge business
         $response = $this->actingAs($admin)
-            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['totp_code' => $this->freshCode($admin), "reason" => "test purge reason"]);
 
         $response->assertStatus(200);
 
@@ -470,6 +483,7 @@ class SuperAdminTest extends TestCase
     public function test_superadmin_can_purge_business_with_complex_child_tables(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
+        $this->withTwoFactor($admin);
         $business = Business::create([
             'name' => 'Complex Purge Store',
             'slug' => 'complex-purge-store',
@@ -510,7 +524,7 @@ class SuperAdminTest extends TestCase
         ]);
 
         $response = $this->actingAs($admin)
-            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge", ['totp_code' => $this->freshCode($admin), "reason" => "test purge reason"]);
 
         $response->assertStatus(200);
 

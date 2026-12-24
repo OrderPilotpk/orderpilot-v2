@@ -116,7 +116,7 @@ export interface Workspace {
   /** Phase 6: the canonical entitlement of each feature, exactly as Laravel enforces it (display only). */
   entitlements?: Record<string, FeatureEntitlement>;
   /** Phase 6: 'payg' (prepaid) or 'legacy_weekly'. */
-  billingModel?: 'payg' | 'legacy_weekly' | null;
+  billingModel?: 'payg' | 'legacy_weekly' | 'monthly_subscription' | null;
   /** Phase 7/8: the commercial access dimension (healthy / grace / paused) as Laravel enforces it; display only. Null when not reported. */
   commercialAccess?: WorkspaceCommercialAccess | null;
 }
@@ -265,6 +265,7 @@ export interface MenuItem {
   imageUrl?: string | null;
   isAvailable: boolean;
   is_addon?: boolean;
+  created_at?: string;
   updated_at?: string;
   aiDetails?: MenuItemAIDetails;
   addOns?: MenuItemAddOn[];
@@ -778,7 +779,7 @@ export type AgencyInquiry = Inquiry;
  * Always read it through the business it belongs to; never assume a funded or weekly state when it is missing.
  */
 export interface AccessStatus {
-  billing_mode: 'prepaid' | 'weekly';
+  billing_mode: 'prepaid' | 'weekly' | 'monthly';
   trial_state: 'none' | 'active' | 'expired';
   wallet_state: 'not_applicable' | 'sufficient' | 'insufficient';
   new_ai_orders_permitted: boolean;

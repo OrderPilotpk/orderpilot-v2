@@ -18,6 +18,10 @@ on:
       - develop
       - 'deployment/*'
       - feat/ai-bedrock-managed-runtime
+      # Stacked monthly-billing PRs (each phase targets the previous phase branch) get the same required checks.
+      - 'feat/monthly-billing-phase-*'
+      # PR #251 (billing simplification) is stacked on PR #249 and targets its branch; it gets the same required checks.
+      - fix/monthly-staging-feedback-1
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
@@ -61,6 +65,75 @@ jobs:
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
         run: php artisan test
+
+  # MANDATORY gate for money: the financial integration tests run on a real PostgreSQL 16 (SQLite ignores row locks, so it cannot
+  # prove them). A pull request must not merge while this job is red. Making it a REQUIRED status check is a repository setting
+  # (Settings > Branches > branch protection > "Backend PostgreSQL financial integration"); the workflow cannot set it by itself.
+  backend-postgres-financial:
+    name: Backend PostgreSQL financial integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The repository's disposable-database guard refuses any other target: port 55000-55999 plus a token that the database carries as a marker.
+      DISPOSABLE_PG_TOKEN: ci0123456789abcdef0123456789abcd
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: orderpilot_concurrency_test
+          POSTGRES_USER: orderpilot_test
+          POSTGRES_PASSWORD: orderpilot_ci_only
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U orderpilot_test -d orderpilot_concurrency_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_pgsql, pdo_sqlite, mbstring, intl, bcmath, redis
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Point the pgsql.testing environment at the job database
+        run: |
+          cat > .env.pgsql.testing <<'EOF'
+          APP_ENV=pgsql.testing
+          APP_KEY=base64:7iKmomQh9bjBsmWgN81aqH4Th4OZHLcoNrbWAogZ0tc=
+          DB_CONNECTION=pgsql
+          DB_HOST=127.0.0.1
+          DB_PORT=55432
+          DB_DATABASE=orderpilot_concurrency_test
+          DB_USERNAME=orderpilot_test
+          DB_PASSWORD=orderpilot_ci_only
+          CACHE_STORE=array
+          QUEUE_CONNECTION=sync
+          SESSION_DRIVER=array
+          MAIL_MAILER=array
+          EOF
+
+      - name: Mark the job database as the disposable test database
+        run: |
+          PGPASSWORD=orderpilot_ci_only psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U orderpilot_test -d orderpilot_concurrency_test             -c "CREATE EXTENSION IF NOT EXISTS vector"             -c "COMMENT ON DATABASE orderpilot_concurrency_test IS 'orderpilot-disposable-test-db:${DISPOSABLE_PG_TOKEN}'"
+
+      - name: Run every migration on PostgreSQL
+        run: php artisan migrate --force --env=pgsql.testing
+
+      - name: Commercial model foundation, billing migrations rollback and financial cycle
+        run: php vendor/bin/phpunit -c phpunit.pgsql.xml --filter 'PostgresMonthlyPhase1Test|PostgresMonthlyPhase2PlansTest|PostgresMonthlyAiDailyRunLimitTest|PostgresMonthlyLifecycleRaceTest|PostgresMonthlyInvoiceIssuanceTest|PostgresMonthlyPaymentRaceTest|PostgresMonthlyTenantLifecycleTest|PostgresMonthlyAuthMeCostTest|PostgresMonthlyLockOrderTest|PostgresMonthlyReversalRaceTest|PostgresMonthlyAdminControlsRaceTest|PostgresMonthlyUpgradeRequestRaceTest|PostgresMonthlyApprovalAtomicityTest|PostgresMonthlyTransitionRaceTest|PostgresBillingMigrationRollbackTest|PostgresFinancialCycleTest|PostgresPaygNotificationConcurrencyTest|PostgresWalletConcurrencyTest|PostgresCommercialBillingConcurrencyTest|PostgresCommercialAccountingConcurrencyTest|PostgresOrderConcurrencyTest|PostgresLaunchOrderIdempotencyTest|PostgresCommissionConcurrencyTest|AgentOrderingPostgresConcurrencyTest'
 
   frontend-ci:
     name: Frontend React Validation

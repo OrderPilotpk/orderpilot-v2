@@ -92,6 +92,15 @@ export const authApi = {
     business_name?: string;
     business_type?: string;
     requested_plan?: string;
+    /** Monthly onboarding only (the sign-up page sends these only while the backend reports the control on). */
+    plan_slug?: string;
+    plan_version?: number;
+    price_minor?: number;
+    pricing_consent?: boolean;
+    pricing_terms_version?: string;
+    /** Pay-as-you-go choice: commercial_model 'payg' with the terms fingerprint the applicant was shown. */
+    commercial_model?: 'payg';
+    payg_terms_version?: string;
     city?: string;
     area?: string;
     cuisine?: string;
@@ -285,10 +294,30 @@ export const authApi = {
     return res.data;
   },
 
+  /** Optional e-mails (today: the getting-started emails). true = the person receives them. */
+  getEmailPreferences: async (): Promise<{ onboarding: boolean }> => {
+    const res = await apiClient<any>('/auth/me/email-preferences');
+    return { onboarding: Boolean(res.data?.onboarding) };
+  },
+
+  setEmailPreferences: async (prefs: { onboarding: boolean }): Promise<{ onboarding: boolean }> => {
+    const res = await apiClient<any>('/auth/me/email-preferences', { method: 'PUT', body: JSON.stringify(prefs) });
+    return { onboarding: Boolean(res.data?.onboarding) };
+  },
+
   verifyEmail: async (id: string, hash: string, expires: string, signature: string) => {
     const res = await apiClient<{ data: { verified: boolean; message: string } }>(
       `/auth/email/verify/${id}/${hash}?expires=${encodeURIComponent(expires)}&signature=${encodeURIComponent(signature)}`,
       { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  /** Sign-up step check: whether the email or WhatsApp number is already registered (same rules as the sign-up). */
+  checkSignupAvailability: async (fields: { email?: string; phone?: string }) => {
+    const res = await apiClient<{ data: { email?: { available: boolean; message?: string }; phone?: { available: boolean; message?: string } } }>(
+      '/auth/signup/availability',
+      { method: 'POST', body: JSON.stringify(fields) },
     );
     return res.data;
   },

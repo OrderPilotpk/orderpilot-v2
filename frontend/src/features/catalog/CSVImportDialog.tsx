@@ -1,5 +1,5 @@
 import { useState, useRef, ChangeEvent, useMemo } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXlsx, readSpreadsheet } from './readSpreadsheet';
 import { useCatalog } from '../../hooks/useCatalog';
 import {
   Dialog,
@@ -220,8 +220,9 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
     document.body.removeChild(link);
   };
 
-  const parseFileContent = (data: ArrayBuffer): ParsedCSVRow[] => {
-    const workbook = XLSX.read(data, { type: 'array' });
+  const parseFileContent = async (data: ArrayBuffer): Promise<ParsedCSVRow[]> => {
+    const XLSX = await loadXlsx();
+    const workbook = await readSpreadsheet(data);
     if (!workbook.SheetNames || workbook.SheetNames.length === 0) return [];
 
     const rows: ParsedCSVRow[] = [];
@@ -336,10 +337,10 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
     setParseError(null);
 
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const buffer = e.target?.result as ArrayBuffer;
-        const rows = parseFileContent(buffer);
+        const rows = await parseFileContent(buffer);
         if (rows.length === 0) {
           setParseError('No valid menu items found in the file. Please check column headers (Name, Category, Price).');
           setParsedRows([]);

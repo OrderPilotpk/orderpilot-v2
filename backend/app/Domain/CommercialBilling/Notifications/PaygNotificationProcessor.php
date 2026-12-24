@@ -3,7 +3,7 @@
 namespace App\Domain\CommercialBilling\Notifications;
 
 use App\Models\Business;
-use App\Models\BusinessBillingMode;
+use App\Domain\CommercialBilling\CommercialModelScope;
 use App\Models\CommercialNotificationEvent;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -26,6 +26,7 @@ final class PaygNotificationProcessor
         private readonly AccessNoticeDetector $access,
         private readonly MetaAllowanceNoticeDetector $meta,
         private readonly ConnectionNoticeDetector $connection,
+        private readonly OnboardingNoticeDetector $onboarding,
     ) {}
 
     /** @return array<string, mixed> */
@@ -33,15 +34,14 @@ final class PaygNotificationProcessor
     {
         $now ??= CarbonImmutable::now();
         $mode = NotificationMode::current();
-        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0, 'access_events' => 0, 'meta_events' => 0, 'connection_events' => 0];
+        $stats = ['mode' => $mode, 'businesses' => 0, 'events' => 0, 'failed_businesses' => 0, 'repaired_deliveries' => 0, 'corrupt_events' => 0, 'leases_recovered' => 0, 'dispatched' => 0, 'wallet_events' => 0, 'ledger_order_unresolved' => 0, 'access_events' => 0, 'meta_events' => 0, 'connection_events' => 0, 'onboarding_events' => 0];
         if ($mode === 'off') {
             return $stats;
         }
 
         $cfg = (array) config('commercial_notifications.trial');
-        Business::withoutGlobalScopes()->whereNotNull('trial_ends_at')
-            ->whereBetween('trial_ends_at', [$now->subHours((int) $cfg['ended_relevant_hours']), $now->addHours((int) $cfg['d4_hours'])])
-            ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'businesses.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
+        CommercialModelScope::wherePayg(Business::withoutGlobalScopes()->whereNotNull('trial_ends_at')
+            ->whereBetween('trial_ends_at', [$now->subHours((int) $cfg['ended_relevant_hours']), $now->addHours((int) $cfg['d4_hours'])]), 'businesses.id')
             ->chunkById(100, function ($businesses) use (&$stats, $now): void {
                 foreach ($businesses as $business) {
                     $stats['businesses']++;
@@ -58,8 +58,7 @@ final class PaygNotificationProcessor
 
         // T34 wallet notices (read-only detection of the ledger; a failure for one restaurant never reaches money, orders or the AI).
         if (WalletNoticeDetector::enabled()) {
-            Business::withoutGlobalScopes()->where('approval_status', 'approved')->where('is_active', true)
-                ->whereExists(fn ($q) => $q->select(DB::raw(1))->from('business_billing_modes as m')->whereColumn('m.business_id', 'businesses.id')->where('m.mode', BusinessBillingMode::MODE_PREPAID))
+            CommercialModelScope::wherePayg(Business::withoutGlobalScopes()->where('approval_status', 'approved')->where('is_active', true), 'businesses.id')
                 ->chunkById(100, function ($businesses) use (&$stats, $now): void {
                     foreach ($businesses as $business) {
                         try {
@@ -122,6 +121,20 @@ final class PaygNotificationProcessor
             } catch (Throwable $e) {
                 $stats['failed_businesses']++;
                 Log::error('WhatsApp connection notification detection failed.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
+            }
+        }
+
+        // Onboarding e-mails (optional kinds): one event per approval and kind, read-only.
+        if (OnboardingNoticeDetector::enabled()) {
+            try {
+                foreach ($this->onboarding->detect($now) as $draft) {
+                    if ($this->recorder->record($draft) !== null) {
+                        $stats['onboarding_events']++;
+                    }
+                }
+            } catch (Throwable $e) {
+                $stats['failed_businesses']++;
+                Log::error('Onboarding notification detection failed.', ['error' => mb_substr($e->getMessage(), 0, 200)]);
             }
         }
 

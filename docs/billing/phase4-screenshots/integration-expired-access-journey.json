@@ -1,0 +1,91 @@
+{
+  "backend": "real Laravel (php artisan serve) + disposable SQLite, no route interception, no fake clock",
+  "branch": "test/monthly-phase-4-integrated-journeys",
+  "steps": [
+    {
+      "step": "login-banner",
+      "result": "pass",
+      "detail": "Owner signs in; the shell banner says the plan has ended and new orders and the AI assistant are stopped, with an Open billing link (no legacy SaaS banner)."
+    },
+    {
+      "step": "billing",
+      "result": "pass",
+      "detail": "Billing opens: state Expired, copy \"New orders and the AI assistant are stopped...\", the reactivation invoice is open and Pay is enabled."
+    },
+    {
+      "step": "inbox",
+      "result": "pass",
+      "detail": "Inbox route opens for the expired restaurant (no redirect, no lock)."
+    },
+    {
+      "step": "existing-orders",
+      "result": "pass",
+      "detail": "The order accepted while the subscription was paid is still listed."
+    },
+    {
+      "step": "orders-api",
+      "result": "pass",
+      "detail": "GET orders is 200 for the expired restaurant."
+    },
+    {
+      "step": "manual-order-ui",
+      "result": "pass",
+      "detail": "Place order is refused with the toast \"The subscription is not active, so new orders cannot be created. Existing orders can still be completed.\""
+    },
+    {
+      "step": "manual-order-api",
+      "result": "pass",
+      "detail": "POST dashboard order -> HTTP 422 VALIDATION_ERROR"
+    },
+    {
+      "step": "table-qr",
+      "result": "pass",
+      "detail": "Table & QR page is locked (data-reason=SUBSCRIPTION_INACTIVE); API unavailable_reason=SUBSCRIPTION_INACTIVE."
+    },
+    {
+      "step": "public-menu-api",
+      "result": "pass",
+      "detail": "Public menu answers 200 with 2 products; onlineOrdering = {\"tableQr\":false,\"web\":false,\"pausedMessage\":\"This restaurant is not taking online orders right now. Please contact the restaurant directly.\"}."
+    },
+    {
+      "step": "web-order-api",
+      "result": "pass",
+      "detail": "POST web-orders -> HTTP 422 RESTAURANT_CLOSED: This restaurant is currently closed."
+    },
+    {
+      "step": "storefront-ui",
+      "result": "pass",
+      "detail": "Storefront shows the menu (Chicken Karahi) and the paused message \"This restaurant is not taking online orders right now.\""
+    },
+    {
+      "step": "ai-off",
+      "result": "pass",
+      "detail": "Settings shows no \"AI Active & Running\" badge; billing summary ai = null."
+    },
+    {
+      "step": "owner-pays",
+      "result": "pass",
+      "detail": "Owner submits the reactivation payment with proof while expired."
+    },
+    {
+      "step": "admin-verifies",
+      "result": "pass",
+      "detail": "SuperAdmin verifies Rs. 15,000: a new coverage period is created."
+    },
+    {
+      "step": "reactivated",
+      "result": "pass",
+      "detail": "After verification: state Active, banner gone, the dashboard manual order succeeds (\"Walk In\" listed)."
+    },
+    {
+      "step": "table-qr-after",
+      "result": "pass",
+      "detail": "Table QR settings after reactivation: unavailable_reason=OWNER_SETTING_OFF."
+    },
+    {
+      "step": "web-after",
+      "result": "pass",
+      "detail": "Public menu onlineOrdering after reactivation = {\"tableQr\":true,\"web\":true,\"pausedMessage\":null}."
+    }
+  ]
+}

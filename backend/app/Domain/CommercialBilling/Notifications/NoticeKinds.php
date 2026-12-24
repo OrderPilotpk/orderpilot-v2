@@ -18,6 +18,7 @@ final class NoticeKinds
             in_array($kind, AccessNoticeDetector::KINDS, true) => AccessNoticeDetector::enabled(),
             in_array($kind, MetaAllowanceNoticeDetector::KINDS, true) => MetaAllowanceNoticeDetector::enabled(),
             in_array($kind, ConnectionNoticeDetector::KINDS, true) => ConnectionNoticeDetector::enabled(),
+            in_array($kind, OnboardingNoticeDetector::KINDS, true) => OnboardingNoticeDetector::enabled(),
             default => true,
         };
     }
@@ -30,6 +31,7 @@ final class NoticeKinds
             AccessNoticeDetector::enabled() ? [] : AccessNoticeDetector::KINDS,
             MetaAllowanceNoticeDetector::enabled() ? [] : MetaAllowanceNoticeDetector::KINDS,
             ConnectionNoticeDetector::enabled() ? [] : ConnectionNoticeDetector::KINDS,
+            OnboardingNoticeDetector::enabled() ? [] : OnboardingNoticeDetector::KINDS,
         ));
     }
 }

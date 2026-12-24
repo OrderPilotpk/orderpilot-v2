@@ -102,7 +102,26 @@ describe('the menu header', () => {
     fireEvent.keyDown(more, { key: 'Enter' });
     const list = await screen.findByTestId('menu-more-list');
     const labels = within(list).getAllByRole('menuitem').map((el) => el.textContent?.trim());
-    expect(labels).toEqual(['Categories', 'Add-ons', 'Import from CSV', 'Upload a menu flyer']);
+    expect(labels).toEqual(['Categories', 'Add-ons', 'Import from photos', 'Import from CSV', 'Upload a menu flyer']);
+  });
+
+  it('offers to remove categories that hold no item, and removes exactly those', async () => {
+    const bulkDeleteCategories = vi.fn().mockResolvedValue(undefined);
+    mockCatalog({ categories: [...CATEGORIES, { id: 'c9', name: 'Pizza', itemCount: 0, sortOrder: 3 }, { id: 'c8', name: 'Rolls', itemCount: 0, sortOrder: 4 }], bulkDeleteCategories });
+    renderPage();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'More menu tools' }), { key: 'Enter' });
+    const entry = await screen.findByTestId('menu-remove-empty-categories');
+    expect(entry.textContent).toContain('Remove 2 empty categories');
+    fireEvent.click(entry);
+    await waitFor(() => expect(bulkDeleteCategories).toHaveBeenCalledWith(['c9', 'c8']));
+  });
+
+  it('does not offer it when every category has items', async () => {
+    mockCatalog({ bulkDeleteCategories: vi.fn() });
+    renderPage();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'More menu tools' }), { key: 'Enter' });
+    await screen.findByTestId('menu-more-list');
+    expect(screen.queryByTestId('menu-remove-empty-categories')).toBeNull();
   });
 
   it('summarises the menu in one line from real counts', () => {
@@ -154,11 +173,15 @@ describe('dish rows', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Zinger Burger' })).toBeTruthy();
   });
 
-  it('counts dishes per category on the chips', () => {
+  it('counts the categories on "All categories" and the dishes on each category', () => {
     mockCatalog();
     renderPage();
-    const chips = within(screen.getByTestId('menu-categories')).getAllByRole('button').map((b) => b.textContent);
-    expect(chips).toEqual(['All3', 'Burgers2', 'Drinks1']);
+    expect(screen.queryByTestId('menu-categories')).toBeNull();
+    const select = screen.getByTestId('menu-category-select') as HTMLSelectElement;
+    const options = within(select).getAllByRole('option').map((o) => o.textContent);
+    expect(options).toEqual(['All categories (2)', 'Burgers (2)', 'Drinks (1)']);
+    fireEvent.change(select, { target: { value: 'c1' } });
+    expect(select.value).toBe('c1');
   });
 
   it('keeps the same sorting choices in words, and sorts by price', () => {
@@ -166,7 +189,8 @@ describe('dish rows', () => {
     renderPage();
     fireEvent.change(screen.getByTestId('menu-sort'), { target: { value: 'price-desc' } });
     const names = screen.getAllByTestId('menu-row').map((r) => r.querySelector('p')?.textContent);
-    expect(names).toEqual(['Zinger Burger', 'Mint Margarita', 'Family Karahi']);
+    // Family Karahi is sold by size only ("From Rs 1,400"): it sorts at its cheapest size, not as 0.
+    expect(names).toEqual(['Family Karahi', 'Zinger Burger', 'Mint Margarita']);
   });
 });
 
@@ -283,5 +307,21 @@ describe('the dish editor sheet', () => {
     expect(screen.getByRole('button', { name: 'Remove Mint Margarita' })).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Available to order' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+  });
+
+  it('uses only a single category dropdown even when a catalog has many categories', () => {
+    const manyCategories = [
+      { id: 'cat_all', name: 'All' },
+      ...Array.from({ length: 12 }, (_, idx) => ({ id: `cat_${idx}`, name: `Category ${idx + 1}` })),
+    ];
+    mockCatalog({ categories: manyCategories });
+    renderPage();
+    expect(screen.queryByTestId('menu-categories')).toBeNull();
+    const selects = screen.getAllByTestId('menu-category-select') as HTMLSelectElement[];
+    expect(selects).toHaveLength(1);
+    const select = selects[0];
+    expect(within(select).getByRole('option', { name: 'All categories (12)' })).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'cat_3' } });
+    expect(select.value).toBe('cat_3');
   });
 });

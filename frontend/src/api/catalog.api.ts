@@ -63,6 +63,7 @@ function formatMenuItem(i: any): MenuItem {
     imageUrl: resolvedImageUrl,
     isAvailable: Boolean(i.is_available ?? i.isAvailable ?? true),
     is_addon: Boolean(i.is_addon ?? i.isAddon ?? false),
+    created_at: i.created_at || undefined,
     updated_at: i.updated_at || undefined,
     addOns: parsedAddOnsList,
     add_ons: parsedAddOnsList,
@@ -93,6 +94,30 @@ function formatCategory(c: any): MenuCategory {
     itemCount: c.items_count || c.items?.length || c.itemCount || 0,
     sortOrder: c.sort_order ?? c.sortOrder ?? 0,
   };
+}
+
+/**
+ * A forgiving identity for a category name, so one category written two ways is one category: ignores case, spacing, punctuation and a
+ * plural ending ("Pizza", "Pizzas", " PIZZA " and "Pizza!" are the same; "Burgers" and "Burger" too). Used only to find an existing
+ * category; the first spelling is the one kept.
+ */
+export function categoryKey(name: string): string {
+  const words = name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => {
+      if (w.length > 3 && /^[a-z]+$/.test(w)) {
+        if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;
+        if (/(?:ses|xes|ches|shes)$/.test(w)) return w.slice(0, -2);
+        if (w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+      }
+      return w;
+    });
+  return words.join(' ');
 }
 
 export const catalogApi = {
@@ -335,29 +360,37 @@ export const catalogApi = {
     // 1. Fetch current categories from database
     await catalogApi.getCategories();
 
-    // 2. Build local map for unique category names
+    // 2. Build local map of the categories that already exist, by a forgiving key (case, spacing, punctuation, plural: "Pizza" = "Pizzas")
     const categoryMap = new Map<string, string>();
     for (const cat of categoriesStore) {
       if (cat.id !== 'cat_all') {
-        categoryMap.set(cat.name.trim().toLowerCase(), cat.id);
+        categoryMap.set(categoryKey(cat.name), cat.id);
       }
     }
 
-    // 3. Resolve / create each unique category ONCE
-    const uniqueCatNames = Array.from(
-      new Set(items.map((i) => (i.categoryName || 'General').trim()).filter(Boolean))
-    );
+    // 3. Resolve / create each unique category ONCE. Spellings of one category inside this import ("Pizza", "Pizzas") share the first one.
+    const uniqueCatNames: string[] = [];
+    const seenKeys = new Set<string>();
+    for (const raw of items.map((i) => (i.categoryName || 'General').trim()).filter(Boolean)) {
+      const k = categoryKey(raw);
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        uniqueCatNames.push(raw);
+      }
+    }
 
+    const createdCategoryIds: string[] = [];
     for (const catName of uniqueCatNames) {
-      const key = catName.toLowerCase();
+      const key = categoryKey(catName);
       if (!categoryMap.has(key)) {
         try {
           const createdCat = await catalogApi.createCategory({ name: catName });
           categoryMap.set(key, createdCat.id);
+          createdCategoryIds.push(createdCat.id);
         } catch {
           await catalogApi.getCategories();
           const match = categoriesStore.find(
-            (c) => c.id !== 'cat_all' && c.name.trim().toLowerCase() === key
+            (c) => c.id !== 'cat_all' && categoryKey(c.name) === key
           );
           if (match) {
             categoryMap.set(key, match.id);
@@ -369,7 +402,7 @@ export const catalogApi = {
     // 4. Import all items atomically in one transactional request
     const preparedItems = items.map((item) => {
       const catName = (item.categoryName || 'General').trim();
-      const resolvedCatId = categoryMap.get(catName.toLowerCase()) || item.categoryId || '';
+      const resolvedCatId = categoryMap.get(categoryKey(catName)) || item.categoryId || '';
       return {
         name: item.name,
         description: item.description,
@@ -377,6 +410,7 @@ export const catalogApi = {
         category_id: resolvedCatId || undefined,
         categoryName: catName,
         is_available: item.isAvailable ?? true,
+        is_addon: (item as any).is_addon,
         variants: (item as any).variants || item.aiDetails?.variants,
         add_ons: (item as any).add_ons || item.aiDetails?.addOns,
         aliases: (item as any).aliases || item.aiDetails?.aliases,
@@ -399,6 +433,12 @@ export const catalogApi = {
 
     const rawCreated = res?.data?.items || [];
     const formatted: MenuItem[] = rawCreated.map((it: any) => formatMenuItem(it));
+    // A category this import created but no created item ended up in (the server skips items whose name already exists) would stay
+    // behind empty: remove it. The server refuses to delete a category that holds items, so this can never remove real data.
+    const usedCategoryIds = new Set(formatted.map((i) => i.categoryId));
+    for (const id of createdCategoryIds.filter((c) => !usedCategoryIds.has(c))) {
+      try { await catalogApi.deleteCategory(id); } catch { /* it holds items after all, or is already gone: leave it */ }
+    }
     menuItemsStore = [...menuItemsStore, ...formatted];
     await catalogApi.getCategories();
     return formatted;

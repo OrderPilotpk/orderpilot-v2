@@ -12,6 +12,8 @@ export function useOrders(options: {
   pollingInterval?: number | false;
   /** Keep polling while the browser tab is in the background (for the alert popup, which must ring at once). */
   pollInBackground?: boolean;
+  /** Interval while the tab is hidden (only with pollInBackground); defaults to pollingInterval. */
+  backgroundPollingInterval?: number;
   limit?: number;
   status?: string;
   search?: string;
@@ -48,25 +50,23 @@ export function useOrders(options: {
     refetchInterval:
       options.pollingInterval === false
         ? false
-        : isVisible || options.pollInBackground
+        : isVisible
         ? options.pollingInterval ?? 3000
+        : options.pollInBackground
+        ? options.backgroundPollingInterval ?? options.pollingInterval ?? 3000
         : false,
     refetchIntervalInBackground: Boolean(options.pollInBackground),
+    // Back on the tab: fetch once per list (TanStack dedupes across every hook reading it), whatever the global default says.
+    refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      const visible = document.visibilityState === 'visible';
-      setIsVisible(visible);
-      if (visible) {
-        ordersQuery.refetch();
-      }
-    };
+    const handleVisibilityChange = () => setIsVisible(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [ordersQuery]);
+  }, []);
 
   const syncOrderCaches = (updatedOrder: Order) => {
     // 1. Authoritative single order cache

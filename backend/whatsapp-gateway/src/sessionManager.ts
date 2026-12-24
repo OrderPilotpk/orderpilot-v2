@@ -79,6 +79,9 @@ export class SessionManager {
   private statusTracker = new MessageStatusTracker();
   private sessionQueues = new Map<string, Promise<void>>();
   private presences = new Map<string, { presence: string; lastSeen?: number | null; updatedAt?: number }>();
+  /** The keys of recent inbound messages (sessionId:messageId), so a read receipt and "typing..." can be sent for them. Bounded. */
+  private inboundKeys = new Map<string, proto.IMessageKey>();
+  private static readonly INBOUND_KEYS_MAX = 500;
 
   constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
     this.sessionsDir = path.resolve(sessionsDir);
@@ -269,6 +272,13 @@ export class SessionManager {
         }
 
         const messageId = msg.key.id;
+        if (messageId) {
+          this.inboundKeys.set(`${sessionId}:${messageId}`, msg.key);
+          if (this.inboundKeys.size > SessionManager.INBOUND_KEYS_MAX) {
+            const oldest = this.inboundKeys.keys().next().value;
+            if (oldest !== undefined) this.inboundKeys.delete(oldest);
+          }
+        }
         const realMessage =
           msg.message?.ephemeralMessage?.message ||
           msg.message?.viewOnceMessage?.message ||
@@ -622,6 +632,28 @@ export class SessionManager {
       } catch (err: any) {
         logger.warn({ sessionId, err: err?.message }, 'Failed to delete session directory');
       }
+    }
+  }
+
+  /**
+   * Marks an inbound message as read (the customer sees the blue ticks) and shows "typing..." to them while the bot works.
+   * Best effort: returns false (never throws) when the session is not connected or the message is not known any more. Sending the
+   * reply clears "typing..." on the customer's phone by itself.
+   */
+  async showTyping(sessionId: string, messageId: string): Promise<boolean> {
+    validateSessionId(sessionId, this.sessionsDir);
+    const s = this.sessions.get(sessionId);
+    const key = this.inboundKeys.get(`${sessionId}:${messageId}`);
+    if (!s || s.status !== 'connected' || !key?.remoteJid) {
+      return false;
+    }
+    try {
+      await s.socket.readMessages([key]);
+      await s.socket.sendPresenceUpdate('composing', key.remoteJid);
+      return true;
+    } catch (err: any) {
+      logger.warn({ sessionId, messageId, err: err?.message }, 'Could not mark as read / show typing');
+      return false;
     }
   }
 
