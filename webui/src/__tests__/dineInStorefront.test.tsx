@@ -51,6 +51,22 @@ const mockMenuData = {
   deals: [],
 }
 
+/**
+ * Catches the Table Hub's 10 s poll so a test can run one tick at a time. Every other interval runs for real: testing-library's
+ * waitFor re-checks every 50 ms with setInterval, and swallowing that left a waitFor blind to anything that does not change the page
+ * (a silent 429 back-off), so it timed out at random.
+ */
+function catchHubPoll(onPoll: (handler: () => void) => void) {
+  const realSetInterval = window.setInterval.bind(window)
+  vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+    if (ms === 10000) {
+      onPoll(handler as () => void)
+      return 987654 // an id no real timer uses, so the Hub's clearInterval cannot stop one of testing-library's
+    }
+    return realSetInterval(handler, ms, ...args)
+  }) as typeof window.setInterval)
+}
+
 describe("Dine-In Storefront Specification", () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -318,7 +334,7 @@ describe("Dine-In Storefront Specification", () => {
       tableSessionStorage.state.credential = { sessionId: "session-1", token: "session-secret" }
       let hubCalls = 0
       let poll: (() => void) | undefined
-      vi.spyOn(window, "setInterval").mockImplementation((handler) => { poll = handler as () => void; return 1 })
+      catchHubPoll((handler) => { poll = handler })
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
         const url = String(input)
         if (url.endsWith("/resolve")) return new Response(JSON.stringify({ data: { slug: "burger-joint" } }), { status: 200, headers: { "Content-Type": "application/json" } })
@@ -332,7 +348,8 @@ describe("Dine-In Storefront Specification", () => {
       window.history.pushState({}, "", "/?table=07&visit=1")
       render(<App />)
       await waitFor(() => expect(screen.getByText("Order received")).toBeTruthy())
-      expect(poll).toBeTruthy()
+      // The Hub shows before its poll effect has run; wait for the 10 s timer so the first tick is not lost.
+      await waitFor(() => expect(poll).toBeTruthy())
       expect(window.setInterval).toHaveBeenCalledWith(expect.any(Function), 10000)
 
       await act(async () => { poll?.() })
@@ -352,7 +369,7 @@ describe("Dine-In Storefront Specification", () => {
       tableSessionStorage.state.credential = { sessionId: "session-1", token: "session-secret" }
       let hubCalls = 0
       let poll: (() => void) | undefined
-      vi.spyOn(window, "setInterval").mockImplementation(((handler: () => void, ms?: number) => { if (ms === 10000) poll = handler; return 1 }) as typeof window.setInterval)
+      catchHubPoll((handler) => { poll = handler })
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
         const url = String(input)
         if (url.endsWith("/resolve")) return new Response(JSON.stringify({ data: { slug: "burger-joint" } }), { status: 200, headers: { "Content-Type": "application/json" } })
@@ -367,6 +384,7 @@ describe("Dine-In Storefront Specification", () => {
       render(<App />)
       await waitFor(() => expect(screen.getByText("Order received")).toBeTruthy())
       expect(hubCalls).toBe(1)
+      await waitFor(() => expect(poll).toBeTruthy())
 
       await act(async () => { poll?.() }) // the 429
       await waitFor(() => expect(hubCalls).toBe(2))
