@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { whatsappApi, WhatsAppConnectionData } from '../api/whatsapp.api';
 import { whatsappPollingInterval } from '../lib/queryPolicy';
@@ -17,6 +18,17 @@ export function useWhatsAppConnection() {
   });
 
   const status = connectionQuery.data?.status;
+
+  // The sidebar dot, the mobile bar, Orders and the setup checklist read the workspace copy loaded at sign-in; keep its
+  // WhatsApp flag in step with the live connection so they change the moment WhatsApp connects or drops.
+  const liveConnected = status === undefined ? undefined : status === 'connected';
+  useEffect(() => {
+    if (liveConnected === undefined) return;
+    const store = useWorkspaceStore.getState();
+    if (store.currentWorkspace.id === businessId && Boolean(store.currentWorkspace.whatsappConnected) !== liveConnected) {
+      store.setWorkspace({ whatsappConnected: liveConnected });
+    }
+  }, [liveConnected, businessId]);
 
   // Dedicated QR query - only triggered when connection is in qr_ready state
   const qrQuery = useQuery({

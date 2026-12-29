@@ -23,6 +23,7 @@ import { AppShellContext } from './appShellContext';
 import { cn } from '../../lib/utils';
 import { useSubscription } from '../../hooks/useSubscription';
 import { useAccessStatus } from '../../hooks/useAccessStatus';
+import { useWorkspaceLiveSync } from '../../hooks/useWorkspaceLiveSync';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { accessView, formatInZone, walletBannerView } from '../../lib/billingDisplay';
 import { BILLING_SUMMARY_STALE_MS, billingSummaryApi, billingSummaryKey } from '../../features/settings/api/billingSummaryApi';
@@ -58,6 +59,7 @@ const bannerAction = 'inline-flex min-h-[44px] shrink-0 items-center rounded-lg 
 
 export function AppShell() {
   const { currentWorkspace, currentUser } = useWorkspaceStore();
+  useWorkspaceLiveSync();
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed);
   const { subscription } = useSubscription();
   const { access } = useAccessStatus();
