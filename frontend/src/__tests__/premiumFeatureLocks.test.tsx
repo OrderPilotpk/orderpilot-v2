@@ -69,7 +69,7 @@ describe('Knowledge and Analytics for a prepaid restaurant', () => {
       expect(screen.getByText('premium content')).toBeTruthy();
       expect(screen.queryByTestId('premium-locked')).toBeNull();
       expect(screen.queryByText(/Premium access is paused/)).toBeNull();
-      expect(screen.queryByText('Add Wallet Funds')).toBeNull();
+      expect(screen.queryByText('Add funds')).toBeNull();
       view.unmount();
     }
   });
@@ -91,7 +91,7 @@ describe('Knowledge and Analytics for a prepaid restaurant', () => {
     expect(screen.getByText('This feature is not included in your current plan.')).toBeTruthy();
     expect(mounted).not.toHaveBeenCalled(); // nothing fetched while locked
     expect(screen.queryByText(/wallet/i)).toBeNull();
-    expect(screen.queryByText('Add Wallet Funds')).toBeNull();
+    expect(screen.queryByText('Add funds')).toBeNull();
     expect(screen.queryByText(/upgrade now|pay now|checkout/i)).toBeNull();
   });
 

@@ -833,7 +833,7 @@ describe('the shell banner and the workspace contract', () => {
     cleanup();
     openRestaurant('a', 'operator', access(), { commercialAccess: pausedAccess() });
     shell();
-    expect(screen.queryByText('Add Wallet Funds')).toBeNull();
+    expect(screen.queryByText('Add funds')).toBeNull();
     cleanup();
     openRestaurant('a', 'owner', access({ billing_mode: 'weekly', wallet_state: 'not_applicable', reason_code: 'TRIAL_EXPIRED' }), { commercialAccess: pausedAccess() });
     shell();

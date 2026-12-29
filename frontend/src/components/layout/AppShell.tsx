@@ -19,7 +19,7 @@ import {
   normalizeAppPath,
   resolvePageTitle,
 } from './navConfig';
-import { AppShellContext } from './appShellContext';
+import { AppShellContext, TopWalletBannerContext } from './appShellContext';
 import { cn } from '../../lib/utils';
 import { useSubscription } from '../../hooks/useSubscription';
 import { useAccessStatus } from '../../hooks/useAccessStatus';
@@ -151,6 +151,7 @@ export function AppShell() {
 
   return (
     <AppShellContext.Provider value={true}>
+    <TopWalletBannerContext.Provider value={!isImpersonating && (Boolean(commercial) || showWalletBanner)}>
     <div className="min-h-screen bg-counter text-ink flex">
       {/* Dynamic Unified Sidebar */}
       <Sidebar />
@@ -163,12 +164,12 @@ export function AppShell() {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
               <span>
                 <strong>{walletBanner.headline}</strong>{' '}
-                <span className="font-normal text-ink-muted">{walletBanner.detail}</span>
+                <span className="hidden font-normal text-ink-muted md:inline">{walletBanner.detail}</span>
               </span>
             </div>
             {canOpenBilling && (
               <Link to="/billing" className={bannerAction}>
-                Add Wallet Funds
+                Add funds
               </Link>
             )}
           </div>
@@ -192,12 +193,12 @@ export function AppShell() {
                       ? `Add wallet funds by ${formatInZone(commercial.deadlineIso, currentWorkspace.timezone)} to keep online ordering open.`
                       : 'Add wallet funds to keep online ordering open.'}
                 </strong>{' '}
-                <span className="font-normal text-ink-muted">{commercial.closedPhrase ? 'New orders on the charged channels need verified funds.' : 'New WhatsApp AI orders need verified funds.'} Your dashboard, existing orders and billing stay available.</span>
+                <span className="hidden font-normal text-ink-muted md:inline">{commercial.closedPhrase ? 'New orders on the charged channels need verified funds.' : 'New WhatsApp AI orders need verified funds.'} Your dashboard, existing orders and billing stay available.</span>
               </span>
             </div>
             {canOpenBilling && (
               <Link to="/billing" className={bannerAction}>
-                Add Wallet Funds
+                Add funds
               </Link>
             )}
           </div>
@@ -306,6 +307,7 @@ export function AppShell() {
         <CustomerDetailDrawer />
       </Suspense>
     </div>
+    </TopWalletBannerContext.Provider>
     </AppShellContext.Provider>
   );
 }
