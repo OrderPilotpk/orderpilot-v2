@@ -118,7 +118,7 @@ class PurgeAllBusinessesCommand extends Command
             try {
                 DB::transaction(function () use ($business, &$afterCommit) {
                 // 1. Revoke tokens & delete non-superadmin users associated with this business
-                $users = $business->users;
+                $users = $business->users()->get();
                 foreach ($users as $user) {
                     $user->tokens()->delete();
 

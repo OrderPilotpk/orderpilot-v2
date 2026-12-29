@@ -34,6 +34,8 @@ function MenuItemThumb({ src }: { src: string }) {
     <img
       src={src}
       alt=""
+      loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
       className="h-10 w-10 shrink-0 rounded-lg border border-line object-cover sm:h-12 sm:w-12"
     />

@@ -59,7 +59,7 @@ class CustomerChoiceGrounder
         // 1. Direct evidence in current inbound customer text
         if ($cleanText !== '') {
             foreach ($variants as $v) {
-                if ($this->textMatchesVariant($cleanText, $v)) {
+                if ($this->textMatchesVariant($cleanText, $v, $menuItem->variants)) {
                     $preservedQty = null;
                     if (
                         is_array($pending)
@@ -88,7 +88,7 @@ class CustomerChoiceGrounder
             // If customer provided a selection in cleanText that matches a variant
             if ($cleanText !== '') {
                 foreach ($variants as $v) {
-                    if ($this->textMatchesVariant($cleanText, $v)) {
+                    if ($this->textMatchesVariant($cleanText, $v, $menuItem->variants)) {
                         return [
                             'variant' => $v,
                             'preserved_quantity' => isset($pending['quantity']) ? (int) $pending['quantity'] : null,
@@ -103,7 +103,7 @@ class CustomerChoiceGrounder
                 $targetVariant = $variants->firstWhere('id', $attemptedVariantIdentifier)
                     ?? $variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($attemptedVariantIdentifier));
 
-                if ($targetVariant && $this->textMatchesVariant($cleanText, $targetVariant)) {
+                if ($targetVariant && $this->textMatchesVariant($cleanText, $targetVariant, $menuItem->variants)) {
                     return [
                         'variant' => $targetVariant,
                         'preserved_quantity' => isset($pending['quantity']) ? (int) $pending['quantity'] : null,
@@ -280,7 +280,11 @@ class CustomerChoiceGrounder
     /**
      * Check if customer text contains grounded mention of a variant.
      */
-    public function textMatchesVariant(string $text, MenuItemVariant $variant): bool
+    /**
+     * @param  \Illuminate\Support\Collection<int, MenuItemVariant>|null  $siblings  every variant of the same dish, when the caller already
+     *                                                                       has them (saves one query per variant: the N+1 this used to cause)
+     */
+    public function textMatchesVariant(string $text, MenuItemVariant $variant, ?\Illuminate\Support\Collection $siblings = null): bool
     {
         $vName = trim($variant->name);
         if ($vName === '') {
@@ -318,7 +322,9 @@ class CustomerChoiceGrounder
         // Check safe 1-letter alias if unambiguous for this variant among siblings
         $firstChar = mb_strtolower(mb_substr($vName, 0, 1));
         if (preg_match('/^[a-z]$/', $firstChar)) {
-            $siblings = $variant->item?->variants ?? collect();
+            $siblings ??= $variant->relationLoaded('item')
+                ? ($variant->item?->variants ?? collect())
+                : ($variant->item()->first()?->variants ?? collect());
             if ($siblings->isNotEmpty()) {
                 $sameFirst = $siblings->filter(fn ($sv) => mb_strtolower(mb_substr($sv->name, 0, 1)) === $firstChar);
                 if ($sameFirst->count() === 1) {
