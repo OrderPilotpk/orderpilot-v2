@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { dealsApi } from '../api/deals.api';
 import { MenuDeal } from '../types';
 import { useWorkspaceStore } from '../store/workspace.store';
+import { toast } from 'sonner';
+import { patchCachedRow, restoreCachedLists } from '../lib/optimisticList';
 
 export function useDeals() {
   const queryClient = useQueryClient();
@@ -41,9 +43,15 @@ export function useDeals() {
     },
   });
 
+  // The switch moves at once (the server flips the same way); a refused change goes back and says so.
   const toggleAvailabilityMutation = useMutation({
     mutationFn: (id: string) => dealsApi.toggleAvailability(id),
-    onSuccess: () => {
+    onMutate: (id) => patchCachedRow<MenuDeal>(queryClient, ['menu-deals'], id, (row) => ({ ...row, is_available: !row.is_available })),
+    onError: (error, _id, snapshot) => {
+      restoreCachedLists(queryClient, snapshot);
+      toast.error(error instanceof Error && error.message ? error.message : 'Could not change the deal. Try again.');
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-deals'] });
     },
   });

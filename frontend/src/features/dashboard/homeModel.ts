@@ -24,7 +24,9 @@ export function buildHomeActions(
   conversations: unknown[],
   whatsappConnected: boolean,
   nowMs: number = Date.now(),
-  dismissed: ReadonlySet<string> = new Set()
+  dismissed: ReadonlySet<string> = new Set(),
+  /** False when this restaurant has never connected a number: the row asks to connect, not to reconnect. */
+  whatsappEverConnected = true
 ): HomeAction[] {
   const alerts = deriveAlerts(orders, conversations as any[], dismissed, nowMs);
   const keysOf = (reason: 'waiting' | 'reply' | 'idle') =>
@@ -37,10 +39,15 @@ export function buildHomeActions(
   const actions: HomeAction[] = [];
 
   if (!whatsappConnected) {
-    actions.push({
-      id: 'whatsapp', tone: 'danger', label: 'WhatsApp is disconnected',
-      detail: 'Customers cannot message you or order on WhatsApp until it is reconnected.', to: '/settings?tab=whatsapp', cta: 'Reconnect',
-    });
+    actions.push(whatsappEverConnected
+      ? {
+        id: 'whatsapp', tone: 'danger', label: 'WhatsApp is disconnected',
+        detail: 'Customers cannot message you or order on WhatsApp until it is reconnected.', to: '/settings?tab=whatsapp', cta: 'Reconnect',
+      }
+      : {
+        id: 'whatsapp', tone: 'warning', label: 'Connect your WhatsApp number',
+        detail: 'Customers can then message you and order on WhatsApp.', to: '/settings?tab=whatsapp', cta: 'Connect',
+      });
   }
   if (payments > 0) {
     actions.push({

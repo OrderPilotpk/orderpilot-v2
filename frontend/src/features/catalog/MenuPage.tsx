@@ -574,12 +574,17 @@ export function MenuPage() {
               <div className="flex flex-col items-start gap-3 px-5 py-8" data-testid="menu-empty">
                 <h2 className="text-base font-semibold text-ink">Your menu is empty</h2>
                 <p className="max-w-prose text-sm text-ink-muted">
-                  Add your first dish, or import your whole menu from a CSV file. The assistant and your web menu sell what is listed here.
+                  Add your first dish, or import your menu from photos or a CSV file. The assistant and your web menu sell what is listed here.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={handleNew}>
                     <Plus className="h-4 w-4" aria-hidden="true" />
                     Add item
+                  </Button>
+                  <Button variant="outline" onClick={() => setPhotoImportOpen(true)} data-testid="menu-empty-import-photos">
+                    <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                    Import from photos
+                    {!photoImportAvailable && <Lock className="h-3.5 w-3.5" aria-label="Not in your plan" />}
                   </Button>
                   <Button variant="outline" onClick={() => setCsvOpen(true)}>
                     Import from CSV

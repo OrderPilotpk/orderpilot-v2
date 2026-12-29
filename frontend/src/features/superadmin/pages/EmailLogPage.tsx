@@ -31,8 +31,7 @@ export function EmailLogPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-ink">Email log</h1>
         <p className="text-sm text-ink-muted mt-1">
-          Every email OrderPilot sent or failed to send, and what Brevo told us afterwards (bounced, blocked, spam complaint, unsubscribed). It shows the address, the subject and the result, never the message, link or code.
-          Lines are kept for {data?.retention_days ?? 90} days.
+          Every email OrderPilot sent and what Brevo reported back. It keeps the address, subject and result for {data?.retention_days ?? 90} days, never the message, link or code.
         </p>
       </div>
 
@@ -49,7 +48,7 @@ export function EmailLogPage() {
 
       {q.isLoading && <p className="text-sm text-ink-muted">Loading…</p>}
       {q.isError && <p className="text-sm text-danger" role="alert">The email log could not be loaded.</p>}
-      {data && data.items.length === 0 && <p className="text-sm text-ink-muted" data-testid="email-log-empty">No emails match.</p>}
+      {data && data.items.length === 0 && <p className="text-sm text-ink-muted" data-testid="email-log-empty">{status || email ? 'No emails match this filter.' : 'No emails sent yet.'}</p>}
       {data && data.items.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-line bg-paper">
           <table className="w-full text-left text-sm">

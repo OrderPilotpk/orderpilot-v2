@@ -290,8 +290,8 @@ export function BusinessesListPage() {
   const handleToggleAi = async (targetBusinessId: string) => {
     try {
       await toggleAi(targetBusinessId);
-    } catch (e) {
-      console.error('Failed to toggle AI status', e);
+    } catch {
+      // The hook shows the error to the admin.
     }
   };
 

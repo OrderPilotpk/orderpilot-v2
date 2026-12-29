@@ -88,6 +88,8 @@ export function useWhatsAppConnection() {
 
   return {
     connection,
+    // False only once the server says this restaurant has never connected a number (so the UI says "Connect", not "Reconnect").
+    everConnected: connectionQuery.data ? Boolean(connectionQuery.data.connectedAt) : true,
     isLoading: connectionQuery.isLoading,
     connect: connectMutation.mutateAsync,
     isConnecting: connectMutation.isPending,

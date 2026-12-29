@@ -144,7 +144,7 @@ class SuperAdminController extends Controller
             ->take(10)
             ->get()
             ->map(function ($b) {
-                $owner = $b->users->first();
+                $owner = $b->ownerMember();
                 $diffSecs = $b->trial_ends_at ? max(0, (int) (now()->timestamp - $b->trial_ends_at->timestamp)) : 0;
 
                 return [
@@ -216,7 +216,7 @@ class SuperAdminController extends Controller
                         'id' => $b->id,
                         'name' => $b->name,
                         'type' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
-                        'owner_name' => $b->users->first()?->name ?? 'N/A',
+                        'owner_name' => $b->ownerMember()?->name ?? 'N/A',
                         'is_active' => (bool) $b->is_active,
                         'is_trial_active' => $isTrialActive,
                         'is_trial_expired' => $isTrialExpired,
@@ -286,7 +286,7 @@ class SuperAdminController extends Controller
                 'state' => $statusReader->statusOf($monthly)->state,
                 'scheduled_plan_pending' => $monthly->scheduled_plan_version_id !== null,
             ] : null;
-            $owner = $b->users->first();
+            $owner = $b->ownerMember();
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
             $waConn = $b->whatsappConnection;
@@ -626,8 +626,8 @@ class SuperAdminController extends Controller
             'name' => $business->name,
             'slug' => $business->slug,
             'type' => $business->type?->value ?? (is_string($business->type) ? $business->type : 'restaurant'),
-            'ownerName' => $business->users->first()?->name ?? 'N/A',
-            'email' => $business->users->first()?->email ?? 'N/A',
+            'ownerName' => $business->ownerMember()?->name ?? 'N/A',
+            'email' => $business->ownerMember()?->email ?? 'N/A',
             'phone' => $business->phone ?? 'N/A',
             'is_active' => (bool) $business->is_active,
             'status' => $computedStatus,
@@ -1507,7 +1507,7 @@ class SuperAdminController extends Controller
     public function impersonateToken(string $id): JsonResponse
     {
         $business = Business::findOrFail($id);
-        $owner = $business->users()->first();
+        $owner = $business->ownerMember();
 
         return ApiResponse::success([
             'business' => [
@@ -1962,7 +1962,7 @@ class SuperAdminController extends Controller
         }
 
         // 4. Business Stores Events
-        $recentBusinesses = Business::latest('created_at')
+        $recentBusinesses = Business::with('users')->latest('created_at')
             ->take(20)
             ->get();
 
@@ -1971,7 +1971,7 @@ class SuperAdminController extends Controller
                 'id' => 'biz-'.$b->id,
                 'created_at' => $b->created_at?->toIso8601String(),
                 'timestamp' => $b->created_at?->diffForHumans(),
-                'actorName' => $b->users->first()?->name ?? 'Store Owner',
+                'actorName' => $b->ownerMember()?->name ?? 'Store Owner',
                 'actorRole' => 'Store Owner',
                 'action' => 'Store Registered',
                 'actionType' => 'business',
@@ -2033,13 +2033,19 @@ class SuperAdminController extends Controller
 
         $usersList = $query->latest()->get()->map(function ($u) {
             $biz = $u->businesses->first();
+            $pivotRole = $biz?->pivot?->role;
+            $memberRole = $pivotRole instanceof \BackedEnum ? $pivotRole->value : $pivotRole;
 
             return [
                 'id' => (string) $u->id,
                 'name' => $u->name,
                 'email' => $u->email,
                 'phone' => $biz?->phone ?? 'N/A',
-                'role' => $u->is_super_admin ? 'Super Admin' : ($biz ? 'Owner' : 'Staff'),
+                'role' => $u->isSuperAdmin() ? 'Super Admin' : match ($memberRole) {
+                    'owner' => 'Owner',
+                    'manager' => 'Manager',
+                    default => 'Staff',
+                },
                 'status' => 'active',
                 'businessId' => $biz ? (string) $biz->id : null,
                 'businessName' => $biz?->name ?? 'Platform Admin',

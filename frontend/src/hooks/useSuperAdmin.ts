@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { superAdminApi } from '../api/superadmin.api';
+import { toast } from 'sonner';
 
 export function useSuperAdminOverview() {
   return useQuery({
@@ -94,9 +95,14 @@ export function useSuperAdminMutations() {
 
   const toggleAiMutation = useMutation({
     mutationFn: (id: string) => superAdminApi.toggleBusinessAi(id),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+      // The restaurant's own page too: its Enable/Disable button kept the old label until a reload.
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', id] });
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error && error.message ? error.message : 'Could not change the AI bot. Try again.');
     },
   });
 

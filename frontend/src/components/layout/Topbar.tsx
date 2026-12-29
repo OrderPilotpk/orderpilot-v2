@@ -29,7 +29,7 @@ export function Topbar() {
   const cleanPath = normalizeAppPath(location.pathname);
   const { sidebarCollapsed } = useUIStore();
   const { currentUser, currentWorkspace } = useWorkspaceStore();
-  const { connection } = useWhatsAppConnection();
+  const { connection, everConnected } = useWhatsAppConnection();
   const { access } = useAccessStatus();
 
   const config = getVerticalConfig(currentWorkspace.vertical);
@@ -104,6 +104,22 @@ export function Topbar() {
           <Loader2 className="h-4 w-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
           <span className="hidden sm:inline">{label}</span>
           <span className="sm:hidden">Pairing</span>
+        </Link>
+      );
+    }
+
+    if (everConnected === false) {
+      return (
+        <Link
+          to="/settings?tab=whatsapp"
+          className={`${statusLink} border-warning/30 bg-warning-soft text-warning`}
+          title="WhatsApp is not connected yet. Connect it in Settings."
+          aria-label="WhatsApp is not connected yet. Connect it in Settings."
+          data-testid="topbar-whatsapp-status"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">Connect WhatsApp</span>
+          <span className="sm:hidden">Connect</span>
         </Link>
       );
     }

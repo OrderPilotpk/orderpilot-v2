@@ -33,9 +33,6 @@ const Business360DetailPage = lazy(() =>
 const UsersListPage = lazy(() =>
   import('../features/superadmin/pages/UsersListPage').then((m) => ({ default: m.UsersListPage }))
 );
-const PlansBillingPage = lazy(() =>
-  import('../features/superadmin/pages/PlansBillingPage').then((m) => ({ default: m.PlansBillingPage }))
-);
 const WhatsAppMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/WhatsAppMonitoringPage').then((m) => ({ default: m.WhatsAppMonitoringPage }))
 );
@@ -783,12 +780,9 @@ export const router = createBrowserRouter([{
         ),
       },
       {
+        // The old plans page showed fixed sample prices; plans now live in Finance.
         path: 'plans',
-        element: (
-          <Suspense fallback={<RouteLoadingFallback />}>
-            <PlansBillingPage />
-          </Suspense>
-        ),
+        element: <Navigate to="/admin/finance?section=plans" replace />,
       },
       {
         path: 'whatsapp',

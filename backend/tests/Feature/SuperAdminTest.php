@@ -136,10 +136,18 @@ class SuperAdminTest extends TestCase
     public function test_superadmin_can_retrieve_real_activity_logs(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
+        // Two recent restaurants with owners: the list names each owner and must load them in one query (the N+1 guard only
+        // reports a lazy load on a list of more than one model).
+        foreach (['Activity Owner' => 'activity-diner', 'Second Owner' => 'second-diner'] as $ownerName => $slug) {
+            $owner = User::factory()->create(['name' => $ownerName, 'is_superadmin' => false]);
+            $business = Business::create(['name' => ucfirst(str_replace('-', ' ', $slug)), 'slug' => $slug, 'type' => 'restaurant', 'is_active' => true]);
+            BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+        }
 
         $response = $this->actingAs($admin)
             ->getJson('/api/v1/superadmin/activity');
 
+        $this->assertStringContainsString('Activity Owner', $response->getContent());
         $response->assertStatus(200)
             ->assertJsonStructure([
                 'data' => [
@@ -147,6 +155,24 @@ class SuperAdminTest extends TestCase
                     'activities',
                 ],
             ]);
+    }
+
+    public function test_superadmin_users_list_shows_each_users_real_role(): void
+    {
+        $admin = User::factory()->create(['name' => 'Platform Boss', 'is_superadmin' => true]);
+        $business = Business::create(['name' => 'Role Diner', 'slug' => 'role-diner', 'type' => 'restaurant', 'is_active' => true]);
+        foreach (['Role Owner' => 'owner', 'Role Manager' => 'manager', 'Role Operator' => 'operator'] as $name => $role) {
+            $user = User::factory()->create(['name' => $name, 'is_superadmin' => false]);
+            BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => $role, 'is_active' => true]);
+        }
+
+        $rows = collect($this->actingAs($admin)->getJson('/api/v1/superadmin/users')->assertOk()->json('data.users'));
+        $roles = $rows->pluck('role', 'name');
+
+        $this->assertSame('Super Admin', $roles['Platform Boss']);
+        $this->assertSame('Owner', $roles['Role Owner']);
+        $this->assertSame('Manager', $roles['Role Manager']);
+        $this->assertSame('Staff', $roles['Role Operator']);
     }
 
     public function test_superadmin_can_get_and_update_platform_settings(): void

@@ -10,7 +10,7 @@ describe('the WhatsApp status link in the top bar', () => {
   it('is a 44px thumb target on phones and denser only from the sm breakpoint', () => {
     expect(statusLink).toContain('min-h-11');
     expect(statusLink).toContain('sm:min-h-9');
-    expect((source.match(/className=\{`\$\{statusLink\}/g) ?? []).length).toBe(3);
+    expect((source.match(/className=\{`\$\{statusLink\}/g) ?? []).length).toBe(4);
   });
 
   it('names the full state for screen readers and does not ping', () => {
