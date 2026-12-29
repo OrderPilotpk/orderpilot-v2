@@ -10,6 +10,7 @@ import { billingSummaryApi } from '../features/settings/api/billingSummaryApi';
 import { BillingNotices } from '../features/settings/components/BillingNotices';
 import { WalletBillingSettings } from '../features/settings/components/WalletBillingSettings';
 import { BillingNoticeBanner } from '../features/dashboard/BillingNoticeBanner';
+import { TopWalletBannerContext } from '../components/layout/appShellContext';
 
 vi.mock('../features/settings/api/paygNotificationsApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../features/settings/api/paygNotificationsApi')>();
@@ -186,7 +187,7 @@ describe('Billing Hub trial notices (T35)', () => {
     wrap(<BillingNoticeBanner />);
     const banner = await screen.findByTestId('home-billing-notice');
     expect(within(banner).getByText('Your OrderPilot free trial ended')).toBeTruthy();
-    expect(within(banner).getByRole('link', { name: 'View billing' }).getAttribute('href')).toBe('/settings?tab=billing');
+    expect(within(banner).getByRole('link', { name: 'View billing' }).getAttribute('href')).toBe('/billing');
     expect(screen.queryByText('Trial ends in 2 days')).toBeNull();
 
     cleanup();
@@ -215,5 +216,24 @@ describe('Billing Hub trial notices (T35)', () => {
     expect(screen.queryByTestId('billing-notices-earlier')).toBeNull();
     expect(screen.getAllByTestId('billing-notice')).toHaveLength(2);
     expect(within(screen.getByTestId('home-billing-notice')).getByText('+1 more')).toBeTruthy();
+  });
+  it('the Overview does not repeat a wallet top-up notice while the top-of-page wallet banner shows it, but still shows other notices', async () => {
+    open('owner');
+    api.list.mockResolvedValue([
+      notice({ id: 'w3', kind: 'payg_wallet_insufficient', title: 'Your wallet is below the minimum' }),
+      notice({ id: 'm1', kind: 'payg_meta_allowance_80', title: 'Your free WhatsApp messages are running out' }),
+    ]);
+    wrap(<TopWalletBannerContext.Provider value={true}><BillingNoticeBanner /></TopWalletBannerContext.Provider>);
+    const banner = await screen.findByTestId('home-billing-notice');
+    expect(within(banner).getByText('Your free WhatsApp messages are running out')).toBeTruthy();
+    expect(screen.queryByText('Your wallet is below the minimum')).toBeNull();
+    expect(within(banner).queryByText('+1 more')).toBeNull();
+
+    cleanup();
+    open('owner');
+    api.list.mockResolvedValue([notice({ id: 'w4', kind: 'payg_access_paused', title: 'Access paused' })]);
+    wrap(<TopWalletBannerContext.Provider value={true}><BillingNoticeBanner /></TopWalletBannerContext.Provider>);
+    await waitFor(() => expect(api.list).toHaveBeenCalled());
+    expect(screen.queryByTestId('home-billing-notice')).toBeNull();
   });
 });

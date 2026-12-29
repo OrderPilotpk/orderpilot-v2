@@ -117,7 +117,7 @@ describe('the wallet banner', () => {
     shell();
     expect(screen.getByTestId('wallet-banner').textContent).toContain('WhatsApp AI is paused — wallet top-up required.');
     expect(screen.getByTestId('wallet-banner').textContent).toContain('Your orders, inbox and QR/Web ordering remain available.');
-    expect(screen.getByText('Add Wallet Funds').getAttribute('href')).toBe('/billing');
+    expect(screen.getByText('Add funds').getAttribute('href')).toBe('/billing');
   });
 
   it('shows no wallet warning when funded, during an active prepaid trial, for weekly restaurants or when status is unknown', () => {
@@ -144,7 +144,7 @@ describe('the wallet banner', () => {
     openRestaurant('a', 'operator', access());
     shell();
     expect(screen.getByTestId('wallet-banner')).toBeTruthy();
-    expect(screen.queryByText('Add Wallet Funds')).toBeNull();
+    expect(screen.queryByText('Add funds')).toBeNull();
     cleanup();
 
     openRestaurant('a', 'owner', access());
