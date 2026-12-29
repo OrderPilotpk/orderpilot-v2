@@ -229,6 +229,8 @@ export function ProductsPage() {
                 <div className="w-12 h-12 rounded-lg bg-counter border border-line overflow-hidden flex items-center justify-center shrink-0">
                   {prod.imageUrl ? (
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={prod.imageUrl}
                       alt={prod.name}
                       className="w-full h-full object-cover"
@@ -311,6 +313,8 @@ export function ProductsPage() {
                     <div className="w-12 h-12 rounded-xl bg-counter border border-line overflow-hidden flex items-center justify-center shrink-0">
                       {prod.imageUrl ? (
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={prod.imageUrl}
                           alt={prod.name}
                           className="w-full h-full object-cover"

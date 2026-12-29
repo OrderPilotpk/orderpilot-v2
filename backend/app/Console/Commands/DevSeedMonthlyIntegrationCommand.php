@@ -134,7 +134,8 @@ class DevSeedMonthlyIntegrationCommand extends Command
     private function seedTerms(): void
     {
         [$b, $owner] = $this->monthly('terms', 'Terms');
-        $sub = $this->activeFor($b, $this->basic, 24);
+        // The period ends in 5 days, so the 7-day renewal window is open in any month ("started 24 days ago" missed it in 31-day months).
+        $sub = $this->activeFor($b, $this->basic, null, 5);
         $subs = app(SubscriptionService::class);
         $covered = app(InvoiceCoverageReader::class)->coveredUntil($sub);
         $subs->schedulePlanChange((string) $sub->id, (string) $this->pro->id, $covered, 'Integration: owner agreed to the Pro plan', (string) $this->admin->id, 'consent-recorded-by-support', null, CarbonImmutable::now());

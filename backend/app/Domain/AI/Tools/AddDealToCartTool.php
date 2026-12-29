@@ -235,7 +235,7 @@ class AddDealToCartTool implements AiToolInterface
             $chosenVariant = null;
             if (! empty($customerText)) {
                 foreach ($targetItem->variants as $v) {
-                    if ($this->grounder->textMatchesVariant($customerText, $v)) {
+                    if ($this->grounder->textMatchesVariant($customerText, $v, $targetItem->variants)) {
                         $chosenVariant = $v;
                         break;
                     }

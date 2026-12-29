@@ -104,6 +104,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // N+1 guard: outside production a relation read without eager loading throws, so tests and local runs catch an N+1 query
+        // before it ships. Production never throws for this.
+        \Illuminate\Database\Eloquent\Model::preventLazyLoading(! $this->app->isProduction());
+
         // The e-mail log: one line for every mail the transport accepted (never the body, link or code).
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Mail\Events\MessageSent::class, \App\Models\EmailLog::recordSent(...));
 

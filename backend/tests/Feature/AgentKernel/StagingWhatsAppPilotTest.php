@@ -373,7 +373,7 @@ class StagingWhatsAppPilotTest extends TestCase
         $this->assertSame('failed', $summary->fresh()->status);
         $this->assertSame('failed', $reply->fresh()->status);
         $this->assertSame('prerequisite_message_not_sent', $reply->fresh()->metadata['failure_reason']);
-        $this->assertSame('needs_attention', $summary->conversation->fresh()->ai_status);
+        $this->assertSame('needs_attention', $summary->conversation()->first()->ai_status);
 
         // Even if the customer answers anyway, the undelivered summary cannot be confirmed.
         $this->travel(2)->seconds();

@@ -211,8 +211,9 @@ class CommercialBillingAdminApiTest extends TestCase
             ->assertJsonPath('data.finalized_payable.minor', 1650);
 
         // 4. Boundary check: query for another period [next month] shows 0
-        $nextStart = now()->addMonths(2)->startOfMonth()->toIso8601String();
-        $nextEnd = now()->addMonths(3)->startOfMonth()->toIso8601String();
+        // From the first of this month: on the 29th-31st, addMonths(2) overflowed past a short February and both bounds became 1 March.
+        $nextStart = now()->startOfMonth()->addMonths(2)->toIso8601String();
+        $nextEnd = now()->startOfMonth()->addMonths(3)->toIso8601String();
         $qNextStart = urlencode($nextStart);
         $qNextEnd = urlencode($nextEnd);
         $responseNext = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/overview?period_start={$qNextStart}&period_end={$qNextEnd}")->assertOk();
