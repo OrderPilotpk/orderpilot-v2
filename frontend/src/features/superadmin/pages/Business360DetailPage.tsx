@@ -162,6 +162,7 @@ export function Business360DetailPage() {
     isApprovingBusiness,
     sendPasswordReset,
     toggleAi,
+    isTogglingAi,
     updateFeatureOverride,
     disconnectWhatsApp,
     isDisconnectingWhatsApp,
@@ -1215,8 +1216,11 @@ export function Business360DetailPage() {
                     <p className="text-xs text-ink-muted">Model: {aiUsage.model}</p>
                   </div>
                   <button
-                    onClick={() => toggleAi(business.id)}
-                    className={`px-4 py-2 text-xs font-semibold rounded-lg text-white ${
+                    type="button"
+                    onClick={() => { toggleAi(business.id).catch(() => { /* the hook shows the error */ }); }}
+                    disabled={isTogglingAi}
+                    aria-busy={isTogglingAi || undefined}
+                    className={`px-4 py-2 text-xs font-semibold rounded-lg text-white disabled:opacity-60 ${
                       business.aiEnabled ? 'bg-danger hover:bg-danger' : 'bg-accent hover:bg-accent-strong'
                     }`}
                   >

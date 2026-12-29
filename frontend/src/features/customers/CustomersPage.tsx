@@ -173,6 +173,7 @@ export function CustomersPage() {
     URL.revokeObjectURL(url);
   };
 
+  const atRiskCount = segmentCounts?.at_risk ?? customers.filter((c) => resolveSegment(c) === 'at_risk').length;
   const summaryCards: Array<{ key: CustomerFilterValue; title: string; subtitle: string; count: number; toneClass: string }> = [
     {
       key: 'vip',
@@ -199,8 +200,8 @@ export function CustomersPage() {
       key: 'at_risk',
       title: 'At-risk',
       subtitle: '30+ days quiet',
-      count: segmentCounts?.at_risk ?? customers.filter((c) => resolveSegment(c) === 'at_risk').length,
-      toneClass: 'text-danger',
+      count: atRiskCount,
+      toneClass: atRiskCount > 0 ? 'text-danger' : 'text-ink',
     },
   ];
 

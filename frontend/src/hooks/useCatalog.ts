@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { catalogApi } from '../api/catalog.api';
 import { MenuItem } from '../types';
 import { useWorkspaceStore } from '../store/workspace.store';
+import { toast } from 'sonner';
+import { patchCachedRow, restoreCachedLists } from '../lib/optimisticList';
 
 // One shared empty array per kind. `data ?? []` would build a NEW array on every render while the data is loading or failed, and
 // MenuItemForm re-runs its reset effect (which sets state) whenever `categories` or `items` change identity: a render loop.
@@ -23,10 +25,17 @@ export function useCatalog() {
     queryFn: catalogApi.getCategories,
   });
 
+  // The switch moves at once; a refused change goes back and says so (it used to jump back silently after the round trip).
   const toggleAvailabilityMutation = useMutation({
     mutationFn: ({ id, isAvailable }: { id: string; isAvailable?: boolean }) =>
       catalogApi.toggleAvailability(id, isAvailable),
-    onSuccess: () => {
+    onMutate: ({ id, isAvailable }) =>
+      patchCachedRow<MenuItem>(queryClient, ['menu-items'], id, (row) => ({ ...row, isAvailable: isAvailable ?? !row.isAvailable })),
+    onError: (error, _vars, snapshot) => {
+      restoreCachedLists(queryClient, snapshot);
+      toast.error(error instanceof Error && error.message ? error.message : 'Could not change the dish. Try again.');
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-items'] });
     },
   });

@@ -475,6 +475,17 @@ class Business extends Model
         return $this->hasMany(BusinessMember::class);
     }
 
+    /**
+     * The member whose role is owner (the first member when an older business has no owner row). Uses the loaded `users` relation
+     * when there is one, so a list that eager-loads users stays one query. `users->first()` alone could name a manager as owner.
+     */
+    public function ownerMember(): ?User
+    {
+        $users = $this->relationLoaded('users') ? $this->users : $this->users()->get();
+
+        return $users->first(fn ($user) => ($user->pivot->role ?? null) === 'owner') ?? $users->first();
+    }
+
     public function users(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'business_members')

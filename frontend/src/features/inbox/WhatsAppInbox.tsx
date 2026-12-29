@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { ModuleLockNotice } from '../../components/shared/ModuleLockNotice';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -1481,9 +1481,14 @@ export function WhatsAppInbox() {
                 {debouncedSearch
                   ? `No chats match "${debouncedSearch}".`
                   : currentFilter === 'all'
-                  ? 'No conversations found.'
+                  ? 'Chats appear here when a customer messages your WhatsApp number.'
                   : 'Choose All to see every chat.'}
               </p>
+              {!debouncedSearch && currentFilter === 'all' && !currentWorkspace.whatsappConnected && (
+                <Link to="/settings?tab=whatsapp" className="inline-block pt-2 text-sm font-semibold text-accent hover:underline">
+                  Connect WhatsApp
+                </Link>
+              )}
             </div>
           ) : (
             conversations.map((conv) => {
@@ -2337,7 +2342,7 @@ export function WhatsAppInbox() {
             </Button>
           </div>
         ) : (
-          <div className="flex h-full items-center justify-center p-8 text-center text-sm text-ink-muted">Choose a chat to read and reply.</div>
+          <div className="flex h-full items-center justify-center p-8 text-center text-sm text-ink-muted">{conversations.length > 0 ? 'Choose a chat to read and reply.' : null}</div>
         )}
       </section>
 

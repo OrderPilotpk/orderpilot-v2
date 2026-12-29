@@ -13,6 +13,7 @@ import { Button } from '../../components/ui/button';
 import { cn, formatPKR, timeAgo } from '../../lib/utils';
 import { StatusLabel } from '../orders/orderStatusUi';
 import { buildHomeActions, changeNote } from './homeModel';
+import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { dismissChatKeys, useDismissedChats } from '../alerts/dismissedChats';
 import { GoLiveChecklist } from './GoLiveChecklist';
 import { StoreLinkCard } from './StoreLinkCard';
@@ -110,15 +111,16 @@ export function RestaurantDashboard() {
   }, []);
 
   const dismissedChats = useDismissedChats();
+  const { everConnected: waEverConnected } = useWhatsAppConnection();
   const actions = useMemo(() => {
-    const raw = buildHomeActions(orders, waInPlan ? inboxConversations as unknown[] : [], waInPlan ? Boolean(currentWorkspace?.whatsappConnected) : true, Date.now(), dismissedChats);
+    const raw = buildHomeActions(orders, waInPlan ? inboxConversations as unknown[] : [], waInPlan ? Boolean(currentWorkspace?.whatsappConnected) : true, Date.now(), dismissedChats, waEverConnected !== false);
     // Inside AppShell, if the setup checklist's current step is already "Connect WhatsApp", don't repeat a second WhatsApp CTA right below it.
     if (inAppShell && goLive.visible && goLive.summary.next?.id === 'whatsapp') {
       return raw.filter((action) => action.id !== 'whatsapp');
     }
     return raw;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders, inboxConversations, waInPlan, dismissedChats, currentWorkspace?.whatsappConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
+  }, [orders, inboxConversations, waInPlan, dismissedChats, currentWorkspace?.whatsappConnected, waEverConnected, inAppShell, goLive.visible, goLive.summary.next?.id, minuteTick]);
 
   const ordersToday = analytics?.orders_today?.count ?? analytics?.ordersTodayData?.count ?? analytics?.ordersToday ?? 0;
   const ordersChange = analytics?.orders_today?.change_pct ?? analytics?.ordersTodayData?.changePct ?? analytics?.ordersChangePct ?? null;

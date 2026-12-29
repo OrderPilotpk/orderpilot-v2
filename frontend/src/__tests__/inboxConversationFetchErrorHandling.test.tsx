@@ -108,7 +108,7 @@ describe('INB-09: Conversation Fetch Error Handling', () => {
     expect(screen.getByText('Loading conversations...')).toBeTruthy();
 
     // Verify empty state is NOT displayed while loading
-    expect(screen.queryByText('No conversations found.')).toBeNull();
+    expect(screen.queryByText('Chats appear here when a customer messages your WhatsApp number.')).toBeNull();
     expect(screen.queryByText('Unable to load conversations.')).toBeNull();
 
     // Clean up pending promise
@@ -132,7 +132,7 @@ describe('INB-09: Conversation Fetch Error Handling', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy();
 
     // "No conversations found" is NOT displayed
-    expect(screen.queryByText('No conversations found.')).toBeNull();
+    expect(screen.queryByText('Chats appear here when a customer messages your WhatsApp number.')).toBeNull();
   });
 
   it('3. Retry succeeds: conversations appear', async () => {
@@ -177,7 +177,7 @@ describe('INB-09: Conversation Fetch Error Handling', () => {
     renderInbox();
 
     await waitFor(() => {
-      expect(screen.getByText('No conversations found.')).toBeTruthy();
+      expect(screen.getByText('Chats appear here when a customer messages your WhatsApp number.')).toBeTruthy();
     });
 
     // Error state is NOT shown
@@ -216,7 +216,7 @@ describe('INB-09: Conversation Fetch Error Handling', () => {
     expect(screen.getAllByText('Customer Two').length).toBeGreaterThan(0);
 
     // Not replaced with full empty or error state
-    expect(screen.queryByText('No conversations found.')).toBeNull();
+    expect(screen.queryByText('Chats appear here when a customer messages your WhatsApp number.')).toBeNull();
 
     // Restrained sync issue banner is visible
     await waitFor(() => {
